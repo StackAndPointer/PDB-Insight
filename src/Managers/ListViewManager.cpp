@@ -1,4 +1,5 @@
 #include "ListViewManager.h"
+#include "DPIManager.h"
 #include "FunctionInfoDisplayManager.h"
 #include "LanguageManager.h"
 #include "TreeNodeHelper.h"
@@ -6,13 +7,17 @@
 void PopulateListView(HTREEITEM hItem)
 {
     ListView_DeleteAllItems(hListView);
+    SendMessageW(hListView, WM_SETREDRAW, FALSE, 0);
 
     for (int i = Header_GetItemCount(ListView_GetHeader(hListView)) - 1; i >= 0; --i)
     {
         ListView_DeleteColumn(hListView, i);
     }
 
-    if (!hItem || !g_pdbLoaded) return;
+    if (!hItem || !g_pdbLoaded) {
+        SendMessageW(hListView, WM_SETREDRAW, TRUE, 0);
+        return;
+    }
 
     TVITEM tvi;
     tvi.hItem = hItem;
@@ -272,7 +277,8 @@ void PopulateListView(HTREEITEM hItem)
                 {
                     const auto& vfunc = pClass->virtualFunctions[i];
                     std::wstringstream ssVFunc;
-                    ssVFunc << L"[" << vfunc.vtableIndex << L"] " << vfunc.returnType << L" " << vfunc.name;
+                    ssVFunc << LanguageManager::GetInstance().GetString(L"comment_vtable_slot_prefix", L"// [slot ")
+                            << vfunc.vtableIndex << L"] " << vfunc.returnType << L" " << vfunc.name;
                     std::wstringstream ssAddr;
                     if (vfunc.rva != 0)
                     {
@@ -290,79 +296,56 @@ void PopulateListView(HTREEITEM hItem)
             
             if (g_expandBaseClasses && !pClass->baseClasses.empty())
             {
-                for (const auto& base : pClass->baseClasses)
+                std::vector<MemberVariableInfo> allMembers;
+                PDBHeaderGenerator::CollectAllMembersFromOffsetZero(
+                    *pClass, &g_moduleInfo, L"", allMembers);
+                std::wstring activeBaseClass;
+                for (const auto& member : allMembers)
                 {
-                    const ClassInfo* baseClass = nullptr;
-                    for (const auto& cls : g_moduleInfo.classes) {
-                        if (cls.name == base.name) {
-                            baseClass = &cls;
-                            break;
-                        }
-                    }
-                    if (!baseClass) {
-                        for (const auto& str : g_moduleInfo.structs) {
-                            if (str.name == base.name) {
-                                baseClass = &str;
-                                break;
-                            }
-                        }
-                    }
-                    if (!baseClass) {
-                        for (const auto& uni : g_moduleInfo.unions) {
-                            if (uni.name == base.name) {
-                                baseClass = &uni;
-                                break;
-                            }
-                        }
-                    }
-                    
-                    if (baseClass)
+                    if (member.fromBaseClass && member.baseClassName != activeBaseClass)
                     {
-                        addItem(L"", L"");
-                        addItem(LanguageManager::GetInstance().GetString(L"prop_base_class_prefix", L"--- 基类: ") + base.name + LanguageManager::GetInstance().GetString(L"prop_base_class_suffix", L" ---"), L"");
-                        
-                        for (size_t i = 0; i < baseClass->members.size(); ++i)
-                        {
-                            const auto& member = baseClass->members[i];
-                            std::wstringstream ssMember;
-                            ssMember << PDBParser::AccessTypeToString(member.access) << L" " 
-                                     << member.type << L" " << member.name;
-                            std::wstringstream ssOffset;
-                            ssOffset << LanguageManager::GetInstance().GetString(L"col_offset", L"偏移: ") << PDBHeaderGenerator::FormatOffset(member.offset + base.offset, g_numberMode);
-                            if (member.bitSize > 0)
-                            {
-                                ssOffset << L", " << LanguageManager::GetInstance().GetString(L"col_bit_position", L"位位置: ") << member.bitPosition 
-                                         << L", " << LanguageManager::GetInstance().GetString(L"col_bit_size", L"位大小: ") << member.bitSize;
-                            }
-                            
-                            addItem(ssMember.str(), ssOffset.str());
-                        }
+                        if (!activeBaseClass.empty()) addItem(L"", L"");
+                        activeBaseClass = member.baseClassName;
+                        addItem(LanguageManager::GetInstance().GetString(
+                                    L"prop_expanded_from_base", L"--- Expanded from base class: ") +
+                                activeBaseClass + L" ---", L"");
                     }
+                    std::wstringstream ssMember;
+                    ssMember << PDBParser::AccessTypeToString(member.access) << L" "
+                             << (member.isStatic ? L"static " : L"")
+                             << member.type << L" " << member.name;
+                    std::wstringstream ssOffset;
+                    ssOffset << LanguageManager::GetInstance().GetString(L"col_offset", L"偏移: ")
+                             << PDBHeaderGenerator::FormatOffset(member.offset, g_numberMode, member.offsetReconstructed);
+                    if (member.bitSize > 0)
+                    {
+                        ssOffset << L", " << LanguageManager::GetInstance().GetString(L"col_bit_position", L"位位置: ") << member.bitPosition
+                                 << L", " << LanguageManager::GetInstance().GetString(L"col_bit_size", L"位大小: ") << member.bitSize;
+                    }
+                    addItem(ssMember.str(), ssOffset.str());
                 }
-                
-                addItem(L"", L"");
-                addItem(LanguageManager::GetInstance().GetString(L"prop_current_class_members", L"--- 当前类成员 ---"), L"");
+                if (!activeBaseClass.empty()) addItem(L"", L"");
             }
             else
             {
                 addItem(LanguageManager::GetInstance().GetString(L"prop_members_list", L"--- 成员列表 ---"), L"");
-            }
-            
-            for (size_t i = 0; i < pClass->members.size(); ++i)
-            {
-                const auto& member = pClass->members[i];
-                std::wstringstream ssMember;
-                ssMember << PDBParser::AccessTypeToString(member.access) << L" " 
-                         << member.type << L" " << member.name;
-                std::wstringstream ssOffset;
-                ssOffset << LanguageManager::GetInstance().GetString(L"col_offset", L"偏移: ") << PDBHeaderGenerator::FormatOffset(member.offset, g_numberMode);
-                if (member.bitSize > 0)
+                for (size_t i = 0; i < pClass->members.size(); ++i)
                 {
-                    ssOffset << L", " << LanguageManager::GetInstance().GetString(L"col_bit_position", L"位位置: ") << member.bitPosition 
-                             << L", " << LanguageManager::GetInstance().GetString(L"col_bit_size", L"位大小: ") << member.bitSize;
+                    const auto& member = pClass->members[i];
+                    std::wstringstream ssMember;
+                    ssMember << PDBParser::AccessTypeToString(member.access) << L" "
+                             << (member.isStatic ? L"static " : L"")
+                             << member.type << L" " << member.name;
+                    std::wstringstream ssOffset;
+                    ssOffset << LanguageManager::GetInstance().GetString(L"col_offset", L"偏移: ")
+                             << PDBHeaderGenerator::FormatOffset(member.offset, g_numberMode, member.offsetReconstructed);
+                    if (member.bitSize > 0)
+                    {
+                        ssOffset << L", " << LanguageManager::GetInstance().GetString(L"col_bit_position", L"位位置: ") << member.bitPosition
+                                 << L", " << LanguageManager::GetInstance().GetString(L"col_bit_size", L"位大小: ") << member.bitSize;
+                    }
+                    addItem(ssMember.str(), ssOffset.str());
                 }
-                
-                addItem(ssMember.str(), ssOffset.str());
             }
         }
     }
@@ -434,6 +417,9 @@ void PopulateListView(HTREEITEM hItem)
             addItem(LanguageManager::GetInstance().GetString(L"col_size", L"大小"), PDBHeaderGenerator::FormatNumber(var.size, g_numberMode));
         }
     }
+    ResizeListViewColumns();
+    SendMessageW(hListView, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(hListView, nullptr, TRUE);
 }
 
 void AddListViewColumn(int index, const std::wstring& text, int width)
@@ -442,7 +428,26 @@ void AddListViewColumn(int index, const std::wstring& text, int width)
     lvc.mask = LVCF_FMT | LVCF_WIDTH | LVCF_TEXT | LVCF_SUBITEM;
     lvc.iSubItem = index;
     lvc.pszText = (LPWSTR)text.c_str();
-    lvc.cx = width;
+    lvc.cx = DPIManager::ScaleX(width);
     lvc.fmt = LVCFMT_LEFT;
     ListView_InsertColumn(hListView, index, &lvc);
+}
+
+void ResizeListViewColumns()
+{
+    if (!hListView) return;
+    int count = Header_GetItemCount(ListView_GetHeader(hListView));
+    if (count <= 0) return;
+
+    RECT client{};
+    GetClientRect(hListView, &client);
+    int available = max(0, client.right - client.left - GetSystemMetrics(SM_CXVSCROLL));
+    std::vector<int> widths(count);
+    int total = 0;
+    for (int i = 0; i < count; ++i) {
+        widths[i] = ListView_GetColumnWidth(hListView, i);
+        total += widths[i];
+    }
+    if (total < available) widths[count - 1] += available - total;
+    for (int i = 0; i < count; ++i) ListView_SetColumnWidth(hListView, i, widths[i]);
 }
