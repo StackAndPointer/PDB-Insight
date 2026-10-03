@@ -104,3 +104,7 @@ msdia140.dll
 config.ini
 *.7z
 PDBViewer_backup.cpp
+
+# Local parser cache and generated verification artifacts
+.tmp-*/
+golden_types.exp

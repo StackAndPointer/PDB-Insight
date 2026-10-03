@@ -51,10 +51,16 @@
     <ClInclude Include="src\PDB\PDBExporter.h">
       <Filter>头文件</Filter>
     </ClInclude>
+    <ClInclude Include="src\PDB\AbiDiffer.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
     <ClInclude Include="src\PDB\PDBHeaderGenerator.h">
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="src\PDB\PDBParser.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="src\PDB\TypeLayoutModel.h">
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="src\Managers\ControlsManager.h">
@@ -128,10 +134,16 @@
     <ClCompile Include="src\PDB\PDBExporter.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
+    <ClCompile Include="src\PDB\AbiDiffer.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
     <ClCompile Include="src\PDB\PDBHeaderGenerator.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
     <ClCompile Include="src\PDB\PDBParser.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="src\PDB\TypeLayoutModel.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
     <ClCompile Include="src\Managers\ControlsManager.cpp">

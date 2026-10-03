@@ -1,6 +1,8 @@
-#include "LoadingManager.h"
+﻿#include "LoadingManager.h"
 #include "ControlsManager.h"
 #include "PDBParser.h"
+#include "PDBCache.h"
+#include "PdbLoadService.h"
 #include "PDBDownloader.h"
 #include "TreeViewManager.h"
 #include <chrono>
@@ -68,33 +70,26 @@ bool LoadingManager::StartTask(HWND owner, const std::wstring& path, bool downlo
             pdbPath = download.pdbPath;
         }
 
-        PDBParser parser;
-        parser.SetCancellationCallback([task]() { return task->cancelled.load(); });
-        parser.SetProgressCallback([task](int percent, const std::wstring& status) {
-            PostProgress(task, percent, status);
-        });
-
-        const auto openStart = std::chrono::steady_clock::now();
-        if (!parser.LoadPDB(pdbPath)) {
-            result->openMs = ElapsedMs(openStart);
-            if (parser.WasCancelled() || task->cancelled.load()) {
-                result->cancelled = true;
-            } else {
-                result->errorMessage = parser.GetLastError();
-            }
-            PostResult(std::move(result));
-            return;
-        }
-        result->openMs = ElapsedMs(openStart);
-
-        const auto parseStart = std::chrono::steady_clock::now();
-        result->module = parser.ParseModule();
-        result->parseMs = ElapsedMs(parseStart);
-        if (parser.WasCancelled() || task->cancelled.load()) {
+        PdbLoadResult loadResult = PdbLoadService::Load(
+            pdbPath,
+            PDBCache::GetDefaultCachePath(pdbPath),
+            true,
+            true,
+            [task](int percent, const std::wstring& status) {
+                PostProgress(task, percent, status);
+            },
+            [task]() { return task->cancelled.load(); });
+        result->openMs = loadResult.openMs;
+        result->parseMs = loadResult.parseMs;
+        result->fromCache = loadResult.fromCache;
+        if (loadResult.cancelled || task->cancelled.load()) {
             result->cancelled = true;
+        } else if (!loadResult.success) {
+            result->errorMessage = loadResult.errorMessage.empty()
+                ? L"Failed to parse PDB" : loadResult.errorMessage;
         } else {
             result->success = true;
-            result->module.pdbFileName = pdbPath;
+            result->module = std::move(loadResult.module);
             result->pdbPath = pdbPath;
         }
         result->backgroundMs = ElapsedMs(backgroundStart);
@@ -199,7 +194,7 @@ void LoadingManager::HandleMessage(HWND hWnd, UINT message, WPARAM wParam, LPARA
     result->uiMs = ElapsedMs(uiStart);
 
     std::wstringstream status;
-    status << LANG_STR(L"status_loaded") << L": " << result->pdbPath
+    status << LANG_STR(L"status_loaded") << (result->fromCache ? L" [cache] " : L" ") << result->pdbPath
            << L" | " << LANG_STR(L"tree_functions") << L": " << g_moduleInfo.functions.size()
            << L" | " << LANG_STR(L"tree_classes") << L": " << g_moduleInfo.classes.size()
            << L" | " << LANG_STR(L"tree_structs") << L": " << g_moduleInfo.structs.size()

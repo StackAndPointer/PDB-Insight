@@ -2,6 +2,7 @@
 
 #include "PDBData.h"
 #include "ConfigManager.h"
+#include "TypeLayoutModel.h"
 #include <string>
 #include <fstream>
 #include <sstream>
@@ -26,10 +27,13 @@ public:
     static std::wstring FormatNumber(ULONGLONG value, NumberDisplayMode mode);
     static std::wstring FormatOffset(LONG offset, NumberDisplayMode mode);
     static std::wstring FormatOffset(LONG offset, NumberDisplayMode mode, bool reconstructed = false);
+    static std::wstring BuildReconstructionBanner(const TypeLayoutModel& layout);
     static LONG ResolveOffset(LONG offset, LONG baseOffset = 0);
     static std::wstring FlattenName(const std::wstring& name);
     static std::wstring ProcessTypeName(const std::wstring& name, const ExportSettings& settings);
     static std::wstring RenderDeclaration(const TypeRef& type, const std::wstring& name);
+    static std::wstring RenderDeclaration(const TypeRef& type, const std::wstring& name,
+                                          bool annotateUnresolved);
     static std::wstring RemoveVoidParams(const std::wstring& signature);
     static std::wstring AccessTypeToString(AccessType access);
     static void CollectAllMembersFromOffsetZero(const ClassInfo& classInfo,

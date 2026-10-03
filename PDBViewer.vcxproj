@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup Label="ProjectConfigurations">
     <ProjectConfiguration Include="Debug|Win32">
@@ -168,10 +168,14 @@
     <ClInclude Include="src\PDB\cvConst.h" />
     <ClInclude Include="src\PDB\dia2.h" />
     <ClInclude Include="src\PDB\diaCreate.h" />
+    <ClInclude Include="src\PDB\PDBCache.h" />
+    <ClInclude Include="src\PDB\PdbLoadService.h" />
     <ClInclude Include="src\PDB\PDBData.h" />
     <ClInclude Include="src\PDB\PDBExporter.h" />
+    <ClInclude Include="src\PDB\AbiDiffer.h" />
     <ClInclude Include="src\PDB\PDBHeaderGenerator.h" />
     <ClInclude Include="src\PDB\PDBParser.h" />
+    <ClInclude Include="src\PDB\TypeLayoutModel.h" />
     <ClInclude Include="Resource.h" />
   </ItemGroup>
   <ItemGroup>
@@ -204,7 +208,11 @@
     <ClCompile Include="src\PDB\diaCreate.cpp" />
     <ClCompile Include="src\PDB\PDBExporter.cpp" />
     <ClCompile Include="src\PDB\PDBHeaderGenerator.cpp" />
+    <ClCompile Include="src\PDB\PDBCache.cpp" />
+    <ClCompile Include="src\PDB\PdbLoadService.cpp" />
+    <ClCompile Include="src\PDB\AbiDiffer.cpp" />
     <ClCompile Include="src\PDB\PDBParser.cpp" />
+    <ClCompile Include="src\PDB\TypeLayoutModel.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="PDBViewer.rc" />

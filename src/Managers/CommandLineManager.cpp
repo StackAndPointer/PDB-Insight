@@ -1,9 +1,12 @@
-#include "CommandLineManager.h"
+﻿#include "CommandLineManager.h"
 #include "ConfigManager.h"
 #include "PDBDownloader.h"
 #include "PDBExporter.h"
 #include "PDBHeaderGenerator.h"
 #include "PDBParser.h"
+#include "PDBCache.h"
+#include "PdbLoadService.h"
+#include "AbiDiffer.h"
 #include "LanguageManager.h"
 #include <sstream>
 #include <algorithm>
@@ -68,6 +71,21 @@ bool CommandLineManager::ParseCommandLine(LPWSTR lpCmdLine) {
         else if (lowerArg == L"--timing") {
             m_options.measureTiming = true;
         }
+        else if (lowerArg == L"--cache") {
+            std::wstring value;
+            if (takeValue(value)) { m_options.cachePath = ExtractFilePath(value); m_options.useCache = true; }
+        }
+        else if (lowerArg == L"--no-cache") {
+            m_options.useCache = false;
+        }
+        else if (lowerArg == L"--diff") {
+            std::wstring value;
+            if (takeValue(value)) m_options.diffPdbPath = ExtractFilePath(value);
+        }
+        else if (lowerArg == L"--diff-output") {
+            std::wstring value;
+            if (takeValue(value)) m_options.diffOutputPath = ExtractFilePath(value);
+        }
         else if (IsPdbFile(arg)) {
             m_options.pdbPath = ExtractFilePath(arg);
         }
@@ -90,8 +108,12 @@ std::wstring CommandLineManager::GetHelpText() const {
     help += L"Options:\n";
     help += L"  -h, --help, /?     Show this help message\n";
     help += L"  -q, --quiet        Quiet mode (no UI, for batch processing)\n";
+    help += L"      --cache <path> Use a specific parser cache file\n";
+    help += L"      --no-cache     Disable parser cache for this run\n";
+    help += L"      --diff <pdb>   Compare another PDB and report ABI changes\n";
+    help += L"      --diff-output <path> Write ABI diff JSON to a file\n";
     help += L"  -d, --download     Auto-download PDB for DLL/EXE files\n";
-    help += L"  -e, --export <format> Export format: csv, xml, header, allheaders\n";
+    help += L"  -e, --export <format> Export format: csv, xml, json, idl, rust, csharp, header, allheaders\n";
     help += L"  -o, --output <path> Output file/directory path\n";
     help += L"  -c, --class <name> Export specific class/struct\n";
     help += L"  -a, --all          Export all classes/structs\n";
@@ -209,7 +231,7 @@ std::wstring ResolveCommandLineFile(const std::wstring& requested,
 
 bool CommandLineManager::ShouldRunCommandLine() const {
     return m_options.showHelp || m_options.quietMode ||
-        ShouldExport() || ShouldListClasses();
+        ShouldExport() || ShouldListClasses() || !m_options.diffPdbPath.empty();
 }
 
 int CommandLineManager::RunCommandLine() const {
@@ -222,6 +244,7 @@ int CommandLineManager::RunCommandLine() const {
     }
 
     ConfigManager::GetInstance().Load();
+    const bool configCacheEnabled = ConfigManager::GetInstance().GetParseCacheEnabled();
     const std::wstring configuredLanguage = ConfigManager::GetInstance().GetLanguage();
     if (!LanguageManager::GetInstance().LoadLanguageByCode(configuredLanguage)) {
         LanguageManager::GetInstance().DetectAndLoadSystemLanguage();
@@ -247,32 +270,67 @@ int CommandLineManager::RunCommandLine() const {
         return 2;
     }
 
-    PDBParser parser;
     int lastReportedProgress = -1;
-    parser.SetProgressCallback([&](int percent, const std::wstring& status) {
-        if (m_options.quietMode) return;
-        if (percent < 100 && percent - lastReportedProgress < 5) return;
-        lastReportedProgress = percent;
-        WriteCommandLineLine(errorOutput, L"Progress " + std::to_wstring(percent) + L"%: " + status);
-    });
     std::vector<std::wstring> stageTimings;
-    if (m_options.measureTiming) {
-        parser.SetStageTimingCallback([&stageTimings](const std::wstring& fragment) {
-            stageTimings.push_back(fragment);
+    PdbLoadResult loadResult = PdbLoadService::Load(
+        pdbPath,
+        m_options.cachePath,
+        m_options.useCache && configCacheEnabled,
+        m_options.useCache && configCacheEnabled,
+        [&](int percent, const std::wstring& status) {
+            if (m_options.quietMode) return;
+            if (percent < 100 && percent - lastReportedProgress < 5) return;
+            lastReportedProgress = percent;
+            WriteCommandLineLine(errorOutput, L"Progress " + std::to_wstring(percent) + L"%: " + status);
         });
-    }
-    if (!parser.LoadPDB(pdbPath)) {
-        WriteCommandLineLine(errorOutput, L"Failed to open PDB: " + parser.GetLastError());
+    if (!loadResult.success) {
+        WriteCommandLineLine(errorOutput, L"Failed to open PDB: " + loadResult.errorMessage);
         return 3;
     }
-    const auto parseStart = std::chrono::steady_clock::now();
-    ModuleInfo module = parser.ParseModule();
-    const auto parseEnd = std::chrono::steady_clock::now();
+    ModuleInfo module = std::move(loadResult.module);
     module.pdbFileName = pdbPath;
 
+    if (!m_options.diffPdbPath.empty()) {
+        if (m_options.diffPdbPath == pdbPath) {
+            WriteCommandLineLine(errorOutput, L"The baseline PDB must be different from the current PDB.");
+            if (SUCCEEDED(comResult)) CoUninitialize();
+            return 2;
+        }
+        PdbLoadResult baseline = PdbLoadService::Load(
+            m_options.diffPdbPath,
+            L"",
+            m_options.useCache && configCacheEnabled,
+            m_options.useCache && configCacheEnabled,
+            nullptr);
+        if (!baseline.success) {
+            WriteCommandLineLine(errorOutput,
+                L"Failed to open baseline PDB: " + baseline.errorMessage);
+            if (SUCCEEDED(comResult)) CoUninitialize();
+            return 3;
+        }
+        baseline.module.pdbFileName = m_options.diffPdbPath;
+
+        AbiDiffResult diff = AbiDiffer::Compare(module, baseline.module);
+        std::wstring diffOutput = m_options.diffOutputPath;
+        if (diffOutput.empty()) {
+            diffOutput = m_options.exportPath.empty() ? L"abi-diff.json" : m_options.exportPath;
+            diffOutput = ResolveCommandLineFile(diffOutput, L"abi-diff.json");
+        }
+        if (!AbiDiffer::WriteJson(diff, diffOutput)) {
+            WriteCommandLineLine(errorOutput, L"Failed to write ABI diff: " + diffOutput);
+            if (SUCCEEDED(comResult)) CoUninitialize();
+            return 4;
+        }
+        WriteCommandLineLine(output,
+            L"ABI diff: " + std::to_wstring(diff.breakingChanges) + L" breaking change(s), " +
+            std::to_wstring(diff.changes.size()) + L" total change(s)");
+        WriteCommandLineLine(output, L"Exported: " + diffOutput);
+        if (SUCCEEDED(comResult)) CoUninitialize();
+        return 0;
+    }
+
     if (m_options.measureTiming) {
-        const auto parseMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-            parseEnd - parseStart).count();
+        const auto parseMs = loadResult.parseMs;
         std::wstring stageText;
         for (const auto& fragment : stageTimings) {
             if (!stageText.empty()) stageText += L" ";
@@ -314,6 +372,18 @@ int CommandLineManager::RunCommandLine() const {
     } else if (m_options.exportFormat == L"xml") {
         outputPath = ResolveCommandLineFile(outputPath, L"export.xml");
         success = PDBExporter::ExportToXML(module, outputPath, expandBaseClasses);
+    } else if (m_options.exportFormat == L"json") {
+        outputPath = ResolveCommandLineFile(outputPath, L"layout.json");
+        success = PDBExporter::ExportToJson(module, outputPath, expandBaseClasses);
+    } else if (m_options.exportFormat == L"idl") {
+        outputPath = ResolveCommandLineFile(outputPath, L"export.idl");
+        success = PDBExporter::ExportToIdl(module, outputPath, expandBaseClasses);
+    } else if (m_options.exportFormat == L"rust") {
+        outputPath = ResolveCommandLineFile(outputPath, L"layout.rs");
+        success = PDBExporter::ExportToRust(module, outputPath, expandBaseClasses);
+    } else if (m_options.exportFormat == L"csharp" || m_options.exportFormat == L"cs") {
+        outputPath = ResolveCommandLineFile(outputPath, L"layout.cs");
+        success = PDBExporter::ExportToCSharp(module, outputPath, expandBaseClasses);
     } else if (m_options.exportFormat == L"header" ||
                m_options.exportFormat == L"allheaders") {
         const bool exportAll = m_options.exportAll ||

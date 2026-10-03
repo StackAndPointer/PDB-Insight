@@ -1,10 +1,12 @@
-#pragma once
+﻿#pragma once
 
 #include "PDBData.h"
 #include "dia2.h"
 #include <atomic>
 #include <functional>
+#include <memory>
 #include <string>
+#include <vector>
 
 class PDBParser {
 public:
@@ -16,6 +18,7 @@ public:
     bool IsLoaded() const { return m_pSession != nullptr; }
 
     ModuleInfo ParseModule();
+    std::wstring GetPdbSignature() const { return m_pdbSignature; }
 
     std::wstring GetLastError() const { return m_lastError; }
 
@@ -73,6 +76,7 @@ private:
     IDiaSession* m_pSession;
     IDiaSymbol* m_pGlobal;
     std::wstring m_pdbPath;
+    std::wstring m_pdbSignature;
     std::wstring m_lastError;
     std::function<void(int, const std::wstring&)> m_progressCallback;
     std::function<bool()> m_cancellationCallback;

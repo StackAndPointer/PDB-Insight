@@ -1,0 +1,112 @@
+{
+  "types": [
+    {
+      "name": "GoldenDerived",
+      "kind": "struct",
+      "size": 12,
+      "bases": [
+        {
+          "name": "GoldenBaseA",
+          "offset": 0,
+          "access": "public"
+        },
+        {
+          "name": "GoldenBaseB",
+          "offset": 4,
+          "access": "public"
+        }
+      ],
+      "members": [
+        {
+          "name": "baseA",
+          "type": "int",
+          "offset": 0
+        },
+        {
+          "name": "baseB",
+          "type": "int",
+          "offset": 4
+        },
+        {
+          "name": "derived",
+          "type": "int",
+          "offset": 8
+        }
+      ]
+    },
+    {
+      "name": "GoldenBitfield",
+      "kind": "struct",
+      "size": 4,
+      "members": [
+        {
+          "name": "low",
+          "bitPosition": 0,
+          "bitSize": 3
+        },
+        {
+          "name": "high",
+          "bitPosition": 3,
+          "bitSize": 5
+        },
+        {
+          "name": "rest",
+          "bitPosition": 8,
+          "bitSize": 24
+        }
+      ]
+    },
+    {
+      "name": "GoldenNested",
+      "kind": "struct",
+      "size": 16,
+      "members": [
+        {
+          "name": "inner",
+          "offset": 0
+        },
+        {
+          "name": "pointer",
+          "offset": 8
+        }
+      ]
+    },
+    {
+      "name": "GoldenWithVTable",
+      "kind": "struct",
+      "virtualFunctions": [
+        {
+          "name": "value",
+          "vtableIndex": 0
+        }
+      ]
+    },
+    {
+      "name": "GoldenAnonymous",
+      "kind": "struct",
+      "size": 12,
+      "members": [
+        {
+          "name": "asInt",
+          "type": "int",
+          "offset": 0
+        },
+        {
+          "name": "asFloat",
+          "type": "float",
+          "offset": 4
+        },
+        {
+          "name": "nestedX",
+          "type": "int",
+          "offset": 8
+        },
+        {
+          "name": "nestedY",
+          "type": "int",
+          "offset": 12
+        }
+      ]
+    }
+  ]
+}

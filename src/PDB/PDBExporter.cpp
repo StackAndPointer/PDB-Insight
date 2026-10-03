@@ -1,12 +1,14 @@
 ﻿#include "PDBExporter.h"
 #include "PDBParser.h"
 #include "PDBHeaderGenerator.h"
+#include "TypeLayoutModel.h"
 #include "LanguageManager.h"
 #include <fstream>
 #include <sstream>
 #include <iomanip>
 #include <ctime>
 #include <algorithm>
+#include <set>
 
 const ClassInfo* PDBExporter::FindClassInfo(const std::wstring& className, const ModuleInfo* moduleInfo) {
     if (!moduleInfo) return nullptr;
@@ -141,33 +143,20 @@ bool PDBExporter::ExportClassesToCSV(const std::vector<ClassInfo>& classes, cons
     }
 
     bool isChinese = (language == L"zh-CN");
-
     file << (isChinese
         ? L"Class Name,Member Name,Member Type,Offset,Access,Bit Position,Bit Size,Is Static\n"
         : L"Class Name,Member Name,Member Type,Offset,Access,Bit Position,Bit Size,Is Static\n");
     for (const auto& cls : classes) {
-        if (expandBaseClasses && !cls.baseClasses.empty() && moduleInfo) {
-            for (const auto& base : cls.baseClasses) {
-                const ClassInfo* baseClass = FindClassInfo(base.name, moduleInfo);
-                if (baseClass) {
-                    for (const auto& member : baseClass->members) {
-                        file << EscapeCSV(cls.name) << L","
-                             << EscapeCSV(baseClass->name + L"::" + member.name) << L","
-                             << EscapeCSV(member.type) << L","
-                             << PDBHeaderGenerator::ResolveOffset(member.offset, base.inheritanceType == PDB_INHERITANCE_VIRTUAL ? -1 : base.offset) << L","
-                             << EscapeCSV(PDBParser::AccessTypeToString(member.access)) << L","
-                             << member.bitPosition << L","
-                             << member.bitSize << L","
-                             << (member.isStatic ? L"true" : L"false") << L"\n";
-                    }
-                }
-            }
-        }
-        for (const auto& member : cls.members) {
+        const TypeLayoutModel layout = TypeLayoutModel::Build(
+            cls, moduleInfo, expandBaseClasses, false);
+        for (const auto& member : layout.members) {
+            const std::wstring memberName = member.fromBaseClass
+                ? member.baseClassName + L"::" + member.name
+                : member.name;
             file << EscapeCSV(cls.name) << L","
-                 << EscapeCSV(member.name) << L","
+                 << EscapeCSV(memberName) << L","
                  << EscapeCSV(member.type) << L","
-                 << member.offset << L","
+                 << (member.offsetKnown ? std::to_wstring(member.offset) : L"") << L","
                  << EscapeCSV(PDBParser::AccessTypeToString(member.access)) << L","
                  << member.bitPosition << L","
                  << member.bitSize << L","
@@ -263,36 +252,24 @@ bool PDBExporter::ExportToXML(const ModuleInfo& moduleInfo, const std::wstring& 
         file << L"        </BaseClasses>\n";
 
         file << L"        <Members comment=\"\">\n";
-        if (expandBaseClasses && !cls.baseClasses.empty()) {
-            for (const auto& base : cls.baseClasses) {
-                const ClassInfo* baseClass = FindClassInfo(base.name, &moduleInfo);
-                if (baseClass) {
-                    for (const auto& member : baseClass->members) {
-                        file << L"          <Member name=\"" << EscapeXML(baseClass->name + L"::" + member.name)
-                             << L"\" type=\"" << EscapeXML(member.type)
-                             << L"\" offset=\"" << PDBHeaderGenerator::ResolveOffset(member.offset, base.inheritanceType == PDB_INHERITANCE_VIRTUAL ? -1 : base.offset)
-                             << L"\" access=\"" << EscapeXML(PDBParser::AccessTypeToString(member.access))
-                             << L"\" bitPosition=\"" << member.bitPosition
-                             << L"\" bitSize=\"" << member.bitSize
-                             << L"\" isStatic=\"" << (member.isStatic ? L"true" : L"false")
-                             << L"\" isBaseClass=\"true\""
-                             << L"\" comment=\"\"/>\n";
-                    }
-                }
-            }
-        }
-        for (const auto& member : cls.members) {
-            file << L"          <Member name=\"" << EscapeXML(member.name)
+        const TypeLayoutModel classLayout = TypeLayoutModel::Build(
+            cls, &moduleInfo, expandBaseClasses, false);
+        for (const auto& member : classLayout.members) {
+            const std::wstring memberName = member.fromBaseClass
+                ? member.baseClassName + L"::" + member.name
+                : member.name;
+            file << L"          <Member name=\"" << EscapeXML(memberName)
                  << L"\" type=\"" << EscapeXML(member.type)
-                 << L"\" offset=\"" << member.offset
+                 << L"\" offset=\"" << (member.offsetKnown ? std::to_wstring(member.offset) : L"")
                  << L"\" access=\"" << EscapeXML(PDBParser::AccessTypeToString(member.access))
                  << L"\" bitPosition=\"" << member.bitPosition
                  << L"\" bitSize=\"" << member.bitSize
                  << L"\" isStatic=\"" << (member.isStatic ? L"true" : L"false")
+                 << L"\" isBaseClass=\"" << (member.fromBaseClass ? L"true" : L"false")
                  << L"\" comment=\"\"/>\n";
         }
-        file << L"        </Members>\n";
 
+        file << L"        </Members>\n";
         if (!cls.virtualFunctions.empty()) {
             file << L"        <VirtualFunctions comment=\"\">\n";
             for (const auto& vfunc : cls.virtualFunctions) {
@@ -312,7 +289,7 @@ bool PDBExporter::ExportToXML(const ModuleInfo& moduleInfo, const std::wstring& 
                 for (const auto& param : vfunc.parameters) {
                     file << L"              <Parameter name=\"" << EscapeXML(param.name)
                          << L"\" type=\"" << EscapeXML(param.type)
-                         << L"\" comment=\"\"/\n";
+                         << L"\" comment=\"\"/>\n";
                 }
                 file << L"            </Parameters>\n";
                 file << L"          </VirtualFunction>\n";
@@ -336,27 +313,20 @@ bool PDBExporter::ExportToXML(const ModuleInfo& moduleInfo, const std::wstring& 
              << L"\" comment=\"\">\n";
 
         file << L"        <Members comment=\"\">\n";
-        if (expandBaseClasses && !str.baseClasses.empty()) {
-            for (const auto& base : str.baseClasses) {
-                const ClassInfo* baseClass = FindClassInfo(base.name, &moduleInfo);
-                if (baseClass) {
-                    for (const auto& member : baseClass->members) {
-                        file << L"          <Member name=\"" << EscapeXML(baseClass->name + L"::" + member.name)
-                             << L"\" type=\"" << EscapeXML(member.type)
-                             << L"\" offset=\"" << PDBHeaderGenerator::ResolveOffset(member.offset, base.inheritanceType == PDB_INHERITANCE_VIRTUAL ? -1 : base.offset)
-                             << L"\" access=\"" << EscapeXML(PDBParser::AccessTypeToString(member.access))
-                             << L"\" isStatic=\"" << (member.isStatic ? L"true" : L"false")
-                             << L"\" comment=\"\"/>\n";
-                    }
-                }
-            }
-        }
-        for (const auto& member : str.members) {
-            file << L"          <Member name=\"" << EscapeXML(member.name)
+        const TypeLayoutModel structLayout = TypeLayoutModel::Build(
+            str, &moduleInfo, expandBaseClasses, false);
+        for (const auto& member : structLayout.members) {
+            const std::wstring memberName = member.fromBaseClass
+                ? member.baseClassName + L"::" + member.name
+                : member.name;
+            file << L"          <Member name=\"" << EscapeXML(memberName)
                  << L"\" type=\"" << EscapeXML(member.type)
-                 << L"\" offset=\"" << member.offset
+                 << L"\" offset=\"" << (member.offsetKnown ? std::to_wstring(member.offset) : L"")
                  << L"\" access=\"" << EscapeXML(PDBParser::AccessTypeToString(member.access))
+                 << L"\" bitPosition=\"" << member.bitPosition
+                 << L"\" bitSize=\"" << member.bitSize
                  << L"\" isStatic=\"" << (member.isStatic ? L"true" : L"false")
+                 << L"\" isBaseClass=\"" << (member.fromBaseClass ? L"true" : L"false")
                  << L"\" comment=\"\"/>\n";
         }
         file << L"        </Members>\n";
@@ -386,6 +356,302 @@ bool PDBExporter::ExportToXML(const ModuleInfo& moduleInfo, const std::wstring& 
     return true;
 }
 
+bool PDBExporter::ExportToJson(const ModuleInfo& moduleInfo, const std::wstring& filePath, bool expandBaseClasses) {
+    std::wostringstream json;
+    json << L"{\n";
+    json << L"  \"schema\": \"pdb-insight.layout/1\",\n";
+    json << L"  \"module\": \"" << EscapeJson(moduleInfo.name) << L"\",\n";
+    json << L"  \"types\": [\n";
+
+    bool firstType = true;
+    auto exportTypes = [&](const std::vector<ClassInfo>& types, const wchar_t* kind) {
+        for (const auto& type : types) {
+            if (!firstType) json << L",\n";
+            firstType = false;
+            const TypeLayoutModel layout = TypeLayoutModel::Build(
+                type, &moduleInfo, expandBaseClasses, false);
+            json << L"    {\n";
+            json << L"      \"name\": \"" << EscapeJson(type.name) << L"\",\n";
+            json << L"      \"kind\": \"" << kind << L"\",\n";
+            json << L"      \"size\": " << type.size << L",\n";
+            json << L"      \"alignment\": " << type.alignment << L",\n";
+            json << L"      \"grade\": \"" << TypeLayoutModel::GradeName(layout.grade) << L"\",\n";
+            json << L"      \"bases\": [";
+            for (size_t i = 0; i < type.baseClasses.size(); ++i) {
+                if (i > 0) json << L", ";
+                const auto& base = type.baseClasses[i];
+                json << L"{ \"name\": \"" << EscapeJson(base.name)
+                     << L"\", \"offset\": " << base.offset
+                     << L", \"access\": \"" << PDBParser::AccessTypeToString(base.access)
+                     << L"\", \"virtual\": " << (base.inheritanceType == PDB_INHERITANCE_VIRTUAL ? L"true" : L"false")
+                     << L" }";
+            }
+            json << L"],\n";
+            json << L"      \"members\": [";
+            for (size_t i = 0; i < layout.members.size(); ++i) {
+                if (i > 0) json << L", ";
+                const auto& member = layout.members[i];
+                json << L"{ \"name\": \"" << EscapeJson(member.name)
+                     << L"\", \"type\": \"" << EscapeJson(member.type)
+                     << L"\", \"offset\": ";
+                if (member.offsetKnown) json << member.offset; else json << L"null";
+                json << L", \"size\": ";
+                if (member.sizeKnown) json << member.size; else json << L"null";
+                json << L", \"access\": \"" << PDBParser::AccessTypeToString(member.access)
+                     << L"\", \"isBase\": " << (member.fromBaseClass ? L"true" : L"false")
+                     << L", \"isAnonymous\": " << (member.isAnonymous ? L"true" : L"false")
+                     << L", \"isStatic\": " << (member.isStatic ? L"true" : L"false")
+                     << L", \"bitPosition\": " << member.bitPosition
+                     << L", \"bitSize\": " << member.bitSize << L" }";
+            }
+            json << L"],\n";
+            json << L"      \"issues\": [";
+            for (size_t i = 0; i < layout.issues.size(); ++i) {
+                if (i > 0) json << L", ";
+                const auto& issue = layout.issues[i];
+                json << L"{ \"code\": \"" << EscapeJson(issue.code)
+                     << L"\", \"detail\": \"" << EscapeJson(issue.detail) << L"\" }";
+            }
+            json << L"],\n";
+            json << L"      \"virtualFunctions\": [";
+            for (size_t i = 0; i < type.virtualFunctions.size(); ++i) {
+                if (i > 0) json << L", ";
+                const auto& function = type.virtualFunctions[i];
+                json << L"{ \"name\": \"" << EscapeJson(function.name)
+                     << L"\", \"returnType\": \"" << EscapeJson(function.returnType)
+                     << L"\", \"vtableIndex\": " << function.vtableIndex
+                     << L", \"access\": \"" << PDBParser::AccessTypeToString(function.access)
+                     << L"\", \"isPure\": " << (function.isPure ? L"true" : L"false") << L" }";
+            }
+            json << L"]\n";
+            json << L"    }";
+        }
+    };
+    exportTypes(moduleInfo.classes, L"class");
+    exportTypes(moduleInfo.structs, L"struct");
+    exportTypes(moduleInfo.unions, L"union");
+    json << L"\n  ]\n";
+    json << L"}\n";
+    return WriteUtf8File(filePath, json.str());
+}
+
+bool PDBExporter::ExportToIdl(const ModuleInfo& moduleInfo, const std::wstring& filePath, bool expandBaseClasses) {
+    std::wostringstream out;
+    out << L"// Generated by PDB Insight. Layout-only IDL/cpp-like stub.\r\n";
+    std::set<std::wstring> emitted;
+    auto exportTypes = [&](const std::vector<ClassInfo>& types, const wchar_t* keyword) {
+        for (const auto& type : types) {
+            const std::wstring identifier = SanitizeIdentifier(type.name);
+            if (!emitted.insert(identifier).second) continue;
+            const TypeLayoutModel layout = TypeLayoutModel::Build(type, &moduleInfo, expandBaseClasses, false);
+            out << keyword << L" " << identifier << L"\r\n{\r\n";
+            for (const auto& member : layout.members) {
+                if (member.isStatic) continue;
+                out << L"    " << member.type << L" " << SanitizeIdentifier(member.name) << L";";
+                if (member.offsetKnown) out << L" // offset " << member.offset;
+                out << L"\r\n";
+            }
+            out << L"};\r\n\r\n";
+        }
+    };
+    exportTypes(moduleInfo.classes, L"class");
+    exportTypes(moduleInfo.structs, L"struct");
+    exportTypes(moduleInfo.unions, L"union");
+    return WriteUtf8File(filePath, out.str());
+}
+
+bool PDBExporter::ExportToRust(const ModuleInfo& moduleInfo, const std::wstring& filePath, bool expandBaseClasses) {
+    std::wostringstream out;
+    out << L"// Generated by PDB Insight. Best-effort #[repr(C)] layout export.\r\n\r\n";
+    std::set<std::wstring> emitted;
+    auto exportTypes = [&](const std::vector<ClassInfo>& types) {
+        for (const auto& type : types) {
+            const std::wstring identifier = SanitizeIdentifier(type.name);
+            if (!emitted.insert(identifier).second) continue;
+            const TypeLayoutModel layout = TypeLayoutModel::Build(type, &moduleInfo, expandBaseClasses, false);
+            out << L"#[repr(C)]\r\n";
+            out << L"pub struct " << identifier << L" {\r\n";
+            for (const auto& member : layout.members) {
+                if (member.isStatic) continue;
+                out << L"    pub " << SanitizeIdentifier(member.name) << L": "
+                    << MapTypeForRust(member.type) << L",\r\n";
+            }
+            out << L"}\r\n\r\n";
+        }
+    };
+    exportTypes(moduleInfo.classes);
+    exportTypes(moduleInfo.structs);
+    return WriteUtf8File(filePath, out.str());
+}
+
+bool PDBExporter::ExportToCSharp(const ModuleInfo& moduleInfo, const std::wstring& filePath, bool expandBaseClasses) {
+    std::wostringstream out;
+    out << L"// Generated by PDB Insight. Best-effort StructLayout export.\r\n";
+    out << L"using System.Runtime.InteropServices;\r\n\r\n";
+    std::set<std::wstring> emitted;
+    auto exportTypes = [&](const std::vector<ClassInfo>& types) {
+        for (const auto& type : types) {
+            const std::wstring identifier = SanitizeIdentifier(type.name);
+            if (!emitted.insert(identifier).second) continue;
+            const TypeLayoutModel layout = TypeLayoutModel::Build(type, &moduleInfo, expandBaseClasses, false);
+            out << L"[StructLayout(LayoutKind.Explicit, Size = " << type.size << L")]\r\n";
+            out << L"public struct " << identifier << L"\r\n{\r\n";
+            for (const auto& member : layout.members) {
+                if (member.isStatic || !member.offsetKnown) continue;
+                out << L"    [FieldOffset(" << member.offset << L")] public "
+                    << MapTypeForCSharp(member.type) << L" "
+                    << SanitizeIdentifier(member.name) << L";\r\n";
+            }
+            out << L"}\r\n\r\n";
+        }
+    };
+    exportTypes(moduleInfo.classes);
+    exportTypes(moduleInfo.structs);
+    return WriteUtf8File(filePath, out.str());
+}
+
+bool PDBExporter::WriteUtf8File(const std::wstring& filePath, const std::wstring& content) {
+    const int required = WideCharToMultiByte(CP_UTF8, 0, content.c_str(),
+                                             static_cast<int>(content.size()),
+                                             nullptr, 0, nullptr, nullptr);
+    if (required <= 0) return content.empty();
+    std::string bytes(static_cast<size_t>(required), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, content.c_str(),
+                        static_cast<int>(content.size()), bytes.data(), required,
+                        nullptr, nullptr);
+    std::ofstream out(filePath, std::ios::binary | std::ios::trunc);
+    if (!out.is_open()) return false;
+    out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    return out.good();
+}
+
+std::wstring PDBExporter::SanitizeIdentifier(const std::wstring& name) {
+    std::wstring result;
+    result.reserve(name.size());
+    for (wchar_t c : name) {
+        if ((c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') ||
+            (c >= L'0' && c <= L'9') || c == L'_') {
+            result += c;
+        } else {
+            result += L'_';
+        }
+    }
+    if (result.empty()) result = L"Anonymous";
+    if (result[0] >= L'0' && result[0] <= L'9') result.insert(result.begin(), L'_');
+    return result;
+}
+
+std::wstring PDBExporter::MapTypeForRust(const std::wstring& type) {
+    std::wstring result;
+    for (wchar_t c : type) result += (c == L':') ? L'_' : c;
+
+    auto trim = [](std::wstring value) {
+        const size_t first = value.find_first_not_of(L" \t");
+        if (first == std::wstring::npos) return std::wstring();
+        const size_t last = value.find_last_not_of(L" \t");
+        return value.substr(first, last - first + 1);
+    };
+
+    bool isConst = false;
+    bool isPointer = false;
+    const size_t prefix = result.find_first_not_of(L" \t");
+    if (prefix != std::wstring::npos && result.compare(prefix, 5, L"const") == 0 &&
+        (prefix + 5 == result.size() || result[prefix + 5] == L' ' || result[prefix + 5] == L'\t')) {
+        result.erase(prefix, 5);
+        result = trim(result);
+        isConst = true;
+    }
+    while (!result.empty() && result.back() == L'*') {
+        result.pop_back();
+        result = trim(result);
+        isPointer = true;
+    }
+
+    struct Mapping { const wchar_t* cpp; const wchar_t* rust; };
+    static const Mapping mappings[] = {
+        { L"void", L"()" }, { L"bool", L"bool" }, { L"char", L"i8" },
+        { L"unsigned char", L"u8" }, { L"short", L"i16" },
+        { L"unsigned short", L"u16" }, { L"int", L"i32" },
+        { L"unsigned int", L"u32" }, { L"long", L"i32" },
+        { L"unsigned long", L"u32" }, { L"long long", L"i64" },
+        { L"unsigned long long", L"u64" }, { L"float", L"f32" },
+        { L"double", L"f64" }, { L"wchar_t", L"u16" }
+    };
+    std::wstring mapped = result;
+    for (const auto& mapping : mappings) {
+        if (result == mapping.cpp) {
+            mapped = mapping.rust;
+            break;
+        }
+    }
+    if (isPointer) {
+        mapped = L"*mut " + mapped;
+    }
+    if (isConst) {
+        mapped = L"const " + mapped;
+    }
+    return mapped;
+}
+
+std::wstring PDBExporter::MapTypeForCSharp(const std::wstring& type) {
+    auto trim = [](std::wstring value) {
+        const size_t first = value.find_first_not_of(L" \t");
+        if (first == std::wstring::npos) return std::wstring();
+        const size_t last = value.find_last_not_of(L" \t");
+        return value.substr(first, last - first + 1);
+    };
+
+    std::wstring result = trim(type);
+    const size_t prefix = result.find_first_not_of(L" \t");
+    if (prefix != std::wstring::npos && result.compare(prefix, 5, L"const") == 0 &&
+        (prefix + 5 == result.size() || result[prefix + 5] == L' ' || result[prefix + 5] == L'\t')) {
+        result.erase(prefix, 5);
+        result = trim(result);
+    }
+
+    struct Mapping { const wchar_t* cpp; const wchar_t* cs; };
+    static const Mapping mappings[] = {
+        { L"void", L"void" }, { L"bool", L"bool" }, { L"char", L"sbyte" },
+        { L"unsigned char", L"byte" }, { L"short", L"short" },
+        { L"unsigned short", L"ushort" }, { L"int", L"int" },
+        { L"unsigned int", L"uint" }, { L"long", L"int" },
+        { L"unsigned long", L"uint" }, { L"long long", L"long" },
+        { L"unsigned long long", L"ulong" }, { L"float", L"float" },
+        { L"double", L"double" }, { L"wchar_t", L"char" }
+    };
+    for (const auto& mapping : mappings) {
+        if (result == mapping.cpp) return mapping.cs;
+    }
+    if (result.find(L'*') != std::wstring::npos) {
+        const size_t star = result.find(L'*');
+        const std::wstring base = trim(result.substr(0, star));
+        return MapTypeForCSharp(base) + L"*";
+    }
+    return result;
+}
+
+std::wstring PDBExporter::EscapeJson(const std::wstring& str) {
+    std::wstring result;
+    for (wchar_t c : str) {
+        switch (c) {
+        case L'"': result += L"\\\""; break;
+        case L'\\': result += L"\\\\"; break;
+        case L'\n': result += L"\\n"; break;
+        case L'\r': result += L"\\r"; break;
+        case L'\t': result += L"\\t"; break;
+        default:
+            if (c < 0x20) {
+                wchar_t buffer[8]{};
+                swprintf_s(buffer, L"\\u%04x", static_cast<unsigned>(c));
+                result += buffer;
+            } else {
+                result += c;
+            }
+            break;
+        }
+    }
+    return result;
+}
 std::wstring PDBExporter::EscapeCSV(const std::wstring& str) {
     std::wstring result = str;
     bool needsQuotes = false;

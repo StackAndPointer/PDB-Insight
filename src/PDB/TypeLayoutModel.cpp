@@ -1,0 +1,249 @@
+#include "TypeLayoutModel.h"
+#include "PDBHeaderGenerator.h"
+#include <algorithm>
+#include <functional>
+#include <set>
+#include <unordered_set>
+
+namespace {
+
+const ClassInfo* FindClass(const std::wstring& name, const ModuleInfo* module) {
+    if (!module || name.empty()) return nullptr;
+    auto match = [&](const std::vector<ClassInfo>& types) -> const ClassInfo* {
+        for (const auto& type : types) {
+            if (type.name == name) return &type;
+            if (PDBHeaderGenerator::FlattenName(type.name) ==
+                PDBHeaderGenerator::FlattenName(name)) {
+                return &type;
+            }
+        }
+        return nullptr;
+    };
+    if (const ClassInfo* found = match(module->classes)) return found;
+    if (const ClassInfo* found = match(module->structs)) return found;
+    return match(module->unions);
+}
+
+bool ContainsTemplateSyntax(const std::wstring& name) {
+    return name.find(L'<') != std::wstring::npos ||
+           name.find(L'>') != std::wstring::npos;
+}
+
+bool IsAnonymousName(const std::wstring& name) {
+    return name.empty() || name == L"anonymous" ||
+           name.find(L"<anonymous") != std::wstring::npos ||
+           name.find(L"<unnamed") != std::wstring::npos;
+}
+
+bool IsBuiltInType(const std::wstring& name) {
+    static const std::unordered_set<std::wstring> builtins = {
+        L"void", L"bool", L"char", L"signed char", L"unsigned char",
+        L"short", L"unsigned short", L"int", L"unsigned int",
+        L"long", L"unsigned long", L"long long", L"unsigned long long",
+        L"float", L"double", L"long double", L"wchar_t", L"char8_t",
+        L"char16_t", L"char32_t", L"__int8", L"__int16", L"__int32",
+        L"__int64", L"__uint8", L"__uint16", L"__uint32", L"__uint64"
+    };
+    return builtins.find(name) != builtins.end();
+}
+
+void AddIssue(std::vector<TypeLayoutIssue>& issues,
+              const wchar_t* code, const std::wstring& detail) {
+    for (const auto& issue : issues) {
+        if (issue.code == code && issue.detail == detail) return;
+    }
+    issues.push_back({code, detail});
+}
+
+void InspectTypeRef(const TypeRef& type, const ModuleInfo* module,
+                    std::vector<TypeLayoutIssue>& issues) {
+    switch (type.kind) {
+    case TypeRefKind::Named:
+        if (ContainsTemplateSyntax(type.name)) {
+            AddIssue(issues, L"template_instance", type.name);
+        } else if (IsAnonymousName(type.name)) {
+            AddIssue(issues, L"anonymous_type", type.name);
+        } else if (!type.name.empty() && !IsBuiltInType(type.name) &&
+                   !FindClass(type.name, module) &&
+                   type.name.find(L"<") == std::wstring::npos) {
+            // Do not guess whether an unknown name is a typedef, an SDK alias,
+            // or an external UDT. Every unresolved named type lowers trust in
+            // the declaration, so surface it explicitly instead of emitting a
+            // header that merely looks complete.
+            AddIssue(issues, L"external_type", type.name);
+        }
+        break;
+    case TypeRefKind::Pointer:
+    case TypeRefKind::Reference:
+    case TypeRefKind::Array:
+        if (type.child) InspectTypeRef(*type.child, module, issues);
+        break;
+    case TypeRefKind::Function:
+        if (type.child) InspectTypeRef(*type.child, module, issues);
+        for (const auto& parameter : type.functionParameters) {
+            InspectTypeRef(parameter, module, issues);
+        }
+        break;
+    }
+}
+
+void ClassifyGrade(std::vector<TypeLayoutIssue>& issues,
+                   ReconstructionGrade* grade) {
+    if (!grade) return;
+    for (const auto& issue : issues) {
+        if (issue.code == L"external_type" || issue.code == L"external_base" ||
+            issue.code == L"anonymous_type") {
+            *grade = ReconstructionGrade::Unresolved;
+            return;
+        }
+        if (issue.code == L"template_instance") {
+            *grade = ReconstructionGrade::Partial;
+        } else if (issue.code == L"offset_unknown" ||
+                   issue.code == L"offset_reconstructed" ||
+                   issue.code == L"virtual_base" ||
+                   issue.code == L"bitfield" ||
+                   issue.code == L"vtable_slot") {
+            if (*grade == ReconstructionGrade::Exact) {
+                *grade = ReconstructionGrade::LayoutOnly;
+            }
+        }
+    }
+}
+
+}  // namespace
+
+const wchar_t* TypeLayoutModel::GradeName(ReconstructionGrade grade) {
+    switch (grade) {
+    case ReconstructionGrade::Exact: return L"exact";
+    case ReconstructionGrade::Partial: return L"partial";
+    case ReconstructionGrade::LayoutOnly: return L"layout-only";
+    case ReconstructionGrade::Unresolved: return L"unresolved";
+    }
+    return L"unresolved";
+}
+
+TypeLayoutModel TypeLayoutModel::Build(const ClassInfo& type,
+                                       const ModuleInfo* module,
+                                       bool expandBaseClasses,
+                                       bool flattenForC) {
+    TypeLayoutModel model;
+    model.typeName = type.name;
+    model.kind = type.isUnion ? L"union" : (type.isStruct ? L"struct" : L"class");
+    model.size = type.size;
+    model.alignment = type.alignment;
+    model.alignmentKnown = type.alignmentKnown;
+    model.bases = type.baseClasses;
+    model.virtualFunctions = type.virtualFunctions;
+    model.expandBaseClasses = expandBaseClasses;
+    model.flattenForC = flattenForC;
+    model.grade = ReconstructionGrade::Exact;
+
+    if (ContainsTemplateSyntax(type.name)) {
+        AddIssue(model.issues, L"template_instance", type.name);
+    }
+    if (IsAnonymousName(type.name)) {
+        AddIssue(model.issues, L"anonymous_type", type.name);
+    }
+    if (!type.alignmentKnown) {
+        AddIssue(model.issues, L"alignment_unknown", type.name);
+    }
+    for (const auto& vfunc : type.virtualFunctions) {
+        if (vfunc.vtableIndex >= 0) {
+            AddIssue(model.issues, L"vtable_slot", vfunc.name);
+        }
+    }
+
+    std::set<std::pair<const ClassInfo*, LONG>> active;
+    std::function<void(const ClassInfo&, LONG, bool,
+                       const std::wstring&, bool, int)> collect;
+    collect = [&](const ClassInfo& current, LONG currentOffset, bool offsetKnown,
+                  const std::wstring& baseName, bool fromBase, int depth) {
+        if (depth > 32) {
+            AddIssue(model.issues, L"depth_limit", current.name);
+            return;
+        }
+        if (!active.insert({&current, currentOffset}).second) {
+            AddIssue(model.issues, L"cyclic_base", current.name);
+            return;
+        }
+
+        if (flattenForC) {
+            for (const auto& base : current.baseClasses) {
+                if (base.inheritanceType == PDB_INHERITANCE_VIRTUAL) {
+                    AddIssue(model.issues, L"virtual_base", base.name);
+                    continue;
+                }
+                const ClassInfo* baseType = FindClass(base.name, module);
+                if (!baseType) {
+                    AddIssue(model.issues, L"external_base", base.name);
+                    continue;
+                }
+                const LONG baseOrigin = offsetKnown
+                    ? PDBHeaderGenerator::ResolveOffset(base.offset, currentOffset)
+                    : -1;
+                collect(*baseType, baseOrigin, baseOrigin >= 0,
+                        base.name.empty() ? baseName : base.name, true, depth + 1);
+            }
+        } else if (expandBaseClasses) {
+            for (const auto& base : current.baseClasses) {
+                const ClassInfo* baseType = FindClass(base.name, module);
+                if (!baseType) {
+                    AddIssue(model.issues, L"external_base", base.name);
+                    continue;
+                }
+                const LONG baseOrigin = offsetKnown
+                    ? PDBHeaderGenerator::ResolveOffset(base.offset, currentOffset)
+                    : -1;
+                collect(*baseType, baseOrigin, baseOrigin >= 0,
+                        base.name.empty() ? baseName : base.name, true, depth + 1);
+            }
+        }
+
+        for (const auto& member : current.members) {
+            TypeLayoutMember layout;
+            layout.name = member.name;
+            layout.type = member.type;
+            layout.typeRef = member.typeRef;
+            layout.offset = offsetKnown
+                ? PDBHeaderGenerator::ResolveOffset(member.offset, currentOffset)
+                : -1;
+            layout.size = member.typeSize;
+            layout.alignment = member.typeAlignment;
+            layout.access = member.access;
+            layout.offsetKnown = !member.isStatic && layout.offset >= 0;
+            layout.offsetReconstructed = member.offsetReconstructed;
+            layout.sizeKnown = member.typeSizeKnown;
+            layout.alignmentKnown = member.typeAlignmentKnown;
+            layout.isStatic = member.isStatic;
+            layout.isBitfield = member.isBitfield;
+            layout.isAnonymous = member.isAnonymous;
+            layout.fromBaseClass = fromBase || member.fromBaseClass;
+            layout.fromExpandedBase = fromBase;
+            layout.baseClassName = fromBase ? baseName : member.baseClassName;
+            layout.bitPosition = member.bitPosition;
+            layout.bitSize = member.bitSize;
+            layout.anonymousLayout = member.anonymousType;
+            model.members.push_back(std::move(layout));
+
+            if (!member.isStatic && layout.offset < 0 && !member.anonymousType) {
+                AddIssue(model.issues, L"offset_unknown", member.name);
+            }
+            if (member.offsetReconstructed) {
+                AddIssue(model.issues, L"offset_reconstructed", member.name);
+            }
+            if (member.isBitfield) {
+                AddIssue(model.issues, L"bitfield", member.name);
+            }
+            if (member.isAnonymous) {
+                AddIssue(model.issues, L"anonymous_type", member.name);
+            }
+            InspectTypeRef(member.typeRef, module, model.issues);
+        }
+
+        active.erase({&current, currentOffset});
+    };
+
+    collect(type, 0, true, L"", false, 0);
+    ClassifyGrade(model.issues, &model.grade);
+    return model;
+}
