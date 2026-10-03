@@ -1,10 +1,12 @@
-#pragma once
+﻿#pragma once
 
 #include "PDBData.h"
 #include "dia2.h"
 #include <atomic>
 #include <functional>
+#include <memory>
 #include <string>
+#include <vector>
 
 class PDBParser {
 public:

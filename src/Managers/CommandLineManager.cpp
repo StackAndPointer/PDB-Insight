@@ -1,9 +1,11 @@
-#include "CommandLineManager.h"
+﻿#include "CommandLineManager.h"
 #include "ConfigManager.h"
 #include "PDBDownloader.h"
 #include "PDBExporter.h"
 #include "PDBHeaderGenerator.h"
 #include "PDBParser.h"
+#include "PDBCache.h"
+#include "PdbLoadService.h"
 #include "LanguageManager.h"
 #include <sstream>
 #include <algorithm>
@@ -68,6 +70,13 @@ bool CommandLineManager::ParseCommandLine(LPWSTR lpCmdLine) {
         else if (lowerArg == L"--timing") {
             m_options.measureTiming = true;
         }
+        else if (lowerArg == L"--cache") {
+            std::wstring value;
+            if (takeValue(value)) { m_options.cachePath = ExtractFilePath(value); m_options.useCache = true; }
+        }
+        else if (lowerArg == L"--no-cache") {
+            m_options.useCache = false;
+        }
         else if (IsPdbFile(arg)) {
             m_options.pdbPath = ExtractFilePath(arg);
         }
@@ -90,6 +99,8 @@ std::wstring CommandLineManager::GetHelpText() const {
     help += L"Options:\n";
     help += L"  -h, --help, /?     Show this help message\n";
     help += L"  -q, --quiet        Quiet mode (no UI, for batch processing)\n";
+    help += L"      --cache <path> Use a specific parser cache file\n";
+    help += L"      --no-cache     Disable parser cache for this run\n";
     help += L"  -d, --download     Auto-download PDB for DLL/EXE files\n";
     help += L"  -e, --export <format> Export format: csv, xml, json, idl, rust, csharp, header, allheaders\n";
     help += L"  -o, --output <path> Output file/directory path\n";
@@ -222,6 +233,7 @@ int CommandLineManager::RunCommandLine() const {
     }
 
     ConfigManager::GetInstance().Load();
+    const bool configCacheEnabled = ConfigManager::GetInstance().GetParseCacheEnabled();
     const std::wstring configuredLanguage = ConfigManager::GetInstance().GetLanguage();
     if (!LanguageManager::GetInstance().LoadLanguageByCode(configuredLanguage)) {
         LanguageManager::GetInstance().DetectAndLoadSystemLanguage();
@@ -247,32 +259,28 @@ int CommandLineManager::RunCommandLine() const {
         return 2;
     }
 
-    PDBParser parser;
     int lastReportedProgress = -1;
-    parser.SetProgressCallback([&](int percent, const std::wstring& status) {
-        if (m_options.quietMode) return;
-        if (percent < 100 && percent - lastReportedProgress < 5) return;
-        lastReportedProgress = percent;
-        WriteCommandLineLine(errorOutput, L"Progress " + std::to_wstring(percent) + L"%: " + status);
-    });
     std::vector<std::wstring> stageTimings;
-    if (m_options.measureTiming) {
-        parser.SetStageTimingCallback([&stageTimings](const std::wstring& fragment) {
-            stageTimings.push_back(fragment);
+    PdbLoadResult loadResult = PdbLoadService::Load(
+        pdbPath,
+        m_options.cachePath,
+        m_options.useCache && configCacheEnabled,
+        m_options.useCache && configCacheEnabled,
+        [&](int percent, const std::wstring& status) {
+            if (m_options.quietMode) return;
+            if (percent < 100 && percent - lastReportedProgress < 5) return;
+            lastReportedProgress = percent;
+            WriteCommandLineLine(errorOutput, L"Progress " + std::to_wstring(percent) + L"%: " + status);
         });
-    }
-    if (!parser.LoadPDB(pdbPath)) {
-        WriteCommandLineLine(errorOutput, L"Failed to open PDB: " + parser.GetLastError());
+    if (!loadResult.success) {
+        WriteCommandLineLine(errorOutput, L"Failed to open PDB: " + loadResult.errorMessage);
         return 3;
     }
-    const auto parseStart = std::chrono::steady_clock::now();
-    ModuleInfo module = parser.ParseModule();
-    const auto parseEnd = std::chrono::steady_clock::now();
+    ModuleInfo module = std::move(loadResult.module);
     module.pdbFileName = pdbPath;
 
     if (m_options.measureTiming) {
-        const auto parseMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-            parseEnd - parseStart).count();
+        const auto parseMs = loadResult.parseMs;
         std::wstring stageText;
         for (const auto& fragment : stageTimings) {
             if (!stageText.empty()) stageText += L" ";

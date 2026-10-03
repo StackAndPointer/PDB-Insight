@@ -1,4 +1,4 @@
-#include "ConfigManager.h"
+﻿#include "ConfigManager.h"
 #include <fstream>
 #include <sstream>
 #include <shlwapi.h>
@@ -14,7 +14,8 @@ ConfigManager::ConfigManager()
     : m_language(L"zh-CN")
     , m_numberMode(NUMBER_HEX)
     , m_expandBaseClasses(false)
-    , m_useMirrorSource(false) {
+    , m_useMirrorSource(false)
+    , m_parseCacheEnabled(true) {
     m_uiFontName = L"";
     m_codeFontName = L"";
 }
@@ -71,6 +72,8 @@ bool ConfigManager::Load() {
                 m_uiFontName = value;
             } else if (key == L"codeFontName") {
                 m_codeFontName = value;
+            } else if (key == L"parseCacheEnabled") {
+                m_parseCacheEnabled = (value == L"1");
             } else if (key.find(L"searchHistory[") == 0 && key.back() == L']') {
                 m_searchHistory.push_back(value);
             }
@@ -101,6 +104,7 @@ bool ConfigManager::Save() {
     file << L"mirrorSourceUrl=" << m_mirrorSourceUrl << L"\n";
     file << L"uiFontName=" << m_uiFontName << L"\n";
     file << L"codeFontName=" << m_codeFontName << L"\n";
+    file << L"parseCacheEnabled=" << (m_parseCacheEnabled ? L"1" : L"0") << L"\n";
     
     for (size_t i = 0; i < m_searchHistory.size(); ++i) {
         file << L"searchHistory[" << i << L"]=" << m_searchHistory[i] << L"\n";

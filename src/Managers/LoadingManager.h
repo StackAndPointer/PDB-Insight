@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include "PDBViewerGlobals.h"
 #include <atomic>
@@ -25,6 +25,7 @@ struct LoadingResult {
     ULONGLONG parseMs = 0;
     ULONGLONG backgroundMs = 0;
     ULONGLONG uiMs = 0;
+    bool fromCache = false;
     ModuleInfo module;
     std::wstring pdbPath;
     std::wstring errorMessage;
