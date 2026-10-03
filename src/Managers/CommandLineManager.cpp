@@ -91,7 +91,7 @@ std::wstring CommandLineManager::GetHelpText() const {
     help += L"  -h, --help, /?     Show this help message\n";
     help += L"  -q, --quiet        Quiet mode (no UI, for batch processing)\n";
     help += L"  -d, --download     Auto-download PDB for DLL/EXE files\n";
-    help += L"  -e, --export <format> Export format: csv, xml, header, allheaders\n";
+    help += L"  -e, --export <format> Export format: csv, xml, json, idl, rust, csharp, header, allheaders\n";
     help += L"  -o, --output <path> Output file/directory path\n";
     help += L"  -c, --class <name> Export specific class/struct\n";
     help += L"  -a, --all          Export all classes/structs\n";
@@ -314,6 +314,18 @@ int CommandLineManager::RunCommandLine() const {
     } else if (m_options.exportFormat == L"xml") {
         outputPath = ResolveCommandLineFile(outputPath, L"export.xml");
         success = PDBExporter::ExportToXML(module, outputPath, expandBaseClasses);
+    } else if (m_options.exportFormat == L"json") {
+        outputPath = ResolveCommandLineFile(outputPath, L"layout.json");
+        success = PDBExporter::ExportToJson(module, outputPath, expandBaseClasses);
+    } else if (m_options.exportFormat == L"idl") {
+        outputPath = ResolveCommandLineFile(outputPath, L"export.idl");
+        success = PDBExporter::ExportToIdl(module, outputPath, expandBaseClasses);
+    } else if (m_options.exportFormat == L"rust") {
+        outputPath = ResolveCommandLineFile(outputPath, L"layout.rs");
+        success = PDBExporter::ExportToRust(module, outputPath, expandBaseClasses);
+    } else if (m_options.exportFormat == L"csharp" || m_options.exportFormat == L"cs") {
+        outputPath = ResolveCommandLineFile(outputPath, L"layout.cs");
+        success = PDBExporter::ExportToCSharp(module, outputPath, expandBaseClasses);
     } else if (m_options.exportFormat == L"header" ||
                m_options.exportFormat == L"allheaders") {
         const bool exportAll = m_options.exportAll ||
