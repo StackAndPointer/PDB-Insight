@@ -196,7 +196,7 @@
     "comment_issue_virtual_base": "virtual base cannot be flattened",
     "comment_issue_bitfield": "bitfield layout",
     "comment_issue_vtable_slot": "vtable slot present",
-    "comment_issue_alignment_unknown": "type alignment inferred",
+    "comment_issue_alignment_inferred": "type alignment inferred",
     "comment_issue_cyclic_base": "cyclic base class reference",
     "comment_issue_depth_limit": "inheritance depth limit reached",
     

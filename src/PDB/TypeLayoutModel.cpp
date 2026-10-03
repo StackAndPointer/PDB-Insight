@@ -145,7 +145,9 @@ TypeLayoutModel TypeLayoutModel::Build(const ClassInfo& type,
         AddIssue(model.issues, L"anonymous_type", type.name);
     }
     if (!type.alignmentKnown) {
-        AddIssue(model.issues, L"alignment_unknown", type.name);
+        // DIA does not expose record alignment. When we could not derive it
+        // from members the value is an inference, not a known fact.
+        AddIssue(model.issues, L"alignment_inferred", type.name);
     }
     for (const auto& vfunc : type.virtualFunctions) {
         if (vfunc.vtableIndex >= 0) {

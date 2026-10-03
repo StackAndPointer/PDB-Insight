@@ -196,7 +196,7 @@
     "comment_issue_virtual_base": "虚基类无法扁平化",
     "comment_issue_bitfield": "位域布局",
     "comment_issue_vtable_slot": "包含虚表槽",
-    "comment_issue_alignment_unknown": "类型对齐已推断",
+    "comment_issue_alignment_inferred": "类型对齐已推断",
     "comment_issue_cyclic_base": "基类引用成环",
     "comment_issue_depth_limit": "达到继承深度上限",
     

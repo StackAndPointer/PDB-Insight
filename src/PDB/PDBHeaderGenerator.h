@@ -30,7 +30,11 @@ public:
     static std::wstring BuildReconstructionBanner(const TypeLayoutModel& layout);
     static LONG ResolveOffset(LONG offset, LONG baseOffset = 0);
     static std::wstring FlattenName(const std::wstring& name);
+    // Convert a PDB type spelling into a C++ declaration. A name that already
+    // contains template syntax is emitted intact so consumers see
+    // GoldenTemplate<int> instead of a flattened GoldenTemplate_int_ alias.
     static std::wstring ProcessTypeName(const std::wstring& name, const ExportSettings& settings);
+    static std::wstring ProcessDeclarationName(const std::wstring& name, const ExportSettings& settings);
     static std::wstring RenderDeclaration(const TypeRef& type, const std::wstring& name);
     static std::wstring RenderDeclaration(const TypeRef& type, const std::wstring& name,
                                           bool annotateUnresolved);

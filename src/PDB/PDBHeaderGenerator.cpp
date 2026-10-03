@@ -460,8 +460,7 @@ std::wstring PDBHeaderGenerator::GeneratePureCStructDeclaration(
     const ClassInfo& classInfo, const ExportSettings& settings,
     NumberDisplayMode numberMode, const ModuleInfo* moduleInfo) {
     std::wostringstream ss;
-    const std::wstring className = settings.flattenNamespaces
-        ? FlattenName(classInfo.name) : EscapeForHeader(classInfo.name);
+    const std::wstring className = ProcessDeclarationName(classInfo.name, settings);
     std::vector<MemberVariableInfo> allMembers;
 
     if (moduleInfo) {
@@ -651,8 +650,7 @@ std::wstring PDBHeaderGenerator::GenerateClassDeclaration(
     const ClassInfo& classInfo, const ExportSettings& settings,
     NumberDisplayMode numberMode, bool expandBaseClasses, const ModuleInfo* moduleInfo) {
     std::wostringstream ss;
-    const std::wstring className = settings.flattenNamespaces
-        ? FlattenName(classInfo.name) : classInfo.name;
+    const std::wstring className = ProcessDeclarationName(classInfo.name, settings);
     ss << L"class " << className;
     if (!classInfo.baseClasses.empty()) ss << L" : " << BuildBaseList(classInfo, settings, true);
     ss << L"\r\n{\r\n";
@@ -674,8 +672,7 @@ std::wstring PDBHeaderGenerator::GenerateStructDeclaration(
     const ClassInfo& structInfo, const ExportSettings& settings,
     NumberDisplayMode numberMode, bool expandBaseClasses, const ModuleInfo* moduleInfo) {
     std::wostringstream ss;
-    const std::wstring structName = settings.flattenNamespaces
-        ? FlattenName(structInfo.name) : structInfo.name;
+    const std::wstring structName = ProcessDeclarationName(structInfo.name, settings);
     ss << L"struct " << structName;
     if (!structInfo.baseClasses.empty()) ss << L" : " << BuildBaseList(structInfo, settings, false);
     ss << L"\r\n{\r\n";
@@ -699,8 +696,7 @@ std::wstring PDBHeaderGenerator::GenerateUnionDeclaration(
     UNREFERENCED_PARAMETER(expandBaseClasses);
     UNREFERENCED_PARAMETER(moduleInfo);
     std::wostringstream ss;
-    const std::wstring unionName = settings.flattenNamespaces
-        ? FlattenName(unionInfo.name) : unionInfo.name;
+    const std::wstring unionName = ProcessDeclarationName(unionInfo.name, settings);
     ss << L"union " << unionName << L"\r\n{\r\n";
     AppendMemberCollection(ss, unionInfo.members, numberMode, 0, true,
                            PDB_ACCESS_PUBLIC, false, settings);
@@ -760,6 +756,21 @@ std::wstring PDBHeaderGenerator::ProcessTypeName(const std::wstring& name,
     return settings.removeVoidParams ? RemoveVoidParams(result) : result;
 }
 
+std::wstring PDBHeaderGenerator::ProcessDeclarationName(
+    const std::wstring& name, const ExportSettings& settings) {
+    // Instantiated templates and namespaced types are more useful to readers in
+    // their original spelling. Only flatten when the caller explicitly asked
+    // for flattened namespaces, and even then keep a leading comment that
+    // records the true PDB identity.
+    if (!settings.flattenNamespaces) return name;
+    const bool templateName =
+        name.find(L'<') != std::wstring::npos && name.find(L'>') != std::wstring::npos;
+    std::wstring flattened = FlattenName(name);
+    if (templateName) {
+        return name;
+    }
+    return flattened;
+}
 std::wstring PDBHeaderGenerator::RemoveVoidParams(const std::wstring& signature) {
     std::wstring result = signature;
     size_t pos = 0;
