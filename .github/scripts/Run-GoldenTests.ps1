@@ -377,6 +377,43 @@ if ($bitfieldMembers['rest'].bitSize -ne 24 -or $bitfieldMembers['rest'].bitPosi
     throw 'GoldenBitfield rest must be bit 8 width 24.'
 }
 
+$nestedLayout = $typesByName['GoldenNested']
+if (-not $nestedLayout) { throw 'JSON layout is missing GoldenNested.' }
+$nestedMembers = @{}
+foreach ($member in @($nestedLayout.members)) { $nestedMembers[$member.name] = $member }
+if ($nestedMembers['inner'].type -ne 'GoldenNested::Inner' -or $nestedMembers['inner'].offset -ne 0) {
+    throw 'GoldenNested inner must preserve its nested type spelling and offset 0.'
+}
+if ($nestedMembers['pointer'].type -ne 'GoldenNested::Inner *' -or $nestedMembers['pointer'].offset -ne 8) {
+    throw 'GoldenNested pointer must preserve its nested type spelling and offset 8.'
+}
+
+$virtualBaseLayout = $typesByName['GoldenVirtualBase']
+if (-not $virtualBaseLayout) { throw 'JSON layout is missing GoldenVirtualBase.' }
+if ($virtualBaseLayout.size -ne 8) {
+    throw "GoldenVirtualBase size was $($virtualBaseLayout.size), expected 8."
+}
+$expectedVirtualSlots = @{ '~GoldenVirtualBase' = 0; value = 1; __vecDelDtor = 2 }
+$virtualSlotMap = @{}
+foreach ($function in @($virtualBaseLayout.virtualFunctions)) {
+    $virtualSlotMap[[string]$function.name] = $function.vtableIndex
+}
+foreach ($entry in $expectedVirtualSlots.GetEnumerator()) {
+    if (-not $virtualSlotMap.ContainsKey($entry.Key) -or
+        $virtualSlotMap[$entry.Key] -ne $entry.Value) {
+        throw "GoldenVirtualBase virtual function '$($entry.Key)' must be at vtable slot $($entry.Value)."
+    }
+}
+
+$withVTableLayout = $typesByName['GoldenWithVTable']
+if (-not $withVTableLayout) { throw 'JSON layout is missing GoldenWithVTable.' }
+if ($withVTableLayout.grade -ne 'layout-only') {
+    throw "GoldenWithVTable grade was '$($withVTableLayout.grade)', expected 'layout-only'."
+}
+if ($withVTableLayout.bases[0].name -ne 'GoldenVirtualBase' -or $withVTableLayout.bases[0].offset -ne 0) {
+    throw 'GoldenWithVTable must preserve GoldenVirtualBase at offset 0.'
+}
+
 $vtableLayout = $typesByName['GoldenWithVTable']
 if (-not $vtableLayout) { throw 'JSON layout is missing GoldenWithVTable.' }
 $slots = @($vtableLayout.virtualFunctions | Where-Object { $_.vtableIndex -ge 0 } | Sort-Object vtableIndex)
