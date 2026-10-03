@@ -88,22 +88,19 @@ bool TemplateExporter::Export(const TemplateExportContext& context,
                               const std::wstring& templateText,
                               const std::wstring& outputPath) {
     if (templateText.empty() || outputPath.empty()) return false;
-    std::wostringstream output;
-    std::wstring document = ReplaceAll(templateText, L"{{module.name}}", context.moduleName);
-    document = ReplaceAll(document, L"{{module.pdb}}", context.pdbFileName);
 
-    std::wostringstream types;
+    std::wstring document = templateText;
     const size_t typesMarker = document.find(L"{{types}}");
+    // The block between {{types}} and the end of the template is the
+    // per-type body. The marker and that body are replaced by the expansion
+    // of every type; any text before the marker is kept as a prefix.
+    const std::wstring prefix = typesMarker == std::wstring::npos
+        ? document : document.substr(0, typesMarker);
     const std::wstring typeBlockTemplate = typesMarker == std::wstring::npos
         ? std::wstring() : document.substr(typesMarker + 9);
-    for (const auto& type : context.types) {
-        std::wstring typeText = ReplaceAll(templateText, L"{{type.name}}", type.name);
-        typeText = ReplaceAll(typeText, L"{{type.kind}}", type.kind);
-        typeText = ReplaceAll(typeText, L"{{type.grade}}", type.grade);
-        typeText = ReplaceAll(typeText, L"{{type.size}}", Number(type.size));
-        typeText = ReplaceAll(typeText, L"{{type.memberCount}}",
-                              std::to_wstring(type.members.size()));
 
+    std::wostringstream types;
+    for (const auto& type : context.types) {
         std::wostringstream members;
         for (const auto& member : type.members) {
             std::wstring memberLine = L"{{member.name}} {{member.type}} "
@@ -116,11 +113,8 @@ bool TemplateExporter::Export(const TemplateExportContext& context,
             memberLine = ReplaceAll(memberLine, L"{{member.access}}", AccessName(member.access));
             members << memberLine << L"\n";
         }
-        typeText = ReplaceAll(typeText, L"{{type.members}}", members.str());
-        std::wstring block = typeText;
-        if (typesMarker != std::wstring::npos) {
-            block = typeBlockTemplate;
-        }
+
+        std::wstring block = typeBlockTemplate;
         block = ReplaceAll(block, L"{{type.name}}", type.name);
         block = ReplaceAll(block, L"{{type.kind}}", type.kind);
         block = ReplaceAll(block, L"{{type.grade}}", type.grade);
@@ -130,13 +124,13 @@ bool TemplateExporter::Export(const TemplateExportContext& context,
         block = ReplaceAll(block, L"{{type.members}}", members.str());
         types << block << L"\n";
     }
-    if (typesMarker != std::wstring::npos) {
-        document.replace(typesMarker, 9, types.str());
-    }
-    output << document;
-    return PDBExporter::WriteUtf8File(outputPath, output.str());
-}
 
+    std::wstring output = typesMarker == std::wstring::npos
+        ? document : prefix + types.str();
+    output = ReplaceAll(output, L"{{module.name}}", context.moduleName);
+    output = ReplaceAll(output, L"{{module.pdb}}", context.pdbFileName);
+    return PDBExporter::WriteUtf8File(outputPath, output);
+}
 bool TemplateExporter::ExportFile(const ModuleInfo& moduleInfo,
                                   const std::wstring& templatePath,
                                   const std::wstring& outputPath,
