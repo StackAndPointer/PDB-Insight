@@ -36,8 +36,19 @@ A powerful, lightweight PDB (Program Database) viewer tool based on Win32 API an
 
 - **CSV Format** - Export all data, functions only, or classes only
 - **XML Format** - Structured export of all symbol information
+- **JSON Layout** - Machine-readable reconstruction grades, issues, members, and offsets
+- **IDL / Rust / C#** - Cross-language layout stubs for interop work
 - **C++ Headers** - Export single class or batch export all headers
 - **Enhanced Options** - Flatten namespaces, remove void params, include address comments
+
+### Parsing and Comparison
+
+- **Binary Parse Cache** - Reuse a parsed snapshot when the PDB identity is unchanged
+- **ABI Diff** - Compare two PDBs and report type, member, offset, size, base, and vtable changes
+- **Reconstruction Grades** - `exact`, `partial`, `layout-only`, and `unresolved`
+
+See [docs/SUPPORT_MATRIX.md](docs/SUPPORT_MATRIX.md) for type coverage,
+template behavior, and known limitations.
 
 ### Search Function
 
@@ -66,8 +77,13 @@ PDBInsight.exe [options] [file]
 Options:
   -h, --help        Show help
   -q, --quiet       Quiet mode (no UI, for batch processing)
+      --cache PATH  Use a specific parser cache file
+      --no-cache    Disable parser cache for this run
+      --diff PDB    Compare another PDB and report ABI changes
+      --diff-output PATH
+                    Write ABI diff JSON to a specific file
   -d, --download    Auto-download PDB for DLL/EXE
-  -e, --export      Export format (csv, xml, header, allheaders)
+  -e, --export      Export format (csv, xml, json, idl, rust, csharp, header, allheaders)
   -o, --output      Output file/directory path
   -c, --class       Export specific class/struct
   -a, --all         Export all classes/structs
@@ -78,8 +94,16 @@ Examples:
   PDBInsight.exe -d kernel32.dll            # Open DLL and auto-download PDB
   PDBInsight.exe -e csv -o output.csv mylib.pdb  # Export to CSV
   PDBInsight.exe -e header -c MyClass -o MyClass.h mylib.pdb  # Export specific class
+  PDBInsight.exe --diff old.pdb -o abi-diff.json new.pdb  # Detect ABI changes
   PDBInsight.exe -l mylib.pdb               # List all classes
 ```
+
+### Complex C++ Policy
+
+PDB files normally describe instantiated types, not the original template
+declarations. PDB Insight therefore favors semantic fidelity and readable
+concrete declarations over pretending to restore source text. Missing template
+arguments, anonymous names, and external dependencies are marked explicitly.
 
 ### User Interface
 
