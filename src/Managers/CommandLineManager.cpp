@@ -1,4 +1,4 @@
-﻿#include "CommandLineManager.h"
+#include "CommandLineManager.h"
 #include "ConfigManager.h"
 #include "PDBDownloader.h"
 #include "PDBExporter.h"
@@ -7,6 +7,7 @@
 #include "PDBCache.h"
 #include "PdbLoadService.h"
 #include "AbiDiffer.h"
+#include "TemplateExporter.h"
 #include "LanguageManager.h"
 #include <sstream>
 #include <algorithm>
@@ -86,6 +87,10 @@ bool CommandLineManager::ParseCommandLine(LPWSTR lpCmdLine) {
             std::wstring value;
             if (takeValue(value)) m_options.diffOutputPath = ExtractFilePath(value);
         }
+        else if (lowerArg == L"--template") {
+            std::wstring value;
+            if (takeValue(value)) m_options.templatePath = ExtractFilePath(value);
+        }
         else if (IsPdbFile(arg)) {
             m_options.pdbPath = ExtractFilePath(arg);
         }
@@ -113,7 +118,8 @@ std::wstring CommandLineManager::GetHelpText() const {
     help += L"      --diff <pdb>   Compare another PDB and report ABI changes\n";
     help += L"      --diff-output <path> Write ABI diff JSON to a file\n";
     help += L"  -d, --download     Auto-download PDB for DLL/EXE files\n";
-    help += L"  -e, --export <format> Export format: csv, xml, json, idl, rust, csharp, header, allheaders\n";
+    help += L"  -e, --export <format> Export format: csv, classes-csv, xml, json, enums, idl, rust, csharp, header, allheaders, template\n";
+    help += L"      --template <path>  Template file for -e template\n";
     help += L"  -o, --output <path> Output file/directory path\n";
     help += L"  -c, --class <name> Export specific class/struct\n";
     help += L"  -a, --all          Export all classes/structs\n";
@@ -369,12 +375,22 @@ int CommandLineManager::RunCommandLine() const {
     if (m_options.exportFormat == L"csv") {
         outputPath = ResolveCommandLineFile(outputPath, L"export.csv");
         success = PDBExporter::ExportToCSV(module, outputPath, expandBaseClasses, language);
+    } else if (m_options.exportFormat == L"classes-csv") {
+        outputPath = ResolveCommandLineFile(outputPath, L"classes.csv");
+        success = PDBExporter::ExportClassesToCSV(module.classes, outputPath,
+            expandBaseClasses, language, &module) &&
+            PDBExporter::ExportClassesToCSV(module.structs, outputPath,
+            expandBaseClasses, language, &module);
     } else if (m_options.exportFormat == L"xml") {
         outputPath = ResolveCommandLineFile(outputPath, L"export.xml");
         success = PDBExporter::ExportToXML(module, outputPath, expandBaseClasses);
     } else if (m_options.exportFormat == L"json") {
         outputPath = ResolveCommandLineFile(outputPath, L"layout.json");
         success = PDBExporter::ExportToJson(module, outputPath, expandBaseClasses);
+    } else if (m_options.exportFormat == L"enums") {
+        outputPath = ResolveCommandLineFile(outputPath, L"enums.h");
+        success = PDBHeaderGenerator::GenerateExplicitEnumsHeader(module, outputPath, settings,
+            numberMode, expandBaseClasses);
     } else if (m_options.exportFormat == L"idl") {
         outputPath = ResolveCommandLineFile(outputPath, L"export.idl");
         success = PDBExporter::ExportToIdl(module, outputPath, expandBaseClasses);
@@ -384,6 +400,15 @@ int CommandLineManager::RunCommandLine() const {
     } else if (m_options.exportFormat == L"csharp" || m_options.exportFormat == L"cs") {
         outputPath = ResolveCommandLineFile(outputPath, L"layout.cs");
         success = PDBExporter::ExportToCSharp(module, outputPath, expandBaseClasses);
+    } else if (m_options.exportFormat == L"template" || m_options.exportFormat == L"scripted") {
+        if (m_options.templatePath.empty()) {
+            WriteCommandLineLine(errorOutput, L"--template is required for template export.");
+            if (SUCCEEDED(comResult)) CoUninitialize();
+            return 2;
+        }
+        outputPath = ResolveCommandLineFile(outputPath, L"template-export.txt");
+        success = TemplateExporter::ExportFile(module, m_options.templatePath,
+            outputPath, expandBaseClasses);
     } else if (m_options.exportFormat == L"header" ||
                m_options.exportFormat == L"allheaders") {
         const bool exportAll = m_options.exportAll ||

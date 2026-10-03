@@ -205,7 +205,9 @@ std::vector<SyntaxKind> ClassifyIdentifiers(
 
 }  // namespace
 
-std::vector<SyntaxSpan> BuildSyntaxSpans(const std::wstring& sourceText) {
+std::vector<SyntaxSpan> BuildSyntaxSpans(
+    const std::wstring& sourceText,
+    const std::vector<std::wstring>& knownTypeNames) {
     std::vector<SyntaxSpan> spans;
     if (sourceText.empty()) return spans;
 
@@ -230,26 +232,19 @@ std::vector<SyntaxSpan> BuildSyntaxSpans(const std::wstring& sourceText) {
     };
 
     std::unordered_set<std::wstring> typeNames = basicTypes;
-    if (g_pdbLoaded) {
-        auto addType = [&typeNames](const std::wstring& name) {
-            if (name.empty()) return;
-            typeNames.insert(name);
-            typeNames.insert(PDBHeaderGenerator::FlattenName(name));
-            const size_t templatePos = name.find(L'<');
-            const std::wstring withoutTemplate = templatePos == std::wstring::npos
-                ? name : name.substr(0, templatePos);
-            typeNames.insert(withoutTemplate);
-            const size_t namespacePos = withoutTemplate.rfind(L"::");
-            if (namespacePos != std::wstring::npos) {
-                typeNames.insert(withoutTemplate.substr(namespacePos + 2));
-            }
-            if (templatePos != std::wstring::npos) typeNames.insert(name.substr(0, templatePos));
-        };
-        for (const auto& cls : g_moduleInfo.classes) addType(cls.name);
-        for (const auto& str : g_moduleInfo.structs) addType(str.name);
-        for (const auto& uni : g_moduleInfo.unions) addType(uni.name);
-        for (const auto& enm : g_moduleInfo.enums) addType(enm.name);
-    }
+    auto addType = [&typeNames](const std::wstring& name) {
+        if (name.empty()) return;
+        typeNames.insert(name);
+        const size_t templatePos = name.find(L'<');
+        const std::wstring withoutTemplate = templatePos == std::wstring::npos
+            ? name : name.substr(0, templatePos);
+        typeNames.insert(withoutTemplate);
+        const size_t namespacePos = withoutTemplate.rfind(L"::");
+        if (namespacePos != std::wstring::npos) {
+            typeNames.insert(withoutTemplate.substr(namespacePos + 2));
+        }
+    };
+    for (const auto& name : knownTypeNames) addType(name);
 
     const auto isIdentStart = IsIdentStart;
     const auto isIdentChar = IsIdentChar;
@@ -362,7 +357,25 @@ std::vector<SyntaxSpan> BuildSyntaxSpans(const std::wstring& sourceText) {
     return spans;
 }
 
-static std::wstring ReadRichEditText(HWND hRichEdit) {
+std::vector<SyntaxSpan> BuildSyntaxSpansForTest(const std::wstring& sourceText) {
+    return BuildSyntaxSpans(sourceText, {});
+}
+
+std::vector<SyntaxSpan> BuildSyntaxSpans(const std::wstring& sourceText) {
+    std::vector<std::wstring> knownTypeNames;
+    if (g_pdbLoaded) {
+        auto addType = [&knownTypeNames](const std::wstring& name) {
+            if (!name.empty()) knownTypeNames.push_back(name);
+        };
+        for (const auto& cls : g_moduleInfo.classes) addType(cls.name);
+        for (const auto& str : g_moduleInfo.structs) addType(str.name);
+        for (const auto& uni : g_moduleInfo.unions) addType(uni.name);
+        for (const auto& enm : g_moduleInfo.enums) addType(enm.name);
+    }
+    return BuildSyntaxSpans(sourceText, knownTypeNames);
+}
+
+std::wstring ReadRichEditText(HWND hRichEdit) {
     GETTEXTLENGTHEX lengthQuery{};
     lengthQuery.flags = GTL_NUMCHARS;
     lengthQuery.codepage = 1200;
@@ -392,7 +405,8 @@ void FillCodeFaceAndSize(CHARFORMAT2& cf) {
     if (!font) return;
     LOGFONTW lf{};
     if (GetObjectW(font, sizeof(lf), &lf) <= 0) return;
-    wcsncpy_s(cf.szFaceName, lf.lfFaceName, _TRUNCATE);
+    lstrcpynW(reinterpret_cast<LPWSTR>(cf.szFaceName), lf.lfFaceName,
+              ARRAYSIZE(cf.szFaceName));
     cf.yHeight = static_cast<LONG>(MulDiv(-lf.lfHeight, 72 * 20, FontManager::GetDPI()));
 }
 

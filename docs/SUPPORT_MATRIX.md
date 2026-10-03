@@ -1,0 +1,100 @@
+# PDB Insight Support Matrix
+
+This document defines the intended fidelity of PDB Insight output. The goal is
+semantic reconstruction, not source-level restoration.
+
+## Reconstruction Grades
+
+| Grade | Meaning |
+| --- | --- |
+| `exact` | Type size and member layout are complete, and emitted declarations should compile with minimal external dependencies. |
+| `partial` | Member layout is complete, but template arguments, anonymous names, or external type spellings are incomplete. |
+| `layout-only` | Size and offsets are trustworthy, but names or declaration forms may not be source-compatible. |
+| `unresolved` | The PDB does not contain enough information to reconstruct the type reliably. |
+
+Every generated header starts with the grade and a list of known issues. JSON
+exports expose the same information in each type's `grade` and `issues` fields.
+The golden test suite renders the fixture PDB and asserts grades, sizes, member
+offsets, base offsets, bitfield positions, and vtable slots against
+`tests/golden/expected/layout.json`.
+
+## Type Coverage
+
+| Type or feature | Reconstruction | Notes |
+| --- | --- | --- |
+| C structs and unions | `exact` or `partial` | Layout is reconstructed from DIA symbols. Anonymous aggregates can be expanded when enabled. |
+| C++ classes | `exact`, `partial`, or `layout-only` | Multiple inheritance, virtual bases, access control, and vtable slots are represented when DIA exposes them. |
+| Multiple inheritance | `partial` | Base offsets are emitted. Some base-class members can require expansion to preserve the full layout. |
+| Virtual inheritance | `layout-only` | The PDB exposes layout details, but source-level base declarations cannot always be reconstructed exactly. |
+| Bitfields | `exact` or `partial` | Bit position and width are preserved when available. Bitfield names are sometimes synthetic. |
+| Anonymous unions and structs | `partial` | Optional expansion preserves member visibility. Synthetic names are clearly marked as generated. |
+| Enums | `exact` or `partial` | Underlying type and values are emitted. Scoped and anonymous names can differ from source. |
+| Instantiated templates | `partial` | Concrete instantiations keep the readable specialization name, such as `GoldenTemplate<int>`, and are graded partial because original template parameter names are generally unavailable. |
+| Uninstantiated templates | `unresolved` | PDBs usually do not contain enough source information to reconstruct these. |
+| External or forward-declared types | `layout-only` or `unresolved` | Output may need user-provided declarations or include files. |
+| Function pointer and complex declarators | `partial` | Structured type references preserve arrays, pointers, references, and calling conventions; spelling can still require review. |
+
+## Calling Conventions
+
+The parser records `cdecl`, `stdcall`, `fastcall`, `vectorcall`, `thiscall`,
+and unknown calling conventions when DIA exposes them. Generated headers and
+syntax highlighting preserve these where they affect the declaration.
+
+## Compiler and PDB Scope
+
+PDB Insight is designed for Microsoft DIA Symbol PDBs, especially PDBs produced
+by Visual C++ toolchains. Other producers may expose less type information.
+
+The parser does not promise:
+
+- original template parameter names
+- original anonymous aggregate names
+- exact source formatting or comments
+- complete reconstruction of uninstantiated templates
+- stable ABI when a generated type depends on an external unresolved type
+
+## Cache and Identity
+
+Parsed modules are cached as a binary snapshot. The cache identity is based on
+the PDB signature derived from its GUID and Age, so a regenerated PDB with a
+different identity will not reuse stale type data. The default cache path is
+the PDB path with a `.pdbcache` suffix.
+
+## Export Formats
+
+| Format | Intended use |
+| --- | --- |
+| C++ header | Human-readable reconstruction and SDK bootstrapping. |
+| JSON | Automation, regression checks, and custom tooling. Emits both an ordered `types` array and a strict `typesByName` dictionary. |
+| Template / scripted | Sandboxed text templates with type filters, base/vtable/issue expansion, and custom naming rules. |
+| CSV / XML | Spreadsheet and symbol inventory workflows. |
+| IDL | COM-oriented interop stubs. |
+| Rust | `#[repr(C)]` layout inspection. |
+| C# | `[StructLayout]` layout inspection. |
+| ABI diff JSON | Detecting added, removed, shifted, or changed members and virtual functions. |
+
+## ABI Diff Semantics
+
+ABI diff reports type additions and removals, size changes, base changes,
+member additions and removals, offset and size changes, member type changes,
+and virtual-function additions, removals, and index changes.
+
+Breaking changes are marked conservatively. Removing a type or member, changing
+an offset or size, changing a base class, and changing a vtable slot are treated
+as breaking. Adding a type is non-breaking.
+
+## Known Limitations
+
+- DIA can omit source names for template parameters and anonymous types.
+- A type may be readable and layout-correct while still not compiling without
+  external declarations.
+- Member offsets can require reconstruction when a PDB omits explicit offsets.
+  Reconstructed offsets are marked in the layout model.
+- Record alignment is not exposed by DIA and is inferred from member and base
+  alignment. Headers mark it with an `alignment_inferred` note rather than
+  claiming a known value.
+- Header text is a rendering of the layout model. The structured JSON export is
+  the canonical machine-readable representation.
+- The UI uses a shared parse and export pipeline, but visual syntax highlighting
+  is still derived from the generated header text rather than from a fully
+  independent semantic render graph.

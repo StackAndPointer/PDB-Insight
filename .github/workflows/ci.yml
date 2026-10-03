@@ -67,6 +67,16 @@ jobs:
         run: |
           .\.github\scripts\Run-GoldenTests.ps1 -ExePath "x64\${{ matrix.configuration }}\PDB Insight.exe" -Configuration "${{ matrix.configuration }}"
 
+      - name: Upload golden reconstruction artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: PDB-Insight-golden-${{ matrix.configuration }}
+          path: |
+            .tmp-build/golden/${{ matrix.configuration }}/exports/
+            .tmp-build/golden/${{ matrix.configuration }}/*.pdb
+          if-no-files-found: warn
+
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:

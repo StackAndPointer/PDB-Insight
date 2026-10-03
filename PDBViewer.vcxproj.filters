@@ -72,6 +72,9 @@
     <ClInclude Include="src\Managers\HeaderViewManager.h">
       <Filter>头文件</Filter>
     </ClInclude>
+    <ClInclude Include="src\Managers\HeaderRenderPlan.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
     <ClInclude Include="src\Managers\ListViewManager.h">
       <Filter>头文件</Filter>
     </ClInclude>
@@ -153,6 +156,9 @@
       <Filter>源文件</Filter>
     </ClCompile>
     <ClCompile Include="src\Managers\HeaderViewManager.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="src\Managers\HeaderRenderPlan.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
     <ClCompile Include="src\Managers\HeaderSyntaxSpans.cpp">

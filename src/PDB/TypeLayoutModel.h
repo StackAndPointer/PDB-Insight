@@ -42,6 +42,16 @@ struct TypeLayoutIssue {
     std::wstring detail;
 };
 
+// An enum does not have member layout, but it still needs the same
+// "can this be compiled as-is" grading as a class: names and values can be
+// complete, or the underlying type or a value name can be unknown.
+struct EnumLayoutModel {
+    std::wstring typeName;
+    ULONGLONG size = 0;
+    ReconstructionGrade grade = ReconstructionGrade::Exact;
+    std::vector<TypeLayoutIssue> issues;
+};
+
 struct TypeLayoutModel {
     std::wstring typeName;
     std::wstring kind;
@@ -60,5 +70,6 @@ struct TypeLayoutModel {
                                  const ModuleInfo* module,
                                  bool expandBaseClasses,
                                  bool flattenForC);
+    static EnumLayoutModel BuildEnum(const EnumInfo& type);
     static const wchar_t* GradeName(ReconstructionGrade grade);
 };

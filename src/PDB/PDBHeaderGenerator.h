@@ -15,6 +15,7 @@ public:
     static bool GenerateClassHeader(const ClassInfo& classInfo, const std::wstring& filePath, const ExportSettings& settings, NumberDisplayMode numberMode = NUMBER_HEX, bool expandBaseClasses = false, const ModuleInfo* moduleInfo = nullptr);
     static bool GenerateAllHeaders(const ModuleInfo& moduleInfo, const std::wstring& directoryPath, const ExportSettings& settings, NumberDisplayMode numberMode = NUMBER_HEX, bool expandBaseClasses = false);
     static bool GenerateEnumsHeader(const ModuleInfo& moduleInfo, const std::wstring& filePath, const ExportSettings& settings, NumberDisplayMode numberMode = NUMBER_HEX, bool expandBaseClasses = false);
+    static bool GenerateExplicitEnumsHeader(const ModuleInfo& moduleInfo, const std::wstring& filePath, const ExportSettings& settings, NumberDisplayMode numberMode = NUMBER_HEX, bool expandBaseClasses = false);
     static std::wstring GenerateClassDeclaration(const ClassInfo& classInfo, NumberDisplayMode numberMode = NUMBER_HEX, bool expandBaseClasses = false, const ModuleInfo* moduleInfo = nullptr);
     static std::wstring GenerateStructDeclaration(const ClassInfo& structInfo, NumberDisplayMode numberMode = NUMBER_HEX, bool expandBaseClasses = false, const ModuleInfo* moduleInfo = nullptr);
     static std::wstring GenerateUnionDeclaration(const ClassInfo& unionInfo, NumberDisplayMode numberMode = NUMBER_HEX, bool expandBaseClasses = false, const ModuleInfo* moduleInfo = nullptr);
@@ -30,7 +31,11 @@ public:
     static std::wstring BuildReconstructionBanner(const TypeLayoutModel& layout);
     static LONG ResolveOffset(LONG offset, LONG baseOffset = 0);
     static std::wstring FlattenName(const std::wstring& name);
+    // Convert a PDB type spelling into a C++ declaration. A name that already
+    // contains template syntax is emitted intact so consumers see
+    // GoldenTemplate<int> instead of a flattened GoldenTemplate_int_ alias.
     static std::wstring ProcessTypeName(const std::wstring& name, const ExportSettings& settings);
+    static std::wstring ProcessDeclarationName(const std::wstring& name, const ExportSettings& settings);
     static std::wstring RenderDeclaration(const TypeRef& type, const std::wstring& name);
     static std::wstring RenderDeclaration(const TypeRef& type, const std::wstring& name,
                                           bool annotateUnresolved);

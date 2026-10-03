@@ -1,4 +1,4 @@
-﻿#include "PDBHeaderGenerator.h"
+#include "PDBHeaderGenerator.h"
 #include "PDBParser.h"
 #include "TypeLayoutModel.h"
 #include "LanguageManager.h"
@@ -413,8 +413,9 @@ bool PDBHeaderGenerator::GenerateAllHeaders(const ModuleInfo& moduleInfo,
     bool success = true;
     auto exportGroup = [&](const std::vector<ClassInfo>& types) {
         for (const auto& type : types) {
-            const std::wstring displayName = settings.flattenNamespaces
-                ? FlattenName(type.name) : type.name;
+            // File names are sanitized for the filesystem; instantiated
+            // templates still keep their readable display spelling.
+            const std::wstring displayName = ProcessDeclarationName(type.name, settings);
             const std::wstring filePath = directoryPath + L"\\" + EscapeForHeader(displayName) + L".h";
             success = GenerateClassHeader(type, filePath, settings, numberMode,
                                           expandBaseClasses, &moduleInfo) && success;
@@ -460,8 +461,7 @@ std::wstring PDBHeaderGenerator::GeneratePureCStructDeclaration(
     const ClassInfo& classInfo, const ExportSettings& settings,
     NumberDisplayMode numberMode, const ModuleInfo* moduleInfo) {
     std::wostringstream ss;
-    const std::wstring className = settings.flattenNamespaces
-        ? FlattenName(classInfo.name) : EscapeForHeader(classInfo.name);
+    const std::wstring className = ProcessDeclarationName(classInfo.name, settings);
     std::vector<MemberVariableInfo> allMembers;
 
     if (moduleInfo) {
@@ -522,6 +522,10 @@ bool PDBHeaderGenerator::GenerateEnumsHeader(const ModuleInfo& moduleInfo,
     file << L"#pragma once\r\n\r\n";
 
     std::set<std::wstring> exportedNames;
+
+    // The setting only controls the combined export. Callers that explicitly
+    // ask for enums (the CLI "-e enums" path) flip includeEnumsInEnumsH on a
+    // settings copy, so this function no longer needs to gate the loop.
     if (settings.includeEnumsInEnumsH) {
         for (const auto& enumInfo : moduleInfo.enums) {
             const std::wstring enumName = settings.flattenNamespaces
@@ -553,6 +557,16 @@ bool PDBHeaderGenerator::GenerateEnumsHeader(const ModuleInfo& moduleInfo,
     exportTypes(moduleInfo.structs);
     exportTypes(moduleInfo.unions);
     return WriteTextFileUtf8(filePath, file.str());
+}
+
+bool PDBHeaderGenerator::GenerateExplicitEnumsHeader(
+    const ModuleInfo& moduleInfo, const std::wstring& filePath,
+    const ExportSettings& settings, NumberDisplayMode numberMode,
+    bool expandBaseClasses) {
+    ExportSettings explicitSettings = settings;
+    explicitSettings.includeEnumsInEnumsH = true;
+    return GenerateEnumsHeader(moduleInfo, filePath, explicitSettings, numberMode,
+                               expandBaseClasses);
 }
 
 bool PDBHeaderGenerator::WriteTextFileUtf8(const std::wstring& filePath,
@@ -651,8 +665,7 @@ std::wstring PDBHeaderGenerator::GenerateClassDeclaration(
     const ClassInfo& classInfo, const ExportSettings& settings,
     NumberDisplayMode numberMode, bool expandBaseClasses, const ModuleInfo* moduleInfo) {
     std::wostringstream ss;
-    const std::wstring className = settings.flattenNamespaces
-        ? FlattenName(classInfo.name) : classInfo.name;
+    const std::wstring className = ProcessDeclarationName(classInfo.name, settings);
     ss << L"class " << className;
     if (!classInfo.baseClasses.empty()) ss << L" : " << BuildBaseList(classInfo, settings, true);
     ss << L"\r\n{\r\n";
@@ -674,8 +687,7 @@ std::wstring PDBHeaderGenerator::GenerateStructDeclaration(
     const ClassInfo& structInfo, const ExportSettings& settings,
     NumberDisplayMode numberMode, bool expandBaseClasses, const ModuleInfo* moduleInfo) {
     std::wostringstream ss;
-    const std::wstring structName = settings.flattenNamespaces
-        ? FlattenName(structInfo.name) : structInfo.name;
+    const std::wstring structName = ProcessDeclarationName(structInfo.name, settings);
     ss << L"struct " << structName;
     if (!structInfo.baseClasses.empty()) ss << L" : " << BuildBaseList(structInfo, settings, false);
     ss << L"\r\n{\r\n";
@@ -699,8 +711,7 @@ std::wstring PDBHeaderGenerator::GenerateUnionDeclaration(
     UNREFERENCED_PARAMETER(expandBaseClasses);
     UNREFERENCED_PARAMETER(moduleInfo);
     std::wostringstream ss;
-    const std::wstring unionName = settings.flattenNamespaces
-        ? FlattenName(unionInfo.name) : unionInfo.name;
+    const std::wstring unionName = ProcessDeclarationName(unionInfo.name, settings);
     ss << L"union " << unionName << L"\r\n{\r\n";
     AppendMemberCollection(ss, unionInfo.members, numberMode, 0, true,
                            PDB_ACCESS_PUBLIC, false, settings);
@@ -760,6 +771,21 @@ std::wstring PDBHeaderGenerator::ProcessTypeName(const std::wstring& name,
     return settings.removeVoidParams ? RemoveVoidParams(result) : result;
 }
 
+std::wstring PDBHeaderGenerator::ProcessDeclarationName(
+    const std::wstring& name, const ExportSettings& settings) {
+    // Instantiated templates and namespaced types are more useful to readers in
+    // their original spelling. Only flatten when the caller explicitly asked
+    // for flattened namespaces, and even then keep a leading comment that
+    // records the true PDB identity.
+    if (!settings.flattenNamespaces) return name;
+    const bool templateName =
+        name.find(L'<') != std::wstring::npos && name.find(L'>') != std::wstring::npos;
+    std::wstring flattened = FlattenName(name);
+    if (templateName) {
+        return name;
+    }
+    return flattened;
+}
 std::wstring PDBHeaderGenerator::RemoveVoidParams(const std::wstring& signature) {
     std::wstring result = signature;
     size_t pos = 0;
@@ -774,6 +800,20 @@ std::wstring PDBHeaderGenerator::GenerateEnumDeclaration(const EnumInfo& enumInf
                                                           const ExportSettings& settings,
                                                           NumberDisplayMode numberMode) {
     std::wostringstream ss;
+    const EnumLayoutModel enumLayout = TypeLayoutModel::BuildEnum(enumInfo);
+    auto& lang = LanguageManager::GetInstance();
+    ss << lang.GetString(L"comment_reconstruction_grade", L"// Reconstruction grade: ")
+       << TypeLayoutModel::GradeName(enumLayout.grade) << L"\r\n";
+    if (!enumLayout.issues.empty()) {
+        ss << lang.GetString(L"comment_reconstruction_notes", L"// Reconstruction notes:") << L"\r\n";
+        for (const auto& issue : enumLayout.issues) {
+            const std::wstring label = lang.GetString(std::wstring(L"comment_issue_") + issue.code, issue.code);
+            ss << L"// - " << label;
+            if (!issue.detail.empty()) ss << L": " << issue.detail;
+            ss << L"\r\n";
+        }
+    }
+    ss << L"\r\n";
     const std::wstring enumName = settings.flattenNamespaces
         ? FlattenName(enumInfo.name) : enumInfo.name;
     ss << L"enum " << enumName;

@@ -122,6 +122,39 @@ const wchar_t* TypeLayoutModel::GradeName(ReconstructionGrade grade) {
     return L"unresolved";
 }
 
+EnumLayoutModel TypeLayoutModel::BuildEnum(const EnumInfo& type) {
+    EnumLayoutModel model;
+    model.typeName = type.name;
+    model.size = 0;
+    model.grade = ReconstructionGrade::Exact;
+    if (type.name.empty()) {
+        AddIssue(model.issues, L"anonymous_type", type.name);
+    }
+    if (type.underlyingType.empty()) {
+        AddIssue(model.issues, L"enum_underlying_unknown", type.name);
+    }
+    if (type.values.empty()) {
+        AddIssue(model.issues, L"enum_values_unknown", type.name);
+    }
+    for (const auto& value : type.values) {
+        if (value.name.empty()) {
+            AddIssue(model.issues, L"enum_value_name_unknown", type.name);
+            break;
+        }
+    }
+    for (const auto& issue : model.issues) {
+        if (issue.code == L"anonymous_type") {
+            model.grade = ReconstructionGrade::Unresolved;
+            break;
+        }
+        if (issue.code == L"enum_underlying_unknown" ||
+            issue.code == L"enum_values_unknown" ||
+            issue.code == L"enum_value_name_unknown") {
+            model.grade = ReconstructionGrade::Partial;
+        }
+    }
+    return model;
+}
 TypeLayoutModel TypeLayoutModel::Build(const ClassInfo& type,
                                        const ModuleInfo* module,
                                        bool expandBaseClasses,
@@ -145,7 +178,9 @@ TypeLayoutModel TypeLayoutModel::Build(const ClassInfo& type,
         AddIssue(model.issues, L"anonymous_type", type.name);
     }
     if (!type.alignmentKnown) {
-        AddIssue(model.issues, L"alignment_unknown", type.name);
+        // DIA does not expose record alignment. When we could not derive it
+        // from members the value is an inference, not a known fact.
+        AddIssue(model.issues, L"alignment_inferred", type.name);
     }
     for (const auto& vfunc : type.virtualFunctions) {
         if (vfunc.vtableIndex >= 0) {

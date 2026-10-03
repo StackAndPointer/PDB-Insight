@@ -47,9 +47,12 @@ std::wstring PDBCache::ComputeKey(const std::wstring& pdbPath) {
         writeTime = (static_cast<uint64_t>(fileInfo.ftLastWriteTime.dwHighDateTime) << 32) |
                     fileInfo.ftLastWriteTime.dwLowDateTime;
     }
-    std::wstring key = FormatHex(size) + L":" + FormatHex(writeTime) + L":";
-    key += pdbPath;
-    return key;
+    return ComposeKey(FormatHex(size) + L":" + FormatHex(writeTime), pdbPath);
+}
+
+std::wstring PDBCache::ComposeKey(const std::wstring& identity,
+                                  const std::wstring& pdbPath) {
+    return identity + L":" + pdbPath;
 }
 
 std::wstring PDBCache::GetDefaultCachePath(const std::wstring& pdbPath) {

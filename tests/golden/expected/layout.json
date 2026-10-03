@@ -82,6 +82,35 @@
       ]
     },
     {
+      "name": "GoldenTemplate<int>",
+      "kind": "struct",
+      "size": 16,
+      "grade": "partial",
+      "members": [
+        { "name": "value", "type": "int", "offset": 0 },
+        { "name": "pointer", "type": "int *", "offset": 8 }
+      ]
+    },
+    {
+      "name": "GoldenTemplate<float>",
+      "kind": "struct",
+      "size": 16,
+      "grade": "partial",
+      "members": [
+        { "name": "value", "type": "float", "offset": 0 },
+        { "name": "pointer", "type": "float *", "offset": 8 }
+      ]
+    },
+    {
+      "name": "GoldenUsesTemplate",
+      "kind": "struct",
+      "size": 24,
+      "grade": "partial",
+      "members": [
+        { "name": "concrete", "type": "GoldenTemplate<int>", "offset": 0 },
+        { "name": "pointer", "type": "GoldenTemplate<float> *", "offset": 16 }
+      ]
+    },    {
       "name": "GoldenAnonymous",
       "kind": "struct",
       "size": 12,

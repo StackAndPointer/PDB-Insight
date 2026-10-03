@@ -85,7 +85,13 @@ extern "C" __declspec(dllexport) int GoldenFixtureAnchor(GoldenDerived *d,
                                                          GoldenAnonymous *a,
                                                          GoldenBitfield *b,
                                                          GoldenNested *n,
-                                                         GoldenWithVTable *v)
+                                                         GoldenWithVTable *v,
+                                                         GoldenUsesTemplate *t,
+                                                         GoldenTemplate<int> *ti,
+                                                         GoldenTemplate<float> *tf,
+                                                         GoldenEnum *e)
 {
-    return d->derived + a->asInt + static_cast<int>(b->low) + n->inner.value + v->payload;
+    return d->derived + a->asInt + static_cast<int>(b->low) + n->inner.value +
+           v->payload + static_cast<int>(t->concrete.value) +
+           ti->value + static_cast<int>(tf->value) + static_cast<int>(*e);
 }

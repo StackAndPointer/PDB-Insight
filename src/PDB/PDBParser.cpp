@@ -21,6 +21,135 @@
 
 namespace {
 std::mutex s_timingMutex;
+
+bool ReadPdb70Identity(const std::wstring& pdbPath,
+                       GUID& guid, DWORD& age) {
+    std::ifstream input(pdbPath, std::ios::binary);
+    if (!input.is_open()) return false;
+
+    constexpr char kMsf7Signature[] = "Microsoft C/C++ MSF 7.00";
+    char signature[sizeof(kMsf7Signature) - 1] = {};
+    input.read(signature, sizeof(signature));
+    if (input.gcount() != sizeof(signature) ||
+        memcmp(signature, kMsf7Signature, sizeof(signature)) != 0) {
+        return false;
+    }
+
+    auto readU32At = [&](std::streamoff offset, uint32_t& value) -> bool {
+        input.clear();
+        input.seekg(offset, std::ios::beg);
+        input.read(reinterpret_cast<char*>(&value), sizeof(value));
+        return input.good();
+    };
+
+    uint32_t blockSize = 0;
+    uint32_t blockMapAddr = 0;
+    if (!readU32At(32, blockSize) ||
+        !readU32At(52, blockMapAddr) ||
+        blockSize == 0 || blockSize > (1u << 20)) {
+        return false;
+    }
+
+    auto readBlock = [&](uint32_t block, std::vector<char>& data,
+                         size_t size) -> bool {
+        data.resize(size);
+        input.clear();
+        input.seekg(static_cast<std::streamoff>(block) * blockSize,
+                    std::ios::beg);
+        input.read(data.data(), static_cast<std::streamsize>(size));
+        return input.good() ||
+            input.gcount() == static_cast<std::streamsize>(size);
+    };
+    auto blockMapU32 = [&](const std::vector<char>& blockMap,
+                           size_t index, uint32_t& value) -> bool {
+        const size_t offset = index * sizeof(uint32_t);
+        if (offset + sizeof(uint32_t) > blockMap.size()) return false;
+        memcpy(&value, blockMap.data() + offset, sizeof(value));
+        return true;
+    };
+
+    std::vector<char> blockMap;
+    if (!readBlock(blockMapAddr, blockMap, blockSize)) return false;
+
+    uint32_t directoryBlock = 0;
+    if (!blockMapU32(blockMap, 0, directoryBlock)) return false;
+    uint32_t directoryBytes = 0;
+    std::vector<char> directoryHeader;
+    if (!readBlock(directoryBlock, directoryHeader, sizeof(directoryBytes))) {
+        return false;
+    }
+    memcpy(&directoryBytes, directoryHeader.data(), sizeof(directoryBytes));
+    if (directoryBytes < 12 || directoryBytes > 16 * 1024 * 1024) return false;
+
+    const uint32_t directoryBlocks =
+        (directoryBytes + blockSize - 1) / blockSize;
+    std::vector<char> directory(static_cast<size_t>(directoryBlocks) * blockSize);
+    for (uint32_t i = 0; i < directoryBlocks; ++i) {
+        uint32_t block = 0;
+        if (!blockMapU32(blockMap, i, block)) return false;
+        input.clear();
+        input.seekg(static_cast<std::streamoff>(block) * blockSize,
+                    std::ios::beg);
+        input.read(directory.data() + static_cast<size_t>(i) * blockSize,
+                   static_cast<std::streamsize>(blockSize));
+        if (input.gcount() != static_cast<std::streamsize>(blockSize)) {
+            return false;
+        }
+    }
+
+    uint32_t streamCount = 0;
+    memcpy(&streamCount, directory.data(), sizeof(streamCount));
+    // MSF stream 1 is the PDB info stream that carries the PDB70 signature and
+    // age. Stream 0 is the old directory stream, and stream 3 is DBI.
+    constexpr uint32_t kPdbInfoStream = 1;
+    if (streamCount <= kPdbInfoStream) return false;
+    const size_t sizeTable = 4;
+    const size_t blockTable = sizeTable + static_cast<size_t>(streamCount) * 4;
+    if (sizeTable + static_cast<size_t>(streamCount) * 4 > directory.size() ||
+        blockTable + static_cast<size_t>(streamCount) * 4 > directory.size()) {
+        return false;
+    }
+    uint32_t infoSize = 0;
+    memcpy(&infoSize, directory.data() + sizeTable + kPdbInfoStream * 4,
+           sizeof(infoSize));
+    if (infoSize < 28) return false;
+
+    std::vector<char> info;
+    info.reserve(infoSize);
+    const uint32_t infoBlocks = (infoSize + blockSize - 1) / blockSize;
+    for (uint32_t i = 0; i < infoBlocks; ++i) {
+        const size_t offset =
+            blockTable + (static_cast<size_t>(kPdbInfoStream) +
+                          static_cast<size_t>(i) * streamCount) * 4;
+        if (offset + 4 > directory.size()) return false;
+        uint32_t block = 0;
+        memcpy(&block, directory.data() + offset, sizeof(block));
+        const size_t remaining = static_cast<size_t>(infoSize) - info.size();
+        std::vector<char> chunk;
+        if (!readBlock(block, chunk, (std::min)(static_cast<size_t>(blockSize),
+                                                remaining))) {
+            return false;
+        }
+        info.insert(info.end(), chunk.begin(), chunk.end());
+    }
+
+    uint32_t version = 0;
+    memcpy(&version, info.data(), sizeof(version));
+    // 20000404 identifies the modern PDB (PDB 7.0) info stream layout.
+    if (version != 20000404) return false;
+    memcpy(&age, info.data() + 8, sizeof(age));
+    memcpy(&guid, info.data() + 12, sizeof(guid));
+    return true;
+}
+
+std::wstring FormatPdb70Guid(const GUID& guid, DWORD age) {
+    wchar_t buffer[48]{};
+    swprintf_s(buffer, L"%08X-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X:%u",
+        guid.Data1, guid.Data2, guid.Data3,
+        guid.Data4[0], guid.Data4[1], guid.Data4[2], guid.Data4[3],
+        guid.Data4[4], guid.Data4[5], guid.Data4[6], guid.Data4[7], age);
+    return buffer;
+}
 }
 
 PDBParser::PDBParser()
@@ -158,19 +287,26 @@ bool PDBParser::LoadPDB(const std::wstring& pdbPath) {
     m_pSession = session;
     m_pGlobal = globalScope;
     m_pdbPath = pdbPath;
-    std::wostringstream signature;
-    signature << std::uppercase << std::hex;
-    signature << PDBCache::ComputeKey(pdbPath);
-    // Do not call IDiaSymbol::get_guid/get_age on the global scope: some
-    // Microsoft-provided DIA builds hang or fail that query. The PDB file
-    // identity is already covered by path, size, timestamp and module name.
-    BSTR pdbName = nullptr;
-    if (SUCCEEDED(globalScope->get_name(&pdbName)) && pdbName) {
-        signature << pdbName;
-        SysFreeString(pdbName);
+    GUID guid{};
+    DWORD age = 0;
+    if (ReadPdb70Identity(pdbPath, guid, age)) {
+        // MSF stream 1 is the PDB info stream. Reading its PDB70 GUID and age
+        // directly avoids DIA identity calls that are slow or unreliable in
+        // some Microsoft DIA builds.
+        m_pdbSignature = PDBCache::ComposeKey(
+            FormatPdb70Guid(guid, age), pdbPath);
+    } else {
+        std::wostringstream signature;
+        signature << std::uppercase << std::hex;
+        signature << PDBCache::ComputeKey(pdbPath);
+        BSTR pdbName = nullptr;
+        if (SUCCEEDED(globalScope->get_name(&pdbName)) && pdbName) {
+            signature << pdbName;
+            SysFreeString(pdbName);
+        }
+        signature << L":" << pdbPath;
+        m_pdbSignature = signature.str();
     }
-    signature << L":" << pdbPath;
-    m_pdbSignature = signature.str();
     m_cancelled = false;
     return true;
 }
@@ -935,8 +1071,11 @@ void PDBParser::ParseClassDetails(IDiaSymbol* pClass, ClassInfo& classInfo) {
     ULONGLONG length = 0;
     pClass->get_length(&length);
     classInfo.size = length;
-
-    classInfo.alignment = 8;
+    // DIA does not expose record alignment directly. Keep the field explicitly
+    // unknown so layout code can infer it instead of trusting a fabricated
+    // constant.
+    classInfo.alignment = 0;
+    classInfo.alignmentKnown = false;
 
     IDiaEnumSymbols* pEnumBase = nullptr;
     if (SUCCEEDED(pClass->findChildren(SymTagBaseClass, nullptr, nsNone, &pEnumBase)) && pEnumBase) {
@@ -1003,6 +1142,7 @@ void PDBParser::ParseClassDetails(IDiaSymbol* pClass, ClassInfo& classInfo) {
         }
         pEnumFunc->Release();
     }
+    DeriveClassAlignment(classInfo);
 }
 
 void PDBParser::ParseMemberVariables(IDiaSymbol* owner, std::vector<MemberVariableInfo>& members, int depth) {
@@ -1166,6 +1306,23 @@ ULONGLONG PDBParser::InferTypeAlignment(IDiaSymbol* pType, ULONGLONG typeSize) c
         return typeSize == 0 ? 1 : (std::min)(typeSize, 8ULL);
     }
     return typeSize == 0 ? 1 : (std::min)(typeSize, 8ULL);
+}
+
+void PDBParser::DeriveClassAlignment(ClassInfo& classInfo) const {
+    if (classInfo.alignmentKnown) return;
+    ULONGLONG alignment = 0;
+    if (!classInfo.baseClasses.empty()) alignment = 8;
+    for (const auto& member : classInfo.members) {
+        if (member.isStatic) continue;
+        ULONGLONG memberAlignment = member.typeAlignmentKnown ? member.typeAlignment : 0;
+        if (memberAlignment == 0) {
+            memberAlignment = InferTypeAlignment(nullptr, member.typeSizeKnown ? member.typeSize : 0);
+        }
+        if (memberAlignment > alignment) alignment = memberAlignment;
+    }
+    if (alignment == 0) alignment = 1;
+    classInfo.alignment = alignment;
+    classInfo.alignmentKnown = false;
 }
 
 namespace {
@@ -1427,6 +1584,17 @@ std::wstring PDBParser::GetSymbolName(IDiaSymbol* pSymbol) {
     if (SUCCEEDED(hr) && bstrName) {
         std::wstring name = bstrName;
         SysFreeString(bstrName);
+        if (!name.empty()) return name;
+    }
+
+    // DIA sometimes returns an empty name for instantiated template UDTs.
+    // The undecorated name still carries the readable specialization, such as
+    // GoldenTemplate<int>, so use it instead of dropping the type.
+    BSTR bstrUndecorated = nullptr;
+    hr = pSymbol->get_undecoratedName(&bstrUndecorated);
+    if (SUCCEEDED(hr) && bstrUndecorated) {
+        std::wstring name = bstrUndecorated;
+        SysFreeString(bstrUndecorated);
         return name;
     }
     return L"";

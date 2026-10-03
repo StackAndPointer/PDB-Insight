@@ -108,3 +108,6 @@ PDBViewer_backup.cpp
 # Local parser cache and generated verification artifacts
 .tmp-*/
 golden_types.exp
+SyntaxContractShim.obj
+SyntaxContractTests.exe
+SyntaxContractTests.obj

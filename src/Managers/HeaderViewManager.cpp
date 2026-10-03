@@ -1,4 +1,5 @@
 #include "HeaderViewManager.h"
+#include "HeaderRenderPlan.h"
 #include "FontManager.h"
 #include "TreeNodeHelper.h"
 #include <set>
@@ -309,8 +310,7 @@ void ShowHeaderView(HTREEITEM hItem)
     }
 
     SetWindowTextW(hRichEdit, content.c_str());
-    const auto spans = BuildSyntaxSpans(content);
-    ApplySyntaxHighlighting(hRichEdit, content, spans);
+    ApplyHeaderRenderPlan(hRichEdit, BuildHeaderRenderPlan(content));
 }
 
 void SetRichEditRangeBold(HWND hRichEdit, LONG start, LONG end)
@@ -358,5 +358,5 @@ void ApplySyntaxHighlighting(HWND hRichEdit, const std::wstring& sourceText)
         InvalidateRect(hRichEdit, nullptr, TRUE);
         return;
     }
-    ApplySyntaxHighlighting(hRichEdit, sourceText, BuildSyntaxSpans(sourceText));
+    ApplyHeaderRenderPlan(hRichEdit, BuildHeaderRenderPlan(sourceText));
 }

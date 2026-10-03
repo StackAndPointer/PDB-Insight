@@ -55,15 +55,25 @@ bool PDBExporter::ExportToCSV(const ModuleInfo& moduleInfo, const std::wstring& 
     }
 
     file << (isChinese ? L"\n=== Classes ===\n" : L"\n=== Classes ===\n");
-    file << (isChinese ? L"Name,Size,Alignment,Base Classes,Member Count,Virtual Function Count\n" : L"Name,Size,Alignment,Base Classes,Member Count,Virtual Function Count\n");
+    file << (isChinese ? L"Name,Grade,Issues,Size,Alignment,Base Classes,Member Count,Virtual Function Count\n" : L"Name,Grade,Issues,Size,Alignment,Base Classes,Member Count,Virtual Function Count\n");
     for (const auto& cls : moduleInfo.classes) {
         std::wstring baseClassesStr;
         for (size_t i = 0; i < cls.baseClasses.size(); ++i) {
             if (i > 0) baseClassesStr += L"; ";
             baseClassesStr += cls.baseClasses[i].name;
         }
-        
-        file << EscapeCSV(cls.name) << L"," 
+
+        const TypeLayoutModel layout = TypeLayoutModel::Build(
+            cls, &moduleInfo, expandBaseClasses, false);
+        std::wstring issueCodes;
+        for (const auto& issue : layout.issues) {
+            if (!issueCodes.empty()) issueCodes += L"; ";
+            issueCodes += issue.code;
+        }
+
+        file << EscapeCSV(cls.name) << L","
+             << EscapeCSV(TypeLayoutModel::GradeName(layout.grade)) << L","
+             << EscapeCSV(issueCodes) << L","
              << cls.size << L"," 
              << cls.alignment << L"," 
              << EscapeCSV(baseClassesStr) << L"," 
@@ -142,18 +152,24 @@ bool PDBExporter::ExportClassesToCSV(const std::vector<ClassInfo>& classes, cons
         return false;
     }
 
-    bool isChinese = (language == L"zh-CN");
-    file << (isChinese
-        ? L"Class Name,Member Name,Member Type,Offset,Access,Bit Position,Bit Size,Is Static\n"
-        : L"Class Name,Member Name,Member Type,Offset,Access,Bit Position,Bit Size,Is Static\n");
+    UNREFERENCED_PARAMETER(language);
+    file << L"Class Name,Grade,Issues,Member Name,Member Type,Offset,Access,Bit Position,Bit Size,Is Static\n";
     for (const auto& cls : classes) {
         const TypeLayoutModel layout = TypeLayoutModel::Build(
             cls, moduleInfo, expandBaseClasses, false);
+        std::wstring issueCodes;
+        for (const auto& issue : layout.issues) {
+            if (!issueCodes.empty()) issueCodes += L"; ";
+            issueCodes += issue.code;
+            if (!issue.detail.empty()) issueCodes += L":" + issue.detail;
+        }
         for (const auto& member : layout.members) {
             const std::wstring memberName = member.fromBaseClass
                 ? member.baseClassName + L"::" + member.name
                 : member.name;
             file << EscapeCSV(cls.name) << L","
+                 << EscapeCSV(TypeLayoutModel::GradeName(layout.grade)) << L","
+                 << EscapeCSV(issueCodes) << L","
                  << EscapeCSV(memberName) << L","
                  << EscapeCSV(member.type) << L","
                  << (member.offsetKnown ? std::to_wstring(member.offset) : L"") << L","
@@ -237,6 +253,8 @@ bool PDBExporter::ExportToXML(const ModuleInfo& moduleInfo, const std::wstring& 
         file << L"      <Class name=\"" << EscapeXML(cls.name)
              << L"\" size=\"" << ssSize.str()
              << L"\" alignment=\"" << ssAlign.str()
+             << L"\" grade=\"" << TypeLayoutModel::GradeName(
+                    TypeLayoutModel::Build(cls, &moduleInfo, expandBaseClasses, false).grade)
              << L"\" comment=\"\">\n";
 
         file << L"        <BaseClasses comment=\"\">\n";
@@ -310,6 +328,8 @@ bool PDBExporter::ExportToXML(const ModuleInfo& moduleInfo, const std::wstring& 
         file << L"      <Struct name=\"" << EscapeXML(str.name)
              << L"\" size=\"" << ssSize.str()
              << L"\" alignment=\"" << ssAlign.str()
+             << L"\" grade=\"" << TypeLayoutModel::GradeName(
+                    TypeLayoutModel::Build(str, &moduleInfo, expandBaseClasses, false).grade)
              << L"\" comment=\"\">\n";
 
         file << L"        <Members comment=\"\">\n";
@@ -359,11 +379,16 @@ bool PDBExporter::ExportToXML(const ModuleInfo& moduleInfo, const std::wstring& 
 bool PDBExporter::ExportToJson(const ModuleInfo& moduleInfo, const std::wstring& filePath, bool expandBaseClasses) {
     std::wostringstream json;
     json << L"{\n";
-    json << L"  \"schema\": \"pdb-insight.layout/1\",\n";
+    json << L"  \"schema\": \"pdb-insight.layout/2\",\n";
     json << L"  \"module\": \"" << EscapeJson(moduleInfo.name) << L"\",\n";
+    // "types" is the ordered array that preserves duplicate UDT records.
+    // "typesByName" is a strict JSON object so languages with a
+    // single-entry-per-key map can build a type dictionary directly.
     json << L"  \"types\": [\n";
 
     bool firstType = true;
+    std::wostringstream typesByName;
+    std::set<std::wstring> emittedNames;
     auto exportTypes = [&](const std::vector<ClassInfo>& types, const wchar_t* kind) {
         for (const auto& type : types) {
             if (!firstType) json << L",\n";
@@ -425,12 +450,73 @@ bool PDBExporter::ExportToJson(const ModuleInfo& moduleInfo, const std::wstring&
             }
             json << L"]\n";
             json << L"    }";
+
+            if (emittedNames.insert(type.name).second) {
+                if (emittedNames.size() > 1) typesByName << L",\n";
+                typesByName << L"    \"" << EscapeJson(type.name) << L"\": {\n";
+                typesByName << L"      \"kind\": \"" << kind << L"\",\n";
+                typesByName << L"      \"size\": " << type.size << L",\n";
+                typesByName << L"      \"alignment\": " << type.alignment << L",\n";
+                typesByName << L"      \"grade\": \"" << TypeLayoutModel::GradeName(layout.grade) << L"\",\n";
+                typesByName << L"      \"bases\": [";
+                for (size_t i = 0; i < type.baseClasses.size(); ++i) {
+                    if (i > 0) typesByName << L", ";
+                    const auto& base = type.baseClasses[i];
+                    typesByName << L"{ \"name\": \"" << EscapeJson(base.name)
+                                << L"\", \"offset\": " << base.offset
+                                << L", \"access\": \"" << PDBParser::AccessTypeToString(base.access)
+                                << L"\", \"virtual\": " << (base.inheritanceType == PDB_INHERITANCE_VIRTUAL ? L"true" : L"false")
+                                << L" }";
+                }
+                typesByName << L"],\n";
+                typesByName << L"      \"members\": [";
+                for (size_t i = 0; i < layout.members.size(); ++i) {
+                    if (i > 0) typesByName << L", ";
+                    const auto& member = layout.members[i];
+                    typesByName << L"{ \"name\": \"" << EscapeJson(member.name)
+                                << L"\", \"type\": \"" << EscapeJson(member.type)
+                                << L"\", \"offset\": ";
+                    if (member.offsetKnown) typesByName << member.offset; else typesByName << L"null";
+                    typesByName << L", \"size\": ";
+                    if (member.sizeKnown) typesByName << member.size; else typesByName << L"null";
+                    typesByName << L", \"access\": \"" << PDBParser::AccessTypeToString(member.access)
+                                << L"\", \"isBase\": " << (member.fromBaseClass ? L"true" : L"false")
+                                << L", \"isAnonymous\": " << (member.isAnonymous ? L"true" : L"false")
+                                << L", \"isStatic\": " << (member.isStatic ? L"true" : L"false")
+                                << L", \"bitPosition\": " << member.bitPosition
+                                << L", \"bitSize\": " << member.bitSize << L" }";
+                }
+                typesByName << L"],\n";
+                typesByName << L"      \"issues\": [";
+                for (size_t i = 0; i < layout.issues.size(); ++i) {
+                    if (i > 0) typesByName << L", ";
+                    const auto& issue = layout.issues[i];
+                    typesByName << L"{ \"code\": \"" << EscapeJson(issue.code)
+                                << L"\", \"detail\": \"" << EscapeJson(issue.detail) << L"\" }";
+                }
+                typesByName << L"],\n";
+                typesByName << L"      \"virtualFunctions\": [";
+                for (size_t i = 0; i < type.virtualFunctions.size(); ++i) {
+                    if (i > 0) typesByName << L", ";
+                    const auto& function = type.virtualFunctions[i];
+                    typesByName << L"{ \"name\": \"" << EscapeJson(function.name)
+                                << L"\", \"returnType\": \"" << EscapeJson(function.returnType)
+                                << L"\", \"vtableIndex\": " << function.vtableIndex
+                                << L", \"access\": \"" << PDBParser::AccessTypeToString(function.access)
+                                << L"\", \"isPure\": " << (function.isPure ? L"true" : L"false") << L" }";
+                }
+                typesByName << L"]\n";
+                typesByName << L"    }";
+            }
         }
     };
     exportTypes(moduleInfo.classes, L"class");
     exportTypes(moduleInfo.structs, L"struct");
     exportTypes(moduleInfo.unions, L"union");
-    json << L"\n  ]\n";
+    json << L"\n  ],\n";
+    json << L"  \"typesByName\": {\n";
+    json << typesByName.str();
+    json << L"\n  }\n";
     json << L"}\n";
     return WriteUtf8File(filePath, json.str());
 }
