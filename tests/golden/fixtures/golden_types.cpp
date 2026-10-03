@@ -1,0 +1,91 @@
+// Golden PDB fixture for reconstruction regressions.
+//
+// This file is intentionally small and built as a DLL so CI can generate a
+// deterministic PDB without checking a binary into the repository. Each type
+// exercises a specific reconstruction path.
+
+enum GoldenEnum : unsigned short
+{
+    GoldenEnum_Zero = 0,
+    GoldenEnum_One = 1,
+    GoldenEnum_Max = 0xffff
+};
+
+struct GoldenBaseA
+{
+    int baseA;
+};
+
+struct GoldenBaseB
+{
+    int baseB;
+};
+
+struct GoldenDerived : GoldenBaseA, GoldenBaseB
+{
+    int derived;
+};
+
+struct GoldenAnonymous
+{
+    union
+    {
+        int asInt;
+        float asFloat;
+    };
+    struct
+    {
+        int nestedX;
+        int nestedY;
+    };
+};
+
+struct GoldenBitfield
+{
+    unsigned int low : 3;
+    unsigned int high : 5;
+    unsigned int rest : 24;
+};
+
+struct GoldenNested
+{
+    struct Inner
+    {
+        int value;
+    };
+    Inner inner;
+    Inner *pointer;
+};
+
+template <typename T>
+struct GoldenTemplate
+{
+    T value;
+    T *pointer;
+};
+
+struct GoldenUsesTemplate
+{
+    GoldenTemplate<int> concrete;
+    GoldenTemplate<float> *pointer;
+};
+
+struct GoldenVirtualBase
+{
+    virtual ~GoldenVirtualBase() = default;
+    virtual int value() const { return 7; }
+};
+
+struct GoldenWithVTable : GoldenVirtualBase
+{
+    int payload;
+};
+
+extern "C" __declspec(dllexport) int GoldenFixtureAnchor(GoldenDerived *d,
+                                                         GoldenAnonymous *a,
+                                                         GoldenBitfield *b,
+                                                         GoldenNested *n,
+                                                         GoldenWithVTable *v)
+{
+    return d->derived + a->asInt + static_cast<int>(b->low) + n->inner.value + v->payload;
+}

@@ -34,6 +34,20 @@ jobs:
         run: |
           .\.github\scripts\Copy-MsDia140.ps1 -OutputDirectory "x64\${{ matrix.configuration }}"
 
+          $config = Join-Path $env:APPDATA "PDB Insight\config.ini"
+          New-Item -ItemType Directory -Path (Split-Path $config) -Force | Out-Null
+          $lines = @(
+            "language=en-US"
+            "numberMode=0"
+            "expandBaseClasses=0"
+            "exportFlattenNamespaces=0"
+            "exportExpandAnonymousAggregates=1"
+            "exportRemoveVoidParams=1"
+            "exportIDACompatible=0"
+            "exportIncludeEnumsInEnumsH=1"
+          )
+          Set-Content -LiteralPath $config -Value $lines -Encoding UTF8
+
       - name: Verify executable was produced
         shell: pwsh
         run: |
@@ -47,6 +61,11 @@ jobs:
         shell: pwsh
         run: |
           & "x64\${{ matrix.configuration }}\PDB Insight.exe" -h
+
+      - name: Golden reconstruction tests
+        shell: pwsh
+        run: |
+          .\.github\scripts\Run-GoldenTests.ps1 -ExePath "x64\${{ matrix.configuration }}\PDB Insight.exe" -Configuration "${{ matrix.configuration }}"
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
