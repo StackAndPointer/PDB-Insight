@@ -65,7 +65,8 @@ the PDB path with a `.pdbcache` suffix.
 | Format | Intended use |
 | --- | --- |
 | C++ header | Human-readable reconstruction and SDK bootstrapping. |
-| JSON | Automation, regression checks, and custom tooling. |
+| JSON | Automation, regression checks, and custom tooling. Emits both an ordered `types` array and a strict `typesByName` dictionary. |
+| Template / scripted | Sandboxed text templates with type filters, base/vtable/issue expansion, and custom naming rules. |
 | CSV / XML | Spreadsheet and symbol inventory workflows. |
 | IDL | COM-oriented interop stubs. |
 | Rust | `#[repr(C)]` layout inspection. |

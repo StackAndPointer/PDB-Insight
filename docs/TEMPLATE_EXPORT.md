@@ -19,6 +19,8 @@ The `scripted` export format is an alias for `template`.
 | --- | --- |
 | `{{module.name}}` | DIA module name. |
 | `{{module.pdb}}` | PDB file path used for the export. |
+| `{{module.typeCount}}` | Total number of class, struct, and union records. |
+| `{{module.selectedTypeCount}}` | Number of records remaining after filters. |
 | `{{types}}` | Expanded output for every class, struct, and union. |
 
 Inside `{{types}}`, each type repeats the template between the `{{types}}`
@@ -30,8 +32,15 @@ marker. The following variables are available:
 | `{{type.kind}}` | `class`, `struct`, or `union`. |
 | `{{type.grade}}` | Reconstruction grade. |
 | `{{type.size}}` | Type size in bytes. |
+| `{{type.alignment}}` | Inferred type alignment in bytes. |
 | `{{type.memberCount}}` | Number of members in the layout model. |
+| `{{type.index}}` | Zero-based index in the filtered output. |
+| `{{type.baseCount}}` | Number of direct base classes. |
+| `{{type.vtableCount}}` | Number of virtual functions. |
 | `{{type.members}}` | Expanded member lines. |
+| `{{type.bases}}` | Expanded base-class lines. |
+| `{{type.vtable}}` | Expanded virtual-function lines. |
+| `{{type.issues}}` | Reconstruction issues as `code: detail` lines. |
 
 Example template:
 
@@ -43,6 +52,22 @@ type {{type.kind}} {{type.name}} grade={{type.grade}} size={{type.size}} members
 {{type.members}}
 end
 ```
+
+## Filters and ordering
+
+Filter directives are ordinary single-line directives inside the per-type block:
+
+```text
+{{typeFilter}}Golden*
+{{issueFilter}}external_type
+{{sortByName}}true
+```
+
+`typeFilter` supports `*` and `?` wildcards. `issueFilter` keeps only types that
+carry the named reconstruction issue, such as `template_instance`,
+`external_type`, or `offset_unknown`. When a template contains no `{{types}}`
+marker, the whole template is treated as the per-type block, which is convenient
+for filtered inventory output.
 
 ## Scope
 
