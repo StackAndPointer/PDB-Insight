@@ -55,15 +55,25 @@ bool PDBExporter::ExportToCSV(const ModuleInfo& moduleInfo, const std::wstring& 
     }
 
     file << (isChinese ? L"\n=== Classes ===\n" : L"\n=== Classes ===\n");
-    file << (isChinese ? L"Name,Size,Alignment,Base Classes,Member Count,Virtual Function Count\n" : L"Name,Size,Alignment,Base Classes,Member Count,Virtual Function Count\n");
+    file << (isChinese ? L"Name,Grade,Issues,Size,Alignment,Base Classes,Member Count,Virtual Function Count\n" : L"Name,Grade,Issues,Size,Alignment,Base Classes,Member Count,Virtual Function Count\n");
     for (const auto& cls : moduleInfo.classes) {
         std::wstring baseClassesStr;
         for (size_t i = 0; i < cls.baseClasses.size(); ++i) {
             if (i > 0) baseClassesStr += L"; ";
             baseClassesStr += cls.baseClasses[i].name;
         }
-        
-        file << EscapeCSV(cls.name) << L"," 
+
+        const TypeLayoutModel layout = TypeLayoutModel::Build(
+            cls, &moduleInfo, expandBaseClasses, false);
+        std::wstring issueCodes;
+        for (const auto& issue : layout.issues) {
+            if (!issueCodes.empty()) issueCodes += L"; ";
+            issueCodes += issue.code;
+        }
+
+        file << EscapeCSV(cls.name) << L","
+             << EscapeCSV(TypeLayoutModel::GradeName(layout.grade)) << L","
+             << EscapeCSV(issueCodes) << L","
              << cls.size << L"," 
              << cls.alignment << L"," 
              << EscapeCSV(baseClassesStr) << L"," 
@@ -142,18 +152,24 @@ bool PDBExporter::ExportClassesToCSV(const std::vector<ClassInfo>& classes, cons
         return false;
     }
 
-    bool isChinese = (language == L"zh-CN");
-    file << (isChinese
-        ? L"Class Name,Member Name,Member Type,Offset,Access,Bit Position,Bit Size,Is Static\n"
-        : L"Class Name,Member Name,Member Type,Offset,Access,Bit Position,Bit Size,Is Static\n");
+    UNREFERENCED_PARAMETER(language);
+    file << L"Class Name,Grade,Issues,Member Name,Member Type,Offset,Access,Bit Position,Bit Size,Is Static\n";
     for (const auto& cls : classes) {
         const TypeLayoutModel layout = TypeLayoutModel::Build(
             cls, moduleInfo, expandBaseClasses, false);
+        std::wstring issueCodes;
+        for (const auto& issue : layout.issues) {
+            if (!issueCodes.empty()) issueCodes += L"; ";
+            issueCodes += issue.code;
+            if (!issue.detail.empty()) issueCodes += L":" + issue.detail;
+        }
         for (const auto& member : layout.members) {
             const std::wstring memberName = member.fromBaseClass
                 ? member.baseClassName + L"::" + member.name
                 : member.name;
             file << EscapeCSV(cls.name) << L","
+                 << EscapeCSV(TypeLayoutModel::GradeName(layout.grade)) << L","
+                 << EscapeCSV(issueCodes) << L","
                  << EscapeCSV(memberName) << L","
                  << EscapeCSV(member.type) << L","
                  << (member.offsetKnown ? std::to_wstring(member.offset) : L"") << L","
@@ -237,6 +253,8 @@ bool PDBExporter::ExportToXML(const ModuleInfo& moduleInfo, const std::wstring& 
         file << L"      <Class name=\"" << EscapeXML(cls.name)
              << L"\" size=\"" << ssSize.str()
              << L"\" alignment=\"" << ssAlign.str()
+             << L"\" grade=\"" << TypeLayoutModel::GradeName(
+                    TypeLayoutModel::Build(cls, &moduleInfo, expandBaseClasses, false).grade)
              << L"\" comment=\"\">\n";
 
         file << L"        <BaseClasses comment=\"\">\n";
@@ -310,6 +328,8 @@ bool PDBExporter::ExportToXML(const ModuleInfo& moduleInfo, const std::wstring& 
         file << L"      <Struct name=\"" << EscapeXML(str.name)
              << L"\" size=\"" << ssSize.str()
              << L"\" alignment=\"" << ssAlign.str()
+             << L"\" grade=\"" << TypeLayoutModel::GradeName(
+                    TypeLayoutModel::Build(str, &moduleInfo, expandBaseClasses, false).grade)
              << L"\" comment=\"\">\n";
 
         file << L"        <Members comment=\"\">\n";
