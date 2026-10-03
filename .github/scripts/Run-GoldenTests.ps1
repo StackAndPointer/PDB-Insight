@@ -441,6 +441,9 @@ if ($templateHeader -notmatch 'partial') {
 if ($templateHeader -match 'GoldenTemplate_int_') {
     throw 'Instantiated template header must not flatten to a synthetic identifier.'
 }
+if ($templateHeader -notmatch 'source-level template parameters') {
+    throw 'Partial template headers must explain how template information is represented.'
+}
 
 $usesTemplateLayout = $typesByName['GoldenUsesTemplate']
 if (-not $usesTemplateLayout) { throw 'JSON layout is missing GoldenUsesTemplate.' }

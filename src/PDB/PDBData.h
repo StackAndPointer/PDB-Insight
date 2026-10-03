@@ -68,6 +68,10 @@ struct TypeRef {
     bool isConst = false;
     bool isVolatile = false;
     bool isRValueReference = false;
+    // Set when the PDB carries no usable spelling for this type. It is the
+    // difference between "known instance" (GoldenTemplate<int>) and
+    // "parameter/type identity unavailable" (template-param placeholder).
+    bool isUnresolved = false;
     std::vector<TypeRef> functionParameters;
     bool isVariadic = false;
     CallingConvention callingConvention = PDB_CALL_UNKNOWN;

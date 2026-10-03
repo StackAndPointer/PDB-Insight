@@ -1340,6 +1340,7 @@ TypeRef PDBParser::BuildTypeRef(IDiaSymbol* pType, int depth) {
     TypeRef result;
     if (!pType || depth > 64) {
         result.kind = TypeRefKind::Named;
+        result.isUnresolved = true;
         return result;
     }
 
@@ -1404,6 +1405,12 @@ TypeRef PDBParser::BuildTypeRef(IDiaSymbol* pType, int depth) {
     } else {
         result.name = GetSymbolName(pType);
         if (result.name.empty()) result.name = GetTypeName(pType);
+        if (result.name.empty()) {
+            // DIA kept the symbol but did not expose any readable identity for
+            // it. Let the renderer emit a deliberate placeholder instead of a
+            // blank declaration.
+            result.isUnresolved = true;
+        }
     }
     return result;
 }

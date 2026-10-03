@@ -61,11 +61,15 @@ std::wstring RenderDeclarationImpl(const TypeRef& type, const std::wstring& name
     case TypeRefKind::Named:
     default: {
         std::wstring renderedName = type.name;
-        if (annotateUnresolved && !renderedName.empty() &&
-            renderedName.find(L"<") == std::wstring::npos &&
-            renderedName.find(L"::") == std::wstring::npos &&
-            renderedName == L"anonymous") {
-            renderedName = L"/* anonymous */";
+        if (annotateUnresolved &&
+            (type.isUnresolved || renderedName.empty() ||
+             renderedName == L"anonymous" ||
+             renderedName.find(L"<anonymous") != std::wstring::npos ||
+             renderedName.find(L"<unnamed") != std::wstring::npos)) {
+            // The PDB could not supply a usable spelling for this type. Emit a
+            // single explicit placeholder so the declaration stays readable and
+            // the reconstruction grade stays honest.
+            renderedName = L"/* template-param */";
         }
         std::wstring baseType = RenderTypeQualifiers(type) + renderedName;
         if (baseType.empty()) return name;
@@ -399,6 +403,9 @@ std::wstring PDBHeaderGenerator::BuildReconstructionBanner(const TypeLayoutModel
         layout.grade == ReconstructionGrade::Unresolved) {
         ss << lang.GetString(L"comment_template_placeholder_hint",
                              L"// Template and unresolved parameters are marked with /* template-param */.")
+           << L"\r\n";
+        ss << lang.GetString(L"comment_template_source_level_hint",
+                             L"// PDBs contain instantiated types, not source-level template parameters.")
            << L"\r\n";
     }
     ss << L"\r\n";
