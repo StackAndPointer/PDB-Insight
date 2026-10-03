@@ -153,6 +153,7 @@
     <ClInclude Include="src\Managers\FunctionInfoDisplayManager.h" />
     <ClInclude Include="src\Managers\GlobalVarAddressManager.h" />
     <ClInclude Include="src\Managers\HeaderViewManager.h" />
+    <ClInclude Include="src\Managers\HeaderRenderPlan.h" />
     <ClInclude Include="src\Managers\LanguageManager.h" />
     <ClInclude Include="src\Managers\LoadingManager.h" />
     <ClInclude Include="src\Managers\ListViewManager.h" />
@@ -193,6 +194,7 @@
     <ClCompile Include="src\Managers\FunctionInfoDisplayManager.cpp" />
     <ClCompile Include="src\Managers\GlobalVarAddressManager.cpp" />
     <ClCompile Include="src\Managers\HeaderViewManager.cpp" />
+    <ClCompile Include="src\Managers\HeaderRenderPlan.cpp" />
     <ClCompile Include="src\Managers\HeaderSyntaxSpans.cpp" />
     <ClCompile Include="src\Managers\LanguageManager.cpp" />
     <ClCompile Include="src\Managers\LoadingManager.cpp" />

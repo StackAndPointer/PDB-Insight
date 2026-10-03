@@ -110,3 +110,6 @@ PDBViewer_backup.cpp
 GameButton.verify.h
 pvz-verify.csv
 golden_types.exp
+SyntaxContractShim.obj
+SyntaxContractTests.exe
+SyntaxContractTests.obj

@@ -48,19 +48,26 @@ function Assert-NotContains {
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $fixtureSource = Join-Path $repoRoot 'tests\golden\fixtures\golden_types.cpp'
+$syntaxFixtureSource = Join-Path $repoRoot 'tests\golden\fixtures\syntax_contract.cpp'
 $artifactRoot = Join-Path $repoRoot ".tmp-build\golden\$Configuration"
 $exportRoot = Join-Path $artifactRoot 'exports'
 New-Item -ItemType Directory -Path $artifactRoot -Force | Out-Null
 New-Item -ItemType Directory -Path $exportRoot -Force | Out-Null
 
 $fixtureDll = Join-Path $artifactRoot 'golden_types.dll'
+$syntaxFixtureDll = Join-Path $artifactRoot 'syntax_contract.dll'
 
 $staleArtifacts = @(
     (Join-Path $artifactRoot 'golden_types.dll'),
     (Join-Path $artifactRoot 'golden_types.exp'),
     (Join-Path $artifactRoot 'golden_types.lib'),
     (Join-Path $artifactRoot 'golden_types.obj'),
-    (Join-Path $artifactRoot 'golden_types.pdb')
+    (Join-Path $artifactRoot 'golden_types.pdb'),
+    (Join-Path $artifactRoot 'syntax_contract.dll'),
+    (Join-Path $artifactRoot 'syntax_contract.exp'),
+    (Join-Path $artifactRoot 'syntax_contract.lib'),
+    (Join-Path $artifactRoot 'syntax_contract.obj'),
+    (Join-Path $artifactRoot 'syntax_contract.pdb')
 )
 foreach ($staleArtifact in $staleArtifacts) {
     if (Test-Path -LiteralPath $staleArtifact) {
@@ -82,7 +89,7 @@ if (-not (Test-Path $vcvars)) {
     throw "vcvars64.bat not found: $vcvars"
 }
 
-$buildCommand = "call `"$vcvars`" >nul && cl.exe /nologo /std:c++17 /EHsc /LD /Zi /Fd`"$artifactRoot\golden_types.pdb`" /Fo`"$artifactRoot\\`" `"$fixtureSource`" /link /OUT:`"$fixtureDll`" /DEBUG"
+$buildCommand = "call `"$vcvars`" >nul && cl.exe /nologo /std:c++17 /EHsc /LD /Zi /FS /Fd`"$artifactRoot\golden_types.pdb`" /Fo`"$artifactRoot\\`" `"$fixtureSource`" /link /OUT:`"$fixtureDll`" /DEBUG"
 cmd.exe /d /s /c $buildCommand
 if ($LASTEXITCODE -ne 0) {
     throw "Failed to build golden fixture (exit code $LASTEXITCODE)."
@@ -91,6 +98,30 @@ if ($LASTEXITCODE -ne 0) {
 $fixturePdb = Join-Path $artifactRoot 'golden_types.pdb'
 if (-not (Test-Path $fixturePdb)) {
     throw "Golden fixture PDB was not produced: $fixturePdb"
+}
+
+$syntaxBuildCommand = "call `"$vcvars`" >nul && cl.exe /nologo /std:c++17 /EHsc /LD /Zi /FS /Fd`"$artifactRoot\syntax_contract.pdb`" /Fo`"$artifactRoot\\`" `"$syntaxFixtureSource`" /link /OUT:`"$syntaxFixtureDll`" /DEBUG"
+cmd.exe /d /s /c $syntaxBuildCommand
+if ($LASTEXITCODE -ne 0) {
+    throw "Failed to build syntax contract fixture (exit code $LASTEXITCODE)."
+}
+
+$syntaxFixturePdb = Join-Path $artifactRoot 'syntax_contract.pdb'
+if (-not (Test-Path $syntaxFixturePdb)) {
+    throw "Syntax contract fixture PDB was not produced: $syntaxFixturePdb"
+}
+
+$syntaxContractSource = Join-Path $repoRoot 'tests\SyntaxContractTests.cpp'
+$syntaxContractShim = Join-Path $repoRoot 'tests\SyntaxContractShim.cpp'
+$syntaxContractExe = Join-Path $repoRoot 'SyntaxContractTests.exe'
+$syntaxContractCommand = "call `"$vcvars`" >nul && cl.exe /nologo /std:c++17 /EHsc /I`"$repoRoot\src\Managers`" /I`"$repoRoot\src\PDB`" /I`"$repoRoot`" /I`"$repoRoot\src`" `"$syntaxContractSource`" `"$syntaxContractShim`" `"$repoRoot\src\Managers\HeaderSyntaxSpans.cpp`" /link user32.lib gdi32.lib /Fe:`"$syntaxContractExe`""
+cmd.exe /d /s /c $syntaxContractCommand
+if ($LASTEXITCODE -ne 0) {
+    throw "Failed to build syntax contract tests (exit code $LASTEXITCODE)."
+}
+& (Resolve-Path -LiteralPath $syntaxContractExe).Path
+if ($LASTEXITCODE -ne 0) {
+    throw "Syntax contract tests failed (exit code $LASTEXITCODE)."
 }
 
 $expectedPath = Join-Path $repoRoot 'tests\golden\expected\layout.json'
