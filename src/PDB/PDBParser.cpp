@@ -1070,44 +1070,58 @@ bool PDBParser::IsAnonymousTypeName(const std::wstring& name) const {
 }
 
 void PDBParser::ReconstructMemberOffsetsIfNeeded(std::vector<MemberVariableInfo>& members) {
+    // Some PDBs report 0 for every non-static member of a class (for example
+    // the RenderItem layout produced by PlantsVsZombies.pdb). Detect both
+    // conflicts and the all-zero signature, then rebuild offsets in declaration
+    // order using the type's size and alignment.
     bool hasLayoutConflict = false;
-    LONG previousKnownOffset = -1;
-    for (const auto& member : members) {
-        if (member.isStatic || member.offset < 0) continue;
-        if (previousKnownOffset >= 0 && member.offset <= previousKnownOffset) {
-            hasLayoutConflict = true;
-            break;
-        }
-        previousKnownOffset = member.offset;
-    }
-    if (!hasLayoutConflict) return;
-
+    bool allZeroOffsets = true;
+    size_t instanceMemberCount = 0;
     LONG nextOffset = -1;
     for (size_t index = 0; index < members.size(); ++index) {
         MemberVariableInfo& member = members[index];
         if (member.isStatic || member.offset < 0) continue;
-
-        const LONG reportedOffset = member.offset;
-        if (nextOffset >= 0 && reportedOffset < nextOffset) {
-            if (!member.typeSizeKnown || member.typeSize == 0) continue;
-
-            ULONGLONG alignment = member.typeAlignmentKnown ? member.typeAlignment : 1;
-            if (alignment == 0) alignment = 1;
-            const ULONGLONG mask = alignment - 1;
-            const ULONGLONG aligned = (nextOffset + mask) & ~mask;
-            if (aligned > static_cast<ULONGLONG>(LONG_MAX)) continue;
-
-            member.offset = static_cast<LONG>(aligned);
-            member.offsetReconstructed = true;
-            member.typeAlignment = alignment;
+        ++instanceMemberCount;
+        if (member.offset != 0) allZeroOffsets = false;
+        if (nextOffset >= 0 && member.offset < nextOffset) {
+            hasLayoutConflict = true;
         }
+        if (member.typeSizeKnown && member.typeSize > 0) {
+            const ULONGLONG end = static_cast<ULONGLONG>(member.offset) + member.typeSize;
+            nextOffset = end <= static_cast<ULONGLONG>(LONG_MAX)
+                ? static_cast<LONG>(end) : -1;
+        } else {
+            nextOffset = -1;
+        }
+    }
+
+    if (!hasLayoutConflict && !(instanceMemberCount > 1 && allZeroOffsets)) {
+        return;
+    }
+
+    LONG runningOffset = 0;
+    for (auto& member : members) {
+        if (member.isStatic || member.offset < 0) continue;
 
         if (!member.typeSizeKnown || member.typeSize == 0) {
-            nextOffset = -1;
+            // Unknown-size members cannot be advanced safely. Preserve the
+            // reported value and resume reconstruction after them when a later
+            // known-size member gives us a new anchor.
             continue;
         }
-        const ULONGLONG end = static_cast<ULONGLONG>(member.offset) + member.typeSize;
-        nextOffset = end <= static_cast<ULONGLONG>(LONG_MAX) ? static_cast<LONG>(end) : -1;
+
+        ULONGLONG alignment = member.typeAlignmentKnown ? member.typeAlignment : 0;
+        if (alignment == 0) alignment = InferTypeAlignment(nullptr, member.typeSize);
+        if (alignment == 0) alignment = 1;
+        const ULONGLONG mask = alignment - 1;
+        ULONGLONG aligned = (static_cast<ULONGLONG>(runningOffset) + mask) & ~mask;
+        if (aligned > static_cast<ULONGLONG>(LONG_MAX)) continue;
+
+        if (member.offset != static_cast<LONG>(aligned)) {
+            member.offset = static_cast<LONG>(aligned);
+            member.offsetReconstructed = true;
+        }
+        runningOffset = static_cast<LONG>(aligned + member.typeSize);
     }
 }
 
