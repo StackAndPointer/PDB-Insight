@@ -288,6 +288,12 @@ if (-not (Test-Path -LiteralPath $templateOutput -PathType Leaf)) {
     throw "Template export failed: $templateOutput"
 }
 $templateText = Get-Content -LiteralPath $templateOutput -Raw -Encoding UTF8
+if ($templateText -notmatch 'GoldenTemplate<int>') {
+    throw 'Template export must include the readable specialization GoldenTemplate<int>.'
+}
+if ($templateText -match 'GoldenTemplate_int_') {
+    throw 'Template export must not flatten template specializations to synthetic identifiers.'
+}
 Assert-Contains $templateText 'name=GoldenDerived grade=exact' 'Template export must include the derived type grade'
 Assert-Contains $templateText 'derived int offset=8' 'Template export must include member offsets'
 Assert-Contains $templateText 'GoldenBaseA offset=0 access=public' 'Template export must include base class offsets'
@@ -305,6 +311,39 @@ if ($layout.typesByName.GoldenDerived.grade -ne 'exact') {
     throw 'typesByName must preserve the GoldenDerived grade.'
 }
 
+# Cross-surface consistency: the exported header text and the JSON layout model
+# must describe the same type. This guards against the layout model and the
+# RichEdit/header rendering path drifting apart.
+function Assert-HeaderMatchesLayout {
+    param([string]$TypeName, [string]$HeaderPath, $Layout)
+    $headerText = Get-Content -LiteralPath $HeaderPath -Raw -Encoding UTF8
+    # The reconstruction banner must agree with the model grade.
+    if ($headerText -notmatch [regex]::Escape($Layout.grade)) {
+        throw "$TypeName header must report grade '$($Layout.grade)' from the layout model."
+    }
+    foreach ($member in @($Layout.members)) {
+        if ([string]::IsNullOrWhiteSpace($member.name)) { continue }
+        if ($headerText -notmatch [regex]::Escape([string]$member.name)) {
+            throw "$TypeName header is missing member '$($member.name)' from the layout model."
+        }
+        if ($member.offset -ne $null -and $Layout.grade -eq 'exact') {
+            $expectedOffset = '0x{0:X}' -f [int]$member.offset
+            if ($headerText -notmatch [regex]::Escape($expectedOffset)) {
+                throw "$TypeName header must show member '$($member.name)' at $expectedOffset."
+            }
+        }
+    }
+}
+
+foreach ($consistencyType in @('GoldenDerived','GoldenNested')) {
+    $consistencyLayout = $typesByName[$consistencyType]
+    if (-not $consistencyLayout) { throw "JSON layout is missing $consistencyType for consistency checks." }
+    $consistencyHeader = Join-Path $exportRoot "$consistencyType.h"
+    if (-not (Test-Path -LiteralPath $consistencyHeader -PathType Leaf)) {
+        throw "Header for $consistencyType is missing; cross-surface consistency cannot be checked."
+    }
+    Assert-HeaderMatchesLayout -TypeName $consistencyType -HeaderPath $consistencyHeader -Layout $consistencyLayout
+}
 # Unknown names are not a reconstruction invariant; CLI lookup behavior is
 # covered elsewhere. Keep the golden set focused on layout contracts.
 
