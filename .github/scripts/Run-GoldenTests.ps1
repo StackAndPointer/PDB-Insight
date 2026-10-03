@@ -348,6 +348,21 @@ if ($derivedLayout.bases[1].name -ne 'GoldenBaseB' -or $derivedLayout.bases[1].o
     throw 'GoldenDerived second base must be GoldenBaseB at offset 4.'
 }
 
+$anonymousLayout = $typesByName['GoldenAnonymous']
+if (-not $anonymousLayout) { throw 'JSON layout is missing GoldenAnonymous.' }
+if ($anonymousLayout.grade -ne 'layout-only') {
+    throw "GoldenAnonymous grade was '$($anonymousLayout.grade)', expected 'layout-only'."
+}
+$anonymousOffsets = @{}
+foreach ($member in @($anonymousLayout.members)) {
+    $anonymousOffsets[[string]$member.name] = $member.offset
+}
+foreach ($pair in @{ asInt = 0; asFloat = 4; nestedX = 8; nestedY = 12 }.GetEnumerator()) {
+    if (-not $anonymousOffsets.ContainsKey($pair.Key) -or $anonymousOffsets[$pair.Key] -ne $pair.Value) {
+        throw "GoldenAnonymous member '$($pair.Key)' must sit at offset $($pair.Value)."
+    }
+}
+
 $bitfieldLayout = $typesByName['GoldenBitfield']
 if (-not $bitfieldLayout) { throw 'JSON layout is missing GoldenBitfield.' }
 $bitfieldMembers = @{}

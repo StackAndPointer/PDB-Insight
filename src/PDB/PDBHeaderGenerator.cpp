@@ -277,7 +277,7 @@ void AppendMemberDeclaration(std::wostringstream& ss, const MemberVariableInfo& 
             ? PDB_ACCESS_PUBLIC : PDB_ACCESS_PRIVATE;
         ss << indent << (aggregate.isUnion ? L"union" : L"struct") << L"\r\n";
         ss << indent << L"{\r\n";
-        AppendMemberCollection(ss, aggregate.members, numberMode, indentLevel,
+        AppendMemberCollection(ss, aggregate.members, numberMode, indentLevel + 1,
                                includeOffset, defaultAccess,
                                !aggregate.isStruct && !aggregate.isUnion,
                                settings, absoluteOffset, hasAbsoluteOffset);
