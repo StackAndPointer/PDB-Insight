@@ -271,6 +271,7 @@ if (-not (Test-Path -LiteralPath $classesCsvPath -PathType Leaf)) {
 $classesCsv = Get-Content -LiteralPath $classesCsvPath -Raw -Encoding UTF8
 Assert-Contains $classesCsv 'Class Name,Grade,Issues,Member Name' 'CSV export must include grade and issue columns'
 Assert-Contains $classesCsv 'GoldenDerived' 'CSV export must include GoldenDerived in the class list'
+Assert-Contains $classesCsv 'GoldenNested' 'Classes CSV export must include structs in the same inventory file'
 
 $xmlPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot 'export.xml'))
 Invoke-PdbInsight @('-q', '--no-cache', '-e', 'xml', '-o', $xmlPath, $fixturePdb) | Out-Null

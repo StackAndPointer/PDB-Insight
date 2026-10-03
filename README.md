@@ -85,7 +85,7 @@ Options:
       --template PATH
                     Template file for scripted export
   -d, --download    Auto-download PDB for DLL/EXE
-  -e, --export      Export format (csv, xml, json, idl, rust, csharp, header, allheaders, template)
+  -e, --export      Export format (csv, classes-csv, xml, json, enums, idl, rust, csharp, header, allheaders, template)
   -o, --output      Output file/directory path
   -c, --class       Export specific class/struct
   -a, --all         Export all classes/structs
