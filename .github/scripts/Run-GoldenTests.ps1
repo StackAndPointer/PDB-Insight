@@ -57,6 +57,25 @@ New-Item -ItemType Directory -Path $exportRoot -Force | Out-Null
 $fixtureDll = Join-Path $artifactRoot 'golden_types.dll'
 $syntaxFixtureDll = Join-Path $artifactRoot 'syntax_contract.dll'
 
+# Use a hermetic configuration so the suite does not depend on whatever
+# config.ini the developer's x64\Release directory happens to contain.
+$exeDirectory = Split-Path -Parent ([System.IO.Path]::GetFullPath($ExePath))
+$configPath = Join-Path $exeDirectory 'config.ini'
+if (Test-Path -LiteralPath $configPath) {
+    Remove-Item -LiteralPath $configPath -Force
+}
+$configLines = @(
+    'language=en-US'
+    'numberMode=0'
+    'expandBaseClasses=0'
+    'exportFlattenNamespaces=0'
+    'exportExpandAnonymousAggregates=1'
+    'exportRemoveVoidParams=1'
+    'exportIDACompatible=0'
+    'exportIncludeEnumsInEnumsH=1'
+)
+Set-Content -LiteralPath $configPath -Value $configLines -Encoding UTF8
+
 $staleArtifacts = @(
     (Join-Path $artifactRoot 'golden_types.dll'),
     (Join-Path $artifactRoot 'golden_types.exp'),
@@ -210,6 +229,43 @@ if ($enumsHeader -notmatch 'grade[:\s]+exact' -and $enumsHeader -notmatch 'ç­‰çº
 }
 Assert-Contains $enumsHeader 'enum GoldenEnum : unsigned short' 'Enum export must preserve the underlying type'
 Assert-Contains $enumsHeader 'GoldenEnum_Zero = 0x0' 'Enum export must preserve enum values'
+
+# CSV and XML are consumed by external tools; they must carry the same grade
+# information as the header and JSON surfaces.
+$classesCsvPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot 'classes.csv'))
+Invoke-PdbInsight @('-q', '-e', 'classes-csv', '-o', $classesCsvPath, $fixturePdb) | Out-Null
+$csvDeadline = (Get-Date).AddSeconds(30)
+while ((Get-Date) -lt $csvDeadline) {
+    if (Test-Path -LiteralPath $classesCsvPath -PathType Leaf) {
+        $classesCsv = Get-Content -LiteralPath $classesCsvPath -Raw -Encoding UTF8
+        if ($classesCsv -match 'GoldenDerived') { break }
+    }
+    Start-Sleep -Milliseconds 150
+}
+if (-not (Test-Path -LiteralPath $classesCsvPath -PathType Leaf)) {
+    throw "CSV export failed: $classesCsvPath"
+}
+$classesCsv = Get-Content -LiteralPath $classesCsvPath -Raw -Encoding UTF8
+Assert-Contains $classesCsv 'Class Name,Grade,Issues,Member Name' 'CSV export must include grade and issue columns'
+Assert-Contains $classesCsv 'GoldenDerived' 'CSV export must include GoldenDerived in the class list'
+
+$xmlPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot 'export.xml'))
+Invoke-PdbInsight @('-q', '-e', 'xml', '-o', $xmlPath, $fixturePdb) | Out-Null
+$xmlDeadline = (Get-Date).AddSeconds(30)
+while ((Get-Date) -lt $xmlDeadline) {
+    if (Test-Path -LiteralPath $xmlPath -PathType Leaf) {
+        $xmlText = Get-Content -LiteralPath $xmlPath -Raw -Encoding UTF8
+        if ($xmlText -match 'GoldenDerived') { break }
+    }
+    Start-Sleep -Milliseconds 150
+}
+if (-not (Test-Path -LiteralPath $xmlPath -PathType Leaf)) {
+    throw "XML export failed: $xmlPath"
+}
+$xmlText = Get-Content -LiteralPath $xmlPath -Raw -Encoding UTF8
+if ($xmlText -notmatch 'grade="(exact|partial|layout-only|unresolved)"') {
+    throw 'XML export must attach a reconstruction grade to each type record.' 
+}
 
 $derivedHeader = Get-Content -LiteralPath (Join-Path $exportRoot 'GoldenDerived.h') -Raw -Encoding UTF8
 Assert-Contains $derivedHeader 'int derived; // 0x8' 'GoldenDerived must preserve the derived-member offset'

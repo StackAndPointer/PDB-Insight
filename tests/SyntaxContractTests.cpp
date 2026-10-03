@@ -48,6 +48,12 @@ int main() {
         std::wcerr << L"Function highlighting regressed for thiscall methods.\n";
         return 4;
     }
+    if (!containsText(L"std::vector", SyntaxKind::QualifiedIdentifier) &&
+        !containsText(L"std", SyntaxKind::QualifiedIdentifier) &&
+        !containsText(L"vector", SyntaxKind::QualifiedIdentifier)) {
+        std::wcerr << L"Qualified identifier highlighting regressed for template types.\n";
+        return 5;
+    }
     std::wcout << L"Syntax contract checks passed.\n";
     return 0;
 }
