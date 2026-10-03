@@ -30,7 +30,7 @@ offsets, base offsets, bitfield positions, and vtable slots against
 | Anonymous unions and structs | `partial` | Optional expansion preserves member visibility when DIA exposes an anonymous UDT wrapper. Some toolchains flatten anonymous members into the enclosing record before the PDB is written; in that case PDB Insight preserves the flattened members and their offsets, but cannot recover the source-level braces. |
 | Enums | `exact` or `partial` | Underlying type and values are emitted. Scoped and anonymous names can differ from source. |
 | Instantiated templates | `partial` | Concrete instantiations keep the readable specialization name, such as `GoldenTemplate<int>`, and are graded partial because original template parameter names are generally unavailable. |
-| Uninstantiated templates | `unresolved` | PDBs usually do not contain enough source information to reconstruct these. |
+| Uninstantiated templates | `unresolved` | PDBs usually do not contain enough source information to reconstruct these. If DIA gives no usable type spelling, the declaration carries a `/* template-param */` placeholder instead of a guessed name. |
 | External or forward-declared types | `layout-only` or `unresolved` | Output may need user-provided declarations or include files. |
 | Function pointer and complex declarators | `partial` | Structured type references preserve arrays, pointers, references, and calling conventions; spelling can still require review. |
 
