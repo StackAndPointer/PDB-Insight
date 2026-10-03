@@ -15,6 +15,7 @@ struct TemplateExportType {
     std::wstring kind;
     std::wstring grade;
     ULONGLONG size = 0;
+    ULONGLONG alignment = 0;
     std::vector<TypeLayoutMember> members;
     std::vector<BaseClassInfo> bases;
     std::vector<VirtualFunctionInfo> virtualFunctions;

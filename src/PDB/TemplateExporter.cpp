@@ -4,8 +4,12 @@
 #include <windows.h>
 #include <fstream>
 #include <sstream>
+#include <algorithm>
 
 namespace {
+std::wstring ExpandMember(const TypeLayoutMember& member);
+std::wstring AccessName(AccessType access);
+
 std::wstring ReadUtf8File(const std::wstring& path) {
     std::ifstream input(path, std::ios::binary);
     if (!input.is_open()) return L"";
@@ -50,6 +54,53 @@ std::wstring AccessName(AccessType access) {
     }
 }
 
+std::wstring ExtractDirective(const std::wstring& block, const wchar_t* name) {
+    // Directive syntax is {{name}}value on a single line.
+    const std::wstring needle = std::wstring(L"{{") + name + L"}}";
+    const size_t pos = block.find(needle);
+    if (pos == std::wstring::npos) return L"";
+    const size_t start = pos + needle.size();
+    size_t end = block.find(L'\n', start);
+    if (end == std::wstring::npos) end = block.size();
+    std::wstring value = block.substr(start, end - start);
+    while (!value.empty() && (value.front() == L' ' || value.front() == L'\t')) {
+        value.erase(value.begin());
+    }
+    while (!value.empty() && (value.back() == L' ' || value.back() == L'\t' ||
+                              value.back() == L'\r')) {
+        value.pop_back();
+    }
+    return value;
+}
+
+
+std::wstring StripDirectiveLines(std::wstring block) {
+    for (const wchar_t* name : {L"typeFilter", L"issueFilter", L"sortByName"}) {
+        const std::wstring needle = std::wstring(L"{{") + name + L"}}";
+        size_t pos = 0;
+        while ((pos = block.find(needle, pos)) != std::wstring::npos) {
+            const size_t lineStart = block.rfind(L'\n', pos);
+            const size_t start = lineStart == std::wstring::npos ? 0 : lineStart + 1;
+            const size_t lineEnd = block.find(L'\n', pos);
+            const size_t end = lineEnd == std::wstring::npos ? block.size() : lineEnd + 1;
+            block.erase(start, end - start);
+            pos = start;
+        }
+    }
+    return block;
+}
+std::wstring ExpandMember(const TypeLayoutMember& member) {
+    std::wstring line = L"{{member.name}} {{member.type}} "
+        L"offset={{member.offset}} size={{member.size}} "
+        L"access={{member.access}}";
+    line = ReplaceAll(line, L"{{member.name}}", member.name);
+    line = ReplaceAll(line, L"{{member.type}}", member.type);
+    line = ReplaceAll(line, L"{{member.offset}}", Offset(member.offset));
+    line = ReplaceAll(line, L"{{member.size}}", Number(member.size));
+    line = ReplaceAll(line, L"{{member.access}}", AccessName(member.access));
+    return line;
+}
+
 
 }
 
@@ -69,6 +120,7 @@ bool TemplateExporter::BuildContext(const ModuleInfo& moduleInfo,
             output.kind = kind;
             output.grade = TypeLayoutModel::GradeName(layout.grade);
             output.size = type.size;
+            output.alignment = layout.alignment;
             output.members = layout.members;
             output.bases = type.baseClasses;
             output.virtualFunctions = type.virtualFunctions;
@@ -93,42 +145,133 @@ bool TemplateExporter::Export(const TemplateExportContext& context,
     const size_t typesMarker = document.find(L"{{types}}");
     // The block between {{types}} and the end of the template is the
     // per-type body. The marker and that body are replaced by the expansion
-    // of every type; any text before the marker is kept as a prefix.
+    // of every selected type; any text before the marker is kept as a prefix.
+    // With a {{types}} marker, text before it is a static prefix and the rest
+    // is the repeated per-type block. Without the marker the whole template is
+    // the per-type block, which is the natural shape for filtered templates.
     const std::wstring prefix = typesMarker == std::wstring::npos
-        ? document : document.substr(0, typesMarker);
+        ? L"" : document.substr(0, typesMarker);
     const std::wstring typeBlockTemplate = typesMarker == std::wstring::npos
-        ? std::wstring() : document.substr(typesMarker + 9);
+        ? document : document.substr(typesMarker + 9);
+
+    // Optional directive lines, for example:
+    //   {{typeFilter}}Golden*
+    //   {{issueFilter}}external_type
+    //   {{sortByName}}true
+    const std::wstring nameFilter = ExtractDirective(typeBlockTemplate, L"typeFilter");
+    const std::wstring issueFilter = ExtractDirective(typeBlockTemplate, L"issueFilter");
+    const bool sortByName = ExtractDirective(typeBlockTemplate, L"sortByName") == L"true";
+
+    auto globMatch = [](const std::wstring& value, const std::wstring& pattern) {
+        if (pattern.empty()) return true;
+        size_t v = 0;
+        size_t p = 0;
+        size_t star = std::wstring::npos;
+        size_t mark = 0;
+        while (v < value.size()) {
+            if (p < pattern.size() &&
+                (pattern[p] == L'?' || pattern[p] == value[v])) {
+                ++v;
+                ++p;
+            } else if (p < pattern.size() && pattern[p] == L'*') {
+                star = p++;
+                mark = v;
+            } else if (star != std::wstring::npos) {
+                p = star + 1;
+                v = ++mark;
+            } else {
+                return false;
+            }
+        }
+        while (p < pattern.size() && pattern[p] == L'*') ++p;
+        return p == pattern.size();
+    };
+    auto containsIssue = [](const TemplateExportType& type, const std::wstring& code) {
+        for (const auto& issue : type.issues) {
+            if (issue.code == code) return true;
+        }
+        return false;
+    };
+
+    std::vector<const TemplateExportType*> selected;
+    for (const auto& type : context.types) {
+        if (!globMatch(type.name, nameFilter)) continue;
+        if (!issueFilter.empty() && !containsIssue(type, issueFilter)) continue;
+        selected.push_back(&type);
+    }
+    if (sortByName) {
+        std::sort(selected.begin(), selected.end(),
+                  [](const TemplateExportType* a, const TemplateExportType* b) {
+                      return a->name < b->name;
+                  });
+    }
+    const size_t selectedCount = selected.size();
 
     std::wostringstream types;
-    for (const auto& type : context.types) {
+    for (size_t typeIndex = 0; typeIndex < selectedCount; ++typeIndex) {
+        const TemplateExportType& type = *selected[typeIndex];
         std::wostringstream members;
         for (const auto& member : type.members) {
-            std::wstring memberLine = L"{{member.name}} {{member.type}} "
-                L"offset={{member.offset}} size={{member.size}} "
-                L"access={{member.access}}";
-            memberLine = ReplaceAll(memberLine, L"{{member.name}}", member.name);
-            memberLine = ReplaceAll(memberLine, L"{{member.type}}", member.type);
-            memberLine = ReplaceAll(memberLine, L"{{member.offset}}", Offset(member.offset));
-            memberLine = ReplaceAll(memberLine, L"{{member.size}}", Number(member.size));
-            memberLine = ReplaceAll(memberLine, L"{{member.access}}", AccessName(member.access));
-            members << memberLine << L"\n";
+            members << ExpandMember(member) << L"\n";
+        }
+        std::wostringstream bases;
+        for (const auto& base : type.bases) {
+            std::wstring line = L"{{base.name}} offset={{base.offset}} "
+                L"access={{base.access}} virtual={{base.virtual}}";
+            line = ReplaceAll(line, L"{{base.name}}", base.name);
+            line = ReplaceAll(line, L"{{base.offset}}", Offset(base.offset));
+            line = ReplaceAll(line, L"{{base.access}}", AccessName(base.access));
+            line = ReplaceAll(line, L"{{base.virtual}}",
+                              base.inheritanceType == PDB_INHERITANCE_VIRTUAL
+                                  ? L"true" : L"false");
+            bases << line << L"\n";
+        }
+        std::wostringstream virtualFunctions;
+        for (const auto& function : type.virtualFunctions) {
+            std::wstring line = L"{{vtable.index}} {{vtable.name}} "
+                L"return={{vtable.returnType}} access={{vtable.access}}";
+            line = ReplaceAll(line, L"{{vtable.index}}",
+                              std::to_wstring(function.vtableIndex));
+            line = ReplaceAll(line, L"{{vtable.name}}", function.name);
+            line = ReplaceAll(line, L"{{vtable.returnType}}", function.returnType);
+            line = ReplaceAll(line, L"{{vtable.access}}", AccessName(function.access));
+            virtualFunctions << line << L"\n";
+        }
+        std::wostringstream issues;
+        for (const auto& issue : type.issues) {
+            std::wstring line = L"{{issue.code}}: {{issue.detail}}";
+            line = ReplaceAll(line, L"{{issue.code}}", issue.code);
+            line = ReplaceAll(line, L"{{issue.detail}}", issue.detail);
+            issues << line << L"\n";
         }
 
-        std::wstring block = typeBlockTemplate;
+        std::wstring block = StripDirectiveLines(typeBlockTemplate);
         block = ReplaceAll(block, L"{{type.name}}", type.name);
         block = ReplaceAll(block, L"{{type.kind}}", type.kind);
         block = ReplaceAll(block, L"{{type.grade}}", type.grade);
         block = ReplaceAll(block, L"{{type.size}}", Number(type.size));
+        block = ReplaceAll(block, L"{{type.alignment}}", Number(type.alignment));
         block = ReplaceAll(block, L"{{type.memberCount}}",
                            std::to_wstring(type.members.size()));
+        block = ReplaceAll(block, L"{{type.index}}", std::to_wstring(typeIndex));
+        block = ReplaceAll(block, L"{{type.baseCount}}",
+                           std::to_wstring(type.bases.size()));
+        block = ReplaceAll(block, L"{{type.vtableCount}}",
+                           std::to_wstring(type.virtualFunctions.size()));
         block = ReplaceAll(block, L"{{type.members}}", members.str());
+        block = ReplaceAll(block, L"{{type.bases}}", bases.str());
+        block = ReplaceAll(block, L"{{type.vtable}}", virtualFunctions.str());
+        block = ReplaceAll(block, L"{{type.issues}}", issues.str());
         types << block << L"\n";
     }
 
-    std::wstring output = typesMarker == std::wstring::npos
-        ? document : prefix + types.str();
+    std::wstring output = prefix + types.str();
     output = ReplaceAll(output, L"{{module.name}}", context.moduleName);
     output = ReplaceAll(output, L"{{module.pdb}}", context.pdbFileName);
+    output = ReplaceAll(output, L"{{module.typeCount}}",
+                        std::to_wstring(context.types.size()));
+    output = ReplaceAll(output, L"{{module.selectedTypeCount}}",
+                        std::to_wstring(selectedCount));
     return PDBExporter::WriteUtf8File(outputPath, output);
 }
 bool TemplateExporter::ExportFile(const ModuleInfo& moduleInfo,
