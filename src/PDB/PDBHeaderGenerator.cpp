@@ -1,4 +1,4 @@
-﻿#include "PDBHeaderGenerator.h"
+#include "PDBHeaderGenerator.h"
 #include "PDBParser.h"
 #include "TypeLayoutModel.h"
 #include "LanguageManager.h"
@@ -413,8 +413,9 @@ bool PDBHeaderGenerator::GenerateAllHeaders(const ModuleInfo& moduleInfo,
     bool success = true;
     auto exportGroup = [&](const std::vector<ClassInfo>& types) {
         for (const auto& type : types) {
-            const std::wstring displayName = settings.flattenNamespaces
-                ? FlattenName(type.name) : type.name;
+            // File names are sanitized for the filesystem; instantiated
+            // templates still keep their readable display spelling.
+            const std::wstring displayName = ProcessDeclarationName(type.name, settings);
             const std::wstring filePath = directoryPath + L"\\" + EscapeForHeader(displayName) + L".h";
             success = GenerateClassHeader(type, filePath, settings, numberMode,
                                           expandBaseClasses, &moduleInfo) && success;
@@ -521,13 +522,12 @@ bool PDBHeaderGenerator::GenerateEnumsHeader(const ModuleInfo& moduleInfo,
     file << L"#pragma once\r\n\r\n";
 
     std::set<std::wstring> exportedNames;
-    if (settings.includeEnumsInEnumsH) {
-        for (const auto& enumInfo : moduleInfo.enums) {
-            const std::wstring enumName = settings.flattenNamespaces
-                ? FlattenName(enumInfo.name) : EscapeForHeader(enumInfo.name);
-            if (exportedNames.insert(enumName).second) {
-                file << GenerateEnumDeclaration(enumInfo, settings, numberMode) << L"\r\n\r\n";
-            }
+
+    for (const auto& enumInfo : moduleInfo.enums) {
+        const std::wstring enumName = settings.flattenNamespaces
+            ? FlattenName(enumInfo.name) : EscapeForHeader(enumInfo.name);
+        if (exportedNames.insert(enumName).second) {
+            file << GenerateEnumDeclaration(enumInfo, settings, numberMode) << L"\r\n\r\n";
         }
     }
 
@@ -785,6 +785,20 @@ std::wstring PDBHeaderGenerator::GenerateEnumDeclaration(const EnumInfo& enumInf
                                                           const ExportSettings& settings,
                                                           NumberDisplayMode numberMode) {
     std::wostringstream ss;
+    const EnumLayoutModel enumLayout = TypeLayoutModel::BuildEnum(enumInfo);
+    auto& lang = LanguageManager::GetInstance();
+    ss << lang.GetString(L"comment_reconstruction_grade", L"// Reconstruction grade: ")
+       << TypeLayoutModel::GradeName(enumLayout.grade) << L"\r\n";
+    if (!enumLayout.issues.empty()) {
+        ss << lang.GetString(L"comment_reconstruction_notes", L"// Reconstruction notes:") << L"\r\n";
+        for (const auto& issue : enumLayout.issues) {
+            const std::wstring label = lang.GetString(std::wstring(L"comment_issue_") + issue.code, issue.code);
+            ss << L"// - " << label;
+            if (!issue.detail.empty()) ss << L": " << issue.detail;
+            ss << L"\r\n";
+        }
+    }
+    ss << L"\r\n";
     const std::wstring enumName = settings.flattenNamespaces
         ? FlattenName(enumInfo.name) : enumInfo.name;
     ss << L"enum " << enumName;

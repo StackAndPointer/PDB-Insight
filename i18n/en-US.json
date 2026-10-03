@@ -197,6 +197,9 @@
     "comment_issue_bitfield": "bitfield layout",
     "comment_issue_vtable_slot": "vtable slot present",
     "comment_issue_alignment_inferred": "type alignment inferred",
+    "comment_issue_enum_underlying_unknown": "enum underlying type unknown",
+    "comment_issue_enum_values_unknown": "enum values unknown",
+    "comment_issue_enum_value_name_unknown": "enum value name unknown",
     "comment_issue_cyclic_base": "cyclic base class reference",
     "comment_issue_depth_limit": "inheritance depth limit reached",
     
