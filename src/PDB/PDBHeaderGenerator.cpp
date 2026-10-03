@@ -523,11 +523,16 @@ bool PDBHeaderGenerator::GenerateEnumsHeader(const ModuleInfo& moduleInfo,
 
     std::set<std::wstring> exportedNames;
 
-    for (const auto& enumInfo : moduleInfo.enums) {
-        const std::wstring enumName = settings.flattenNamespaces
-            ? FlattenName(enumInfo.name) : EscapeForHeader(enumInfo.name);
-        if (exportedNames.insert(enumName).second) {
-            file << GenerateEnumDeclaration(enumInfo, settings, numberMode) << L"\r\n\r\n";
+    // The setting only controls the combined export. Callers that explicitly
+    // ask for enums (the CLI "-e enums" path) flip includeEnumsInEnumsH on a
+    // settings copy, so this function no longer needs to gate the loop.
+    if (settings.includeEnumsInEnumsH) {
+        for (const auto& enumInfo : moduleInfo.enums) {
+            const std::wstring enumName = settings.flattenNamespaces
+                ? FlattenName(enumInfo.name) : EscapeForHeader(enumInfo.name);
+            if (exportedNames.insert(enumName).second) {
+                file << GenerateEnumDeclaration(enumInfo, settings, numberMode) << L"\r\n\r\n";
+            }
         }
     }
 
@@ -552,6 +557,16 @@ bool PDBHeaderGenerator::GenerateEnumsHeader(const ModuleInfo& moduleInfo,
     exportTypes(moduleInfo.structs);
     exportTypes(moduleInfo.unions);
     return WriteTextFileUtf8(filePath, file.str());
+}
+
+bool PDBHeaderGenerator::GenerateExplicitEnumsHeader(
+    const ModuleInfo& moduleInfo, const std::wstring& filePath,
+    const ExportSettings& settings, NumberDisplayMode numberMode,
+    bool expandBaseClasses) {
+    ExportSettings explicitSettings = settings;
+    explicitSettings.includeEnumsInEnumsH = true;
+    return GenerateEnumsHeader(moduleInfo, filePath, explicitSettings, numberMode,
+                               expandBaseClasses);
 }
 
 bool PDBHeaderGenerator::WriteTextFileUtf8(const std::wstring& filePath,
