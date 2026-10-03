@@ -179,9 +179,107 @@ if ($bitfieldHeader -notmatch ':\s*3' -or $bitfieldHeader -notmatch ':\s*5') {
 }
 
 $derivedHeader = Get-Content -LiteralPath (Join-Path $exportRoot 'GoldenDerived.h') -Raw -Encoding UTF8
+Assert-Contains $derivedHeader 'int derived; // 0x8' 'GoldenDerived must preserve the derived-member offset'
 Assert-Contains $derivedHeader 'struct GoldenDerived : GoldenBaseA, GoldenBaseB' 'GoldenDerived must preserve base classes'
+
+# Structured layout contract. The JSON export is the canonical machine-readable
+# representation; assert offsets, sizes, bases, grades and vtable slots against
+# the expected model instead of relying on header text only.
+if ($derivedHeader -notmatch 'grade:\s*exact' -and $derivedHeader -notmatch '等级[::]\s*exact') {
+    throw 'GoldenDerived header must report reconstruction grade exact.'
+}
+
+$layoutJsonPath = Join-Path $exportRoot 'layout.json'
+$layout = $null
+for ($exportAttempt = 0; $exportAttempt -lt 3 -and -not $layout; ++$exportAttempt) {
+    if (Test-Path -LiteralPath $layoutJsonPath) { Remove-Item -LiteralPath $layoutJsonPath -Force }
+    Invoke-PdbInsight @('-q', '-e', 'json', '-o', $layoutJsonPath, $fixturePdb) | Out-Null
+    $deadline = (Get-Date).AddSeconds(20)
+    while ((Get-Date) -lt $deadline) {
+        try {
+            $candidate = Get-Content -LiteralPath $layoutJsonPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($candidate.types.Count -gt 0) { $layout = $candidate; break }
+        } catch { }
+        Start-Sleep -Milliseconds 150
+    }
+}
+if (-not $layout) {
+    throw "JSON layout export failed or produced no types: $layoutJsonPath"
+}
+if ($layout.schema -ne 'pdb-insight.layout/1') {
+    throw "Unexpected layout schema: $($layout.schema)"
+}
+$typesByName = @{}
+foreach ($type in @($layout.types)) {
+    if (-not $typesByName.ContainsKey($type.name)) {
+        $typesByName[$type.name] = $type
+    }
+}
+
+$derivedLayout = $typesByName['GoldenDerived']
+if (-not $derivedLayout) { throw 'JSON layout is missing GoldenDerived.' }
+if ($derivedLayout.grade -ne 'exact') { throw "GoldenDerived grade was '$($derivedLayout.grade)', expected 'exact'." }
+if ($derivedLayout.size -ne 12) { throw "GoldenDerived size was $($derivedLayout.size), expected 12." }
+$derivedMembers = @{}
+foreach ($member in @($derivedLayout.members)) { $derivedMembers[$member.name] = $member }
+if (-not $derivedMembers.ContainsKey('derived') -or $derivedMembers['derived'].offset -ne 8) {
+    throw 'GoldenDerived JSON member offset for derived must be 8.'
+}
+if (@($derivedLayout.bases).Count -ne 2) { throw 'GoldenDerived must report two bases.' }
+if ($derivedLayout.bases[0].name -ne 'GoldenBaseA' -or $derivedLayout.bases[0].offset -ne 0) {
+    throw 'GoldenDerived first base must be GoldenBaseA at offset 0.'
+}
+if ($derivedLayout.bases[1].name -ne 'GoldenBaseB' -or $derivedLayout.bases[1].offset -ne 4) {
+    throw 'GoldenDerived second base must be GoldenBaseB at offset 4.'
+}
+
+$bitfieldLayout = $typesByName['GoldenBitfield']
+if (-not $bitfieldLayout) { throw 'JSON layout is missing GoldenBitfield.' }
+$bitfieldMembers = @{}
+foreach ($member in @($bitfieldLayout.members)) { $bitfieldMembers[$member.name] = $member }
+if ($bitfieldMembers['low'].bitSize -ne 3 -or $bitfieldMembers['low'].bitPosition -ne 0) {
+    throw 'GoldenBitfield low must be bit 0 width 3.'
+}
+if ($bitfieldMembers['high'].bitSize -ne 5 -or $bitfieldMembers['high'].bitPosition -ne 3) {
+    throw 'GoldenBitfield high must be bit 3 width 5.'
+}
+if ($bitfieldMembers['rest'].bitSize -ne 24 -or $bitfieldMembers['rest'].bitPosition -ne 8) {
+    throw 'GoldenBitfield rest must be bit 8 width 24.'
+}
+
+$vtableLayout = $typesByName['GoldenWithVTable']
+if (-not $vtableLayout) { throw 'JSON layout is missing GoldenWithVTable.' }
+$slots = @($vtableLayout.virtualFunctions | Where-Object { $_.vtableIndex -ge 0 } | Sort-Object vtableIndex)
+if ($slots.Count -lt 2) { throw 'GoldenWithVTable must report at least two vtable slots.' }
+for ($i = 0; $i -lt $slots.Count; ++$i) {
+    if ($slots[$i].vtableIndex -ne $i) {
+        throw "GoldenWithVTable vtable indexes must be contiguous from 0; got $($slots[$i].vtableIndex) at position $i."
+    }
+}
 Assert-Contains $derivedHeader 'int derived; // 0x8' 'GoldenDerived must preserve the derived-member offset'
 
+# Instantiated templates must survive with a readable specialization name and a
+# partial grade instead of a flattened synthetic identifier.
+$templateHeaderPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot 'GoldenTemplate.h'))
+Invoke-PdbInsight @('-e', 'header', '-c', 'GoldenTemplate<int>', '-o', $templateHeaderPath, $fixturePdb) | Out-Null
+Start-Sleep -Milliseconds 250
+if (-not (Test-Path -LiteralPath $templateHeaderPath -PathType Leaf)) {
+    throw "Template header export failed: $templateHeaderPath"
+}
+$templateHeader = Get-Content -LiteralPath $templateHeaderPath -Raw -Encoding UTF8
+Assert-Contains $templateHeader 'struct GoldenTemplate<int>' 'Instantiated template must keep its readable specialization name'
+if ($templateHeader -notmatch 'partial') {
+    throw 'Instantiated template header must be graded partial.'
+}
+if ($templateHeader -match 'GoldenTemplate_int_') {
+    throw 'Instantiated template header must not flatten to a synthetic identifier.'
+}
+
+$usesTemplateLayout = $typesByName['GoldenUsesTemplate']
+if (-not $usesTemplateLayout) { throw 'JSON layout is missing GoldenUsesTemplate.' }
+if ($usesTemplateLayout.grade -ne 'partial') {
+    throw "GoldenUsesTemplate grade was '$($usesTemplateLayout.grade)', expected 'partial'."
+}
 $templatePath = Join-Path $repoRoot 'tests\golden\templates\inventory.tpl'
 $templateOutput = Join-Path $exportRoot 'template-inventory.txt'
 Invoke-PdbInsight @('-e', 'template', '--template', $templatePath, '-o', $templateOutput, $fixturePdb) | Out-Null

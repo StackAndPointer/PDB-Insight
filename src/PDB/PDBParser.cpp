@@ -1071,8 +1071,11 @@ void PDBParser::ParseClassDetails(IDiaSymbol* pClass, ClassInfo& classInfo) {
     ULONGLONG length = 0;
     pClass->get_length(&length);
     classInfo.size = length;
-
-    classInfo.alignment = 8;
+    // DIA does not expose record alignment directly. Keep the field explicitly
+    // unknown so layout code can infer it instead of trusting a fabricated
+    // constant.
+    classInfo.alignment = 0;
+    classInfo.alignmentKnown = false;
 
     IDiaEnumSymbols* pEnumBase = nullptr;
     if (SUCCEEDED(pClass->findChildren(SymTagBaseClass, nullptr, nsNone, &pEnumBase)) && pEnumBase) {
@@ -1139,6 +1142,7 @@ void PDBParser::ParseClassDetails(IDiaSymbol* pClass, ClassInfo& classInfo) {
         }
         pEnumFunc->Release();
     }
+    DeriveClassAlignment(classInfo);
 }
 
 void PDBParser::ParseMemberVariables(IDiaSymbol* owner, std::vector<MemberVariableInfo>& members, int depth) {
@@ -1302,6 +1306,23 @@ ULONGLONG PDBParser::InferTypeAlignment(IDiaSymbol* pType, ULONGLONG typeSize) c
         return typeSize == 0 ? 1 : (std::min)(typeSize, 8ULL);
     }
     return typeSize == 0 ? 1 : (std::min)(typeSize, 8ULL);
+}
+
+void PDBParser::DeriveClassAlignment(ClassInfo& classInfo) const {
+    if (classInfo.alignmentKnown) return;
+    ULONGLONG alignment = 0;
+    if (!classInfo.baseClasses.empty()) alignment = 8;
+    for (const auto& member : classInfo.members) {
+        if (member.isStatic) continue;
+        ULONGLONG memberAlignment = member.typeAlignmentKnown ? member.typeAlignment : 0;
+        if (memberAlignment == 0) {
+            memberAlignment = InferTypeAlignment(nullptr, member.typeSizeKnown ? member.typeSize : 0);
+        }
+        if (memberAlignment > alignment) alignment = memberAlignment;
+    }
+    if (alignment == 0) alignment = 1;
+    classInfo.alignment = alignment;
+    classInfo.alignmentKnown = false;
 }
 
 namespace {
@@ -1563,6 +1584,17 @@ std::wstring PDBParser::GetSymbolName(IDiaSymbol* pSymbol) {
     if (SUCCEEDED(hr) && bstrName) {
         std::wstring name = bstrName;
         SysFreeString(bstrName);
+        if (!name.empty()) return name;
+    }
+
+    // DIA sometimes returns an empty name for instantiated template UDTs.
+    // The undecorated name still carries the readable specialization, such as
+    // GoldenTemplate<int>, so use it instead of dropping the type.
+    BSTR bstrUndecorated = nullptr;
+    hr = pSymbol->get_undecoratedName(&bstrUndecorated);
+    if (SUCCEEDED(hr) && bstrUndecorated) {
+        std::wstring name = bstrUndecorated;
+        SysFreeString(bstrUndecorated);
         return name;
     }
     return L"";

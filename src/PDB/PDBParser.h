@@ -65,6 +65,7 @@ private:
     void ParseParameters(IDiaSymbol* pFunction, std::vector<ParameterInfo>& params);
     TypeRef BuildTypeRef(IDiaSymbol* pType, int depth = 0);
     ULONGLONG InferTypeAlignment(IDiaSymbol* pType, ULONGLONG typeSize) const;
+    void DeriveClassAlignment(ClassInfo& classInfo) const;
     bool IsAnonymousTypeName(const std::wstring& name) const;
     std::wstring GetSymbolName(IDiaSymbol* pSymbol);
     std::wstring GetUndecoratedName(IDiaSymbol* pSymbol);
