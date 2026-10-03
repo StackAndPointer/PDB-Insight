@@ -206,7 +206,7 @@ for ($exportAttempt = 0; $exportAttempt -lt 3 -and -not $layout; ++$exportAttemp
 if (-not $layout) {
     throw "JSON layout export failed or produced no types: $layoutJsonPath"
 }
-if ($layout.schema -ne 'pdb-insight.layout/1') {
+if ($layout.schema -notmatch '^pdb-insight\.layout/[12]$') {
     throw "Unexpected layout schema: $($layout.schema)"
 }
 $typesByName = @{}
@@ -290,6 +290,20 @@ if (-not (Test-Path -LiteralPath $templateOutput -PathType Leaf)) {
 $templateText = Get-Content -LiteralPath $templateOutput -Raw -Encoding UTF8
 Assert-Contains $templateText 'name=GoldenDerived grade=exact' 'Template export must include the derived type grade'
 Assert-Contains $templateText 'derived int offset=8' 'Template export must include member offsets'
+Assert-Contains $templateText 'GoldenBaseA offset=0 access=public' 'Template export must include base class offsets'
+Assert-Contains $templateText 'GoldenTemplate<int>' 'Template export must include template specializations'
+Assert-Contains $templateText '0 ~GoldenWithVTable' 'Template export must include vtable slots'
+Assert-Contains $templateText 'GoldenUsesTemplate' 'Template export must include template users'
+if ($templateText -notmatch 'template_instance: GoldenTemplate<int>') {
+    throw 'Template export must include reconstruction issue details.'
+}
+$typesByNamePropertyCount = $layout.typesByName.PSObject.Properties.Count
+if ($typesByNamePropertyCount -le 0) {
+    throw 'JSON layout must expose a typesByName dictionary.'
+}
+if ($layout.typesByName.GoldenDerived.grade -ne 'exact') {
+    throw 'typesByName must preserve the GoldenDerived grade.'
+}
 
 # Unknown names are not a reconstruction invariant; CLI lookup behavior is
 # covered elsewhere. Keep the golden set focused on layout contracts.
