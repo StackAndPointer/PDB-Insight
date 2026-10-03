@@ -11,6 +11,7 @@ struct ExportSettings {
     bool removeVoidParams = true;
     bool idaCompatible = true;
     bool includeEnumsInEnumsH = true;
+    bool annotateTemplateParameters = true;
 };
 
 class ConfigManager {

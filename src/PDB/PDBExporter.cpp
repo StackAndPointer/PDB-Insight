@@ -1,6 +1,7 @@
 ﻿#include "PDBExporter.h"
 #include "PDBParser.h"
 #include "PDBHeaderGenerator.h"
+#include "TypeLayoutModel.h"
 #include "LanguageManager.h"
 #include <fstream>
 #include <sstream>
@@ -141,33 +142,20 @@ bool PDBExporter::ExportClassesToCSV(const std::vector<ClassInfo>& classes, cons
     }
 
     bool isChinese = (language == L"zh-CN");
-
     file << (isChinese
         ? L"Class Name,Member Name,Member Type,Offset,Access,Bit Position,Bit Size,Is Static\n"
         : L"Class Name,Member Name,Member Type,Offset,Access,Bit Position,Bit Size,Is Static\n");
     for (const auto& cls : classes) {
-        if (expandBaseClasses && !cls.baseClasses.empty() && moduleInfo) {
-            for (const auto& base : cls.baseClasses) {
-                const ClassInfo* baseClass = FindClassInfo(base.name, moduleInfo);
-                if (baseClass) {
-                    for (const auto& member : baseClass->members) {
-                        file << EscapeCSV(cls.name) << L","
-                             << EscapeCSV(baseClass->name + L"::" + member.name) << L","
-                             << EscapeCSV(member.type) << L","
-                             << PDBHeaderGenerator::ResolveOffset(member.offset, base.inheritanceType == PDB_INHERITANCE_VIRTUAL ? -1 : base.offset) << L","
-                             << EscapeCSV(PDBParser::AccessTypeToString(member.access)) << L","
-                             << member.bitPosition << L","
-                             << member.bitSize << L","
-                             << (member.isStatic ? L"true" : L"false") << L"\n";
-                    }
-                }
-            }
-        }
-        for (const auto& member : cls.members) {
+        const TypeLayoutModel layout = TypeLayoutModel::Build(
+            cls, moduleInfo, expandBaseClasses, false);
+        for (const auto& member : layout.members) {
+            const std::wstring memberName = member.fromBaseClass
+                ? member.baseClassName + L"::" + member.name
+                : member.name;
             file << EscapeCSV(cls.name) << L","
-                 << EscapeCSV(member.name) << L","
+                 << EscapeCSV(memberName) << L","
                  << EscapeCSV(member.type) << L","
-                 << member.offset << L","
+                 << (member.offsetKnown ? std::to_wstring(member.offset) : L"") << L","
                  << EscapeCSV(PDBParser::AccessTypeToString(member.access)) << L","
                  << member.bitPosition << L","
                  << member.bitSize << L","
@@ -263,36 +251,24 @@ bool PDBExporter::ExportToXML(const ModuleInfo& moduleInfo, const std::wstring& 
         file << L"        </BaseClasses>\n";
 
         file << L"        <Members comment=\"\">\n";
-        if (expandBaseClasses && !cls.baseClasses.empty()) {
-            for (const auto& base : cls.baseClasses) {
-                const ClassInfo* baseClass = FindClassInfo(base.name, &moduleInfo);
-                if (baseClass) {
-                    for (const auto& member : baseClass->members) {
-                        file << L"          <Member name=\"" << EscapeXML(baseClass->name + L"::" + member.name)
-                             << L"\" type=\"" << EscapeXML(member.type)
-                             << L"\" offset=\"" << PDBHeaderGenerator::ResolveOffset(member.offset, base.inheritanceType == PDB_INHERITANCE_VIRTUAL ? -1 : base.offset)
-                             << L"\" access=\"" << EscapeXML(PDBParser::AccessTypeToString(member.access))
-                             << L"\" bitPosition=\"" << member.bitPosition
-                             << L"\" bitSize=\"" << member.bitSize
-                             << L"\" isStatic=\"" << (member.isStatic ? L"true" : L"false")
-                             << L"\" isBaseClass=\"true\""
-                             << L"\" comment=\"\"/>\n";
-                    }
-                }
-            }
-        }
-        for (const auto& member : cls.members) {
-            file << L"          <Member name=\"" << EscapeXML(member.name)
+        const TypeLayoutModel classLayout = TypeLayoutModel::Build(
+            cls, &moduleInfo, expandBaseClasses, false);
+        for (const auto& member : classLayout.members) {
+            const std::wstring memberName = member.fromBaseClass
+                ? member.baseClassName + L"::" + member.name
+                : member.name;
+            file << L"          <Member name=\"" << EscapeXML(memberName)
                  << L"\" type=\"" << EscapeXML(member.type)
-                 << L"\" offset=\"" << member.offset
+                 << L"\" offset=\"" << (member.offsetKnown ? std::to_wstring(member.offset) : L"")
                  << L"\" access=\"" << EscapeXML(PDBParser::AccessTypeToString(member.access))
                  << L"\" bitPosition=\"" << member.bitPosition
                  << L"\" bitSize=\"" << member.bitSize
                  << L"\" isStatic=\"" << (member.isStatic ? L"true" : L"false")
+                 << L"\" isBaseClass=\"" << (member.fromBaseClass ? L"true" : L"false")
                  << L"\" comment=\"\"/>\n";
         }
-        file << L"        </Members>\n";
 
+        file << L"        </Members>\n";
         if (!cls.virtualFunctions.empty()) {
             file << L"        <VirtualFunctions comment=\"\">\n";
             for (const auto& vfunc : cls.virtualFunctions) {
@@ -312,7 +288,7 @@ bool PDBExporter::ExportToXML(const ModuleInfo& moduleInfo, const std::wstring& 
                 for (const auto& param : vfunc.parameters) {
                     file << L"              <Parameter name=\"" << EscapeXML(param.name)
                          << L"\" type=\"" << EscapeXML(param.type)
-                         << L"\" comment=\"\"/\n";
+                         << L"\" comment=\"\"/>\n";
                 }
                 file << L"            </Parameters>\n";
                 file << L"          </VirtualFunction>\n";
@@ -336,27 +312,20 @@ bool PDBExporter::ExportToXML(const ModuleInfo& moduleInfo, const std::wstring& 
              << L"\" comment=\"\">\n";
 
         file << L"        <Members comment=\"\">\n";
-        if (expandBaseClasses && !str.baseClasses.empty()) {
-            for (const auto& base : str.baseClasses) {
-                const ClassInfo* baseClass = FindClassInfo(base.name, &moduleInfo);
-                if (baseClass) {
-                    for (const auto& member : baseClass->members) {
-                        file << L"          <Member name=\"" << EscapeXML(baseClass->name + L"::" + member.name)
-                             << L"\" type=\"" << EscapeXML(member.type)
-                             << L"\" offset=\"" << PDBHeaderGenerator::ResolveOffset(member.offset, base.inheritanceType == PDB_INHERITANCE_VIRTUAL ? -1 : base.offset)
-                             << L"\" access=\"" << EscapeXML(PDBParser::AccessTypeToString(member.access))
-                             << L"\" isStatic=\"" << (member.isStatic ? L"true" : L"false")
-                             << L"\" comment=\"\"/>\n";
-                    }
-                }
-            }
-        }
-        for (const auto& member : str.members) {
-            file << L"          <Member name=\"" << EscapeXML(member.name)
+        const TypeLayoutModel structLayout = TypeLayoutModel::Build(
+            str, &moduleInfo, expandBaseClasses, false);
+        for (const auto& member : structLayout.members) {
+            const std::wstring memberName = member.fromBaseClass
+                ? member.baseClassName + L"::" + member.name
+                : member.name;
+            file << L"          <Member name=\"" << EscapeXML(memberName)
                  << L"\" type=\"" << EscapeXML(member.type)
-                 << L"\" offset=\"" << member.offset
+                 << L"\" offset=\"" << (member.offsetKnown ? std::to_wstring(member.offset) : L"")
                  << L"\" access=\"" << EscapeXML(PDBParser::AccessTypeToString(member.access))
+                 << L"\" bitPosition=\"" << member.bitPosition
+                 << L"\" bitSize=\"" << member.bitSize
                  << L"\" isStatic=\"" << (member.isStatic ? L"true" : L"false")
+                 << L"\" isBaseClass=\"" << (member.fromBaseClass ? L"true" : L"false")
                  << L"\" comment=\"\"/>\n";
         }
         file << L"        </Members>\n";
