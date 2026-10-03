@@ -14,6 +14,9 @@ semantic reconstruction, not source-level restoration.
 
 Every generated header starts with the grade and a list of known issues. JSON
 exports expose the same information in each type's `grade` and `issues` fields.
+The golden test suite renders the fixture PDB and asserts grades, sizes, member
+offsets, base offsets, bitfield positions, and vtable slots against
+`tests/golden/expected/layout.json`.
 
 ## Type Coverage
 
@@ -26,7 +29,7 @@ exports expose the same information in each type's `grade` and `issues` fields.
 | Bitfields | `exact` or `partial` | Bit position and width are preserved when available. Bitfield names are sometimes synthetic. |
 | Anonymous unions and structs | `partial` | Optional expansion preserves member visibility. Synthetic names are clearly marked as generated. |
 | Enums | `exact` or `partial` | Underlying type and values are emitted. Scoped and anonymous names can differ from source. |
-| Instantiated templates | `partial` | Concrete instantiations are emitted as readable declarations. Original template parameter names are generally unavailable. |
+| Instantiated templates | `partial` | Concrete instantiations keep the readable specialization name, such as `GoldenTemplate<int>`, and are graded partial because original template parameter names are generally unavailable. |
 | Uninstantiated templates | `unresolved` | PDBs usually do not contain enough source information to reconstruct these. |
 | External or forward-declared types | `layout-only` or `unresolved` | Output may need user-provided declarations or include files. |
 | Function pointer and complex declarators | `partial` | Structured type references preserve arrays, pointers, references, and calling conventions; spelling can still require review. |
@@ -86,6 +89,9 @@ as breaking. Adding a type is non-breaking.
   external declarations.
 - Member offsets can require reconstruction when a PDB omits explicit offsets.
   Reconstructed offsets are marked in the layout model.
+- Record alignment is not exposed by DIA and is inferred from member and base
+  alignment. Headers mark it with an `alignment_inferred` note rather than
+  claiming a known value.
 - Header text is a rendering of the layout model. The structured JSON export is
   the canonical machine-readable representation.
 - The UI uses a shared parse and export pipeline, but visual syntax highlighting
