@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <windows.h>
 #include <string>
@@ -10,7 +10,7 @@ struct ExportSettings {
     bool expandAnonymousAggregates = true;
     bool removeVoidParams = true;
     bool idaCompatible = true;
-    bool includeEnumsInEnumsH = true;
+    bool includeEnumsInEnumsH = false;
     bool annotateTemplateParameters = true;
 };
 

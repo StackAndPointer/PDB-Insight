@@ -118,7 +118,7 @@ std::wstring CommandLineManager::GetHelpText() const {
     help += L"      --diff <pdb>   Compare another PDB and report ABI changes\n";
     help += L"      --diff-output <path> Write ABI diff JSON to a file\n";
     help += L"  -d, --download     Auto-download PDB for DLL/EXE files\n";
-    help += L"  -e, --export <format> Export format: csv, xml, json, idl, rust, csharp, header, allheaders, template\n";
+    help += L"  -e, --export <format> Export format: csv, xml, json, enums, idl, rust, csharp, header, allheaders, template\n";
     help += L"      --template <path>  Template file for -e template\n";
     help += L"  -o, --output <path> Output file/directory path\n";
     help += L"  -c, --class <name> Export specific class/struct\n";
@@ -381,6 +381,12 @@ int CommandLineManager::RunCommandLine() const {
     } else if (m_options.exportFormat == L"json") {
         outputPath = ResolveCommandLineFile(outputPath, L"layout.json");
         success = PDBExporter::ExportToJson(module, outputPath, expandBaseClasses);
+    } else if (m_options.exportFormat == L"enums") {
+        outputPath = ResolveCommandLineFile(outputPath, L"enums.h");
+        ExportSettings enumSettings = settings;
+        enumSettings.includeEnumsInEnumsH = true;
+        success = PDBHeaderGenerator::GenerateEnumsHeader(module, outputPath, enumSettings,
+            numberMode, expandBaseClasses);
     } else if (m_options.exportFormat == L"idl") {
         outputPath = ResolveCommandLineFile(outputPath, L"export.idl");
         success = PDBExporter::ExportToIdl(module, outputPath, expandBaseClasses);
