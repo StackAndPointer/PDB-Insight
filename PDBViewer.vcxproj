@@ -172,6 +172,7 @@
     <ClInclude Include="src\PDB\PdbLoadService.h" />
     <ClInclude Include="src\PDB\PDBData.h" />
     <ClInclude Include="src\PDB\PDBExporter.h" />
+    <ClInclude Include="src\PDB\AbiDiffer.h" />
     <ClInclude Include="src\PDB\PDBHeaderGenerator.h" />
     <ClInclude Include="src\PDB\PDBParser.h" />
     <ClInclude Include="src\PDB\TypeLayoutModel.h" />
@@ -209,6 +210,7 @@
     <ClCompile Include="src\PDB\PDBHeaderGenerator.cpp" />
     <ClCompile Include="src\PDB\PDBCache.cpp" />
     <ClCompile Include="src\PDB\PdbLoadService.cpp" />
+    <ClCompile Include="src\PDB\AbiDiffer.cpp" />
     <ClCompile Include="src\PDB\PDBParser.cpp" />
     <ClCompile Include="src\PDB\TypeLayoutModel.cpp" />
   </ItemGroup>

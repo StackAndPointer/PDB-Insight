@@ -18,6 +18,8 @@ struct CommandLineOptions {
     bool measureTiming = false;
     std::wstring cachePath;
     bool useCache = true;
+    std::wstring diffPdbPath;
+    std::wstring diffOutputPath;
 };
 
 class CommandLineManager {

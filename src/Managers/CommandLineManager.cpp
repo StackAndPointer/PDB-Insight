@@ -6,6 +6,7 @@
 #include "PDBParser.h"
 #include "PDBCache.h"
 #include "PdbLoadService.h"
+#include "AbiDiffer.h"
 #include "LanguageManager.h"
 #include <sstream>
 #include <algorithm>
@@ -77,6 +78,14 @@ bool CommandLineManager::ParseCommandLine(LPWSTR lpCmdLine) {
         else if (lowerArg == L"--no-cache") {
             m_options.useCache = false;
         }
+        else if (lowerArg == L"--diff") {
+            std::wstring value;
+            if (takeValue(value)) m_options.diffPdbPath = ExtractFilePath(value);
+        }
+        else if (lowerArg == L"--diff-output") {
+            std::wstring value;
+            if (takeValue(value)) m_options.diffOutputPath = ExtractFilePath(value);
+        }
         else if (IsPdbFile(arg)) {
             m_options.pdbPath = ExtractFilePath(arg);
         }
@@ -101,6 +110,8 @@ std::wstring CommandLineManager::GetHelpText() const {
     help += L"  -q, --quiet        Quiet mode (no UI, for batch processing)\n";
     help += L"      --cache <path> Use a specific parser cache file\n";
     help += L"      --no-cache     Disable parser cache for this run\n";
+    help += L"      --diff <pdb>   Compare another PDB and report ABI changes\n";
+    help += L"      --diff-output <path> Write ABI diff JSON to a file\n";
     help += L"  -d, --download     Auto-download PDB for DLL/EXE files\n";
     help += L"  -e, --export <format> Export format: csv, xml, json, idl, rust, csharp, header, allheaders\n";
     help += L"  -o, --output <path> Output file/directory path\n";
@@ -220,7 +231,7 @@ std::wstring ResolveCommandLineFile(const std::wstring& requested,
 
 bool CommandLineManager::ShouldRunCommandLine() const {
     return m_options.showHelp || m_options.quietMode ||
-        ShouldExport() || ShouldListClasses();
+        ShouldExport() || ShouldListClasses() || !m_options.diffPdbPath.empty();
 }
 
 int CommandLineManager::RunCommandLine() const {
@@ -278,6 +289,45 @@ int CommandLineManager::RunCommandLine() const {
     }
     ModuleInfo module = std::move(loadResult.module);
     module.pdbFileName = pdbPath;
+
+    if (!m_options.diffPdbPath.empty()) {
+        if (m_options.diffPdbPath == pdbPath) {
+            WriteCommandLineLine(errorOutput, L"The baseline PDB must be different from the current PDB.");
+            if (SUCCEEDED(comResult)) CoUninitialize();
+            return 2;
+        }
+        PdbLoadResult baseline = PdbLoadService::Load(
+            m_options.diffPdbPath,
+            L"",
+            m_options.useCache && configCacheEnabled,
+            m_options.useCache && configCacheEnabled,
+            nullptr);
+        if (!baseline.success) {
+            WriteCommandLineLine(errorOutput,
+                L"Failed to open baseline PDB: " + baseline.errorMessage);
+            if (SUCCEEDED(comResult)) CoUninitialize();
+            return 3;
+        }
+        baseline.module.pdbFileName = m_options.diffPdbPath;
+
+        AbiDiffResult diff = AbiDiffer::Compare(module, baseline.module);
+        std::wstring diffOutput = m_options.diffOutputPath;
+        if (diffOutput.empty()) {
+            diffOutput = m_options.exportPath.empty() ? L"abi-diff.json" : m_options.exportPath;
+            diffOutput = ResolveCommandLineFile(diffOutput, L"abi-diff.json");
+        }
+        if (!AbiDiffer::WriteJson(diff, diffOutput)) {
+            WriteCommandLineLine(errorOutput, L"Failed to write ABI diff: " + diffOutput);
+            if (SUCCEEDED(comResult)) CoUninitialize();
+            return 4;
+        }
+        WriteCommandLineLine(output,
+            L"ABI diff: " + std::to_wstring(diff.breakingChanges) + L" breaking change(s), " +
+            std::to_wstring(diff.changes.size()) + L" total change(s)");
+        WriteCommandLineLine(output, L"Exported: " + diffOutput);
+        if (SUCCEEDED(comResult)) CoUninitialize();
+        return 0;
+    }
 
     if (m_options.measureTiming) {
         const auto parseMs = loadResult.parseMs;

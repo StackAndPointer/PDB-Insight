@@ -109,3 +109,4 @@ PDBViewer_backup.cpp
 .tmp-*/
 GameButton.verify.h
 pvz-verify.csv
+golden_types.exp
