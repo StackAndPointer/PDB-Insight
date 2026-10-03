@@ -66,6 +66,7 @@ void PDBParser::Cleanup() {
         m_pDataSource = nullptr;
     }
     m_pdbPath.clear();
+    m_pdbSignature.clear();
 }
 
 void PDBParser::Unload() {
@@ -154,6 +155,43 @@ bool PDBParser::LoadPDB(const std::wstring& pdbPath) {
     m_pSession = session;
     m_pGlobal = globalScope;
     m_pdbPath = pdbPath;
+    std::wostringstream signature;
+    signature << std::uppercase << std::hex;
+    WIN32_FILE_ATTRIBUTE_DATA fileInfo{};
+    if (GetFileAttributesExW(pdbPath.c_str(), GetFileExInfoStandard, &fileInfo)) {
+        signature << static_cast<ULONGLONG>(fileInfo.nFileSizeHigh) << L":"
+                  << static_cast<ULONGLONG>(fileInfo.nFileSizeLow) << L":";
+        const ULONGLONG lastWrite =
+            (static_cast<ULONGLONG>(fileInfo.ftLastWriteTime.dwHighDateTime) << 32) |
+            fileInfo.ftLastWriteTime.dwLowDateTime;
+        signature << lastWrite << L":";
+    }
+    GUID guid{};
+    DWORD age = 0;
+    try {
+        if (SUCCEEDED(globalScope->get_guid(&guid))) {
+            signature << std::setw(8) << std::setfill(L'0') << guid.Data1
+                      << std::setw(4) << guid.Data2
+                      << std::setw(4) << guid.Data3;
+            for (BYTE byte : guid.Data4) {
+                signature << std::setw(2) << static_cast<unsigned>(byte);
+            }
+            signature << L":";
+        }
+        if (SUCCEEDED(globalScope->get_age(&age))) {
+            signature << age << L":";
+        }
+    } catch (...) {
+        // GUID/Age are optional for cache identity; size, timestamp and path
+        // still provide a stable key when DIA rejects these queries.
+    }
+    BSTR pdbName = nullptr;
+    if (SUCCEEDED(globalScope->get_name(&pdbName)) && pdbName) {
+        signature << pdbName;
+        SysFreeString(pdbName);
+    }
+    signature << L":" << pdbPath;
+    m_pdbSignature = signature.str();
     m_cancelled = false;
     return true;
 }

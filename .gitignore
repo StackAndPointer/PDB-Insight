@@ -104,3 +104,8 @@ msdia140.dll
 config.ini
 *.7z
 PDBViewer_backup.cpp
+
+# Local parser cache and generated verification artifacts
+.tmp-*/
+GameButton.verify.h
+pvz-verify.csv
