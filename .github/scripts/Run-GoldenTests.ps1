@@ -540,6 +540,43 @@ foreach ($consistencyType in @('GoldenDerived','GoldenNested')) {
     Assert-HeaderMatchesLayout -TypeName $consistencyType -HeaderPath $consistencyHeader -Layout $consistencyLayout
 }
 
+# CLI and GUI share the same exporters, but the CLI has its own format
+# routing. Exercise every non-scripted export surface here so format
+# regressions fail in CI even when the graphical paths are not touched.
+$formatOutputs = [ordered]@{
+    csv = Join-Path $exportRoot 'formats\export.csv'
+    'classes-csv' = Join-Path $exportRoot 'formats\classes.csv'
+    xml = Join-Path $exportRoot 'formats\export.xml'
+    json = Join-Path $exportRoot 'formats\layout.json'
+    enums = Join-Path $exportRoot 'formats\enums.h'
+    idl = Join-Path $exportRoot 'formats\export.idl'
+    rust = Join-Path $exportRoot 'formats\layout.rs'
+    csharp = Join-Path $exportRoot 'formats\layout.cs'
+}
+foreach ($format in $formatOutputs.Keys) {
+    $formatPath = $formatOutputs[$format]
+    $formatDir = Split-Path -Parent $formatPath
+    New-Item -ItemType Directory -Path $formatDir -Force | Out-Null
+    if (Test-Path -LiteralPath $formatPath) { Remove-Item -LiteralPath $formatPath -Force }
+    Invoke-PdbInsight @('-q', '--no-cache', '-e', $format, '-o', $formatPath, $fixturePdb) | Out-Null
+    $formatDeadline = (Get-Date).AddSeconds(30)
+    while ((Get-Date) -lt $formatDeadline) {
+        if (Test-Path -LiteralPath $formatPath -PathType Leaf) { break }
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not (Test-Path -LiteralPath $formatPath -PathType Leaf)) {
+        throw "CLI export format '$format' did not produce $formatPath."
+    }
+}
+Assert-Contains (Get-Content -LiteralPath $formatOutputs['csv'] -Raw -Encoding UTF8) '=== Functions ===' 'CLI csv export must produce the full inventory'
+Assert-Contains (Get-Content -LiteralPath $formatOutputs['classes-csv'] -Raw -Encoding UTF8) 'GoldenNested' 'CLI classes-csv export must include structs'
+Assert-Contains (Get-Content -LiteralPath $formatOutputs['xml'] -Raw -Encoding UTF8) 'grade="' 'CLI xml export must include reconstruction grades'
+Assert-Contains (Get-Content -LiteralPath $formatOutputs['json'] -Raw -Encoding UTF8) '"schema": "pdb-insight.layout/2"' 'CLI json export must use the layout schema'
+Assert-Contains (Get-Content -LiteralPath $formatOutputs['enums'] -Raw -Encoding UTF8) 'enum GoldenEnum' 'CLI enums export must include explicit enum declarations'
+Assert-Contains (Get-Content -LiteralPath $formatOutputs['idl'] -Raw -Encoding UTF8) 'struct GoldenDerived' 'CLI idl export must include struct declarations'
+Assert-Contains (Get-Content -LiteralPath $formatOutputs['rust'] -Raw -Encoding UTF8) '#[repr(C)]' 'CLI rust export must include repr(C) structs'
+Assert-Contains (Get-Content -LiteralPath $formatOutputs['csharp'] -Raw -Encoding UTF8) '[StructLayout' 'CLI csharp export must include StructLayout attributes'
+
 # All-headers export must keep instantiated templates readable inside the
 # generated files. The on-disk file name is sanitized, but the declaration text
 # must not regress to GoldenTemplate_int_.
