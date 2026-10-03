@@ -1,0 +1,64 @@
+#pragma once
+
+#include "PDBData.h"
+#include <string>
+#include <vector>
+
+// Quality grade for a reconstructed declaration. The grade describes how much
+// of the original source-level type information survived into the text that
+// PDB Insight can emit. It deliberately does not promise source recovery.
+enum class ReconstructionGrade {
+    Exact = 0,
+    Partial,
+    LayoutOnly,
+    Unresolved
+};
+
+struct TypeLayoutMember {
+    std::wstring name;
+    std::wstring type;
+    TypeRef typeRef;
+    LONG offset = -1;
+    ULONGLONG size = 0;
+    ULONGLONG alignment = 0;
+    AccessType access = PDB_ACCESS_UNKNOWN;
+    bool offsetKnown = false;
+    bool offsetReconstructed = false;
+    bool sizeKnown = false;
+    bool alignmentKnown = false;
+    bool isStatic = false;
+    bool isBitfield = false;
+    bool isAnonymous = false;
+    bool fromBaseClass = false;
+    bool fromExpandedBase = false;
+    std::wstring baseClassName;
+    DWORD bitPosition = 0;
+    DWORD bitSize = 0;
+    std::shared_ptr<ClassInfo> anonymousLayout;
+};
+
+struct TypeLayoutIssue {
+    std::wstring code;
+    std::wstring detail;
+};
+
+struct TypeLayoutModel {
+    std::wstring typeName;
+    std::wstring kind;
+    ULONGLONG size = 0;
+    ULONGLONG alignment = 0;
+    bool alignmentKnown = false;
+    std::vector<BaseClassInfo> bases;
+    std::vector<TypeLayoutMember> members;
+    std::vector<VirtualFunctionInfo> virtualFunctions;
+    ReconstructionGrade grade = ReconstructionGrade::Unresolved;
+    std::vector<TypeLayoutIssue> issues;
+    bool expandBaseClasses = false;
+    bool flattenForC = false;
+
+    static TypeLayoutModel Build(const ClassInfo& type,
+                                 const ModuleInfo* module,
+                                 bool expandBaseClasses,
+                                 bool flattenForC);
+    static const wchar_t* GradeName(ReconstructionGrade grade);
+};

@@ -57,6 +57,9 @@
     <ClInclude Include="src\PDB\PDBParser.h">
       <Filter>头文件</Filter>
     </ClInclude>
+    <ClInclude Include="src\PDB\TypeLayoutModel.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
     <ClInclude Include="src\Managers\ControlsManager.h">
       <Filter>头文件</Filter>
     </ClInclude>
@@ -132,6 +135,9 @@
       <Filter>源文件</Filter>
     </ClCompile>
     <ClCompile Include="src\PDB\PDBParser.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="src\PDB\TypeLayoutModel.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
     <ClCompile Include="src\Managers\ControlsManager.cpp">
