@@ -123,6 +123,16 @@ if ($LASTEXITCODE -ne 0) {
 if ($LASTEXITCODE -ne 0) {
     throw "Syntax contract tests failed (exit code $LASTEXITCODE)."
 }
+foreach ($syntaxTempArtifact in @(
+    $syntaxContractExe,
+    (Join-Path $repoRoot 'SyntaxContractTests.obj'),
+    (Join-Path $repoRoot 'SyntaxContractShim.obj'),
+    (Join-Path $repoRoot 'syntax_contract.exp')
+)) {
+    if (Test-Path -LiteralPath $syntaxTempArtifact) {
+        Remove-Item -LiteralPath $syntaxTempArtifact -Force
+    }
+}
 
 $expectedPath = Join-Path $repoRoot 'tests\golden\expected\layout.json'
 $expected = Get-Content -LiteralPath $expectedPath -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -177,6 +187,29 @@ $bitfieldHeader = Get-Content -LiteralPath (Join-Path $exportRoot 'GoldenBitfiel
 if ($bitfieldHeader -notmatch ':\s*3' -or $bitfieldHeader -notmatch ':\s*5') {
     throw 'GoldenBitfield must preserve bitfield widths.'
 }
+
+# The CLI enums export must carry the graded enum declaration. The fixture
+# forces the enum into the PDB by using it as a pointer parameter; otherwise the
+# linker can omit an otherwise unreferenced enum type.
+$enumsHeaderPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot 'enums.h'))
+Invoke-PdbInsight @('-q', '-e', 'enums', '-o', $enumsHeaderPath, $fixturePdb) | Out-Null
+$enumsDeadline = (Get-Date).AddSeconds(30)
+while ((Get-Date) -lt $enumsDeadline) {
+    if (Test-Path -LiteralPath $enumsHeaderPath -PathType Leaf) {
+        $enumsHeader = Get-Content -LiteralPath $enumsHeaderPath -Raw -Encoding UTF8
+        if ($enumsHeader -match 'GoldenEnum') { break }
+    }
+    Start-Sleep -Milliseconds 150
+}
+if (-not (Test-Path -LiteralPath $enumsHeaderPath -PathType Leaf)) {
+    throw "Enum export failed: $enumsHeaderPath"
+}
+$enumsHeader = Get-Content -LiteralPath $enumsHeaderPath -Raw -Encoding UTF8
+if ($enumsHeader -notmatch 'grade[:\s]+exact' -and $enumsHeader -notmatch '等级[:\s]+exact') {
+    throw 'Enum export must report the exact reconstruction grade.'
+}
+Assert-Contains $enumsHeader 'enum GoldenEnum : unsigned short' 'Enum export must preserve the underlying type'
+Assert-Contains $enumsHeader 'GoldenEnum_Zero = 0x0' 'Enum export must preserve enum values'
 
 $derivedHeader = Get-Content -LiteralPath (Join-Path $exportRoot 'GoldenDerived.h') -Raw -Encoding UTF8
 Assert-Contains $derivedHeader 'int derived; // 0x8' 'GoldenDerived must preserve the derived-member offset'
@@ -343,6 +376,27 @@ foreach ($consistencyType in @('GoldenDerived','GoldenNested')) {
         throw "Header for $consistencyType is missing; cross-surface consistency cannot be checked."
     }
     Assert-HeaderMatchesLayout -TypeName $consistencyType -HeaderPath $consistencyHeader -Layout $consistencyLayout
+}
+# All-headers export must keep instantiated templates readable inside the
+# generated files. The on-disk file name is sanitized, but the declaration text
+# must not regress to GoldenTemplate_int_.
+$allHeadersRoot = Join-Path $exportRoot 'allheaders'
+if (Test-Path -LiteralPath $allHeadersRoot) { Remove-Item -LiteralPath $allHeadersRoot -Recurse -Force }
+Invoke-PdbInsight @('-e', 'header', '-a', '-o', $allHeadersRoot, $fixturePdb) | Out-Null
+$templateHeaders = @()
+$allHeadersDeadline = (Get-Date).AddSeconds(30)
+while ((Get-Date) -lt $allHeadersDeadline) {
+    $templateHeaders = @(Get-ChildItem -LiteralPath $allHeadersRoot -Filter '*GoldenTemplate*' -ErrorAction SilentlyContinue)
+    if ($templateHeaders.Count -ge 2) { break }
+    Start-Sleep -Milliseconds 250
+}
+if ($templateHeaders.Count -eq 0) {
+    throw 'All-headers export did not emit any template specialization headers.'
+}
+$templateDeclarations = ($templateHeaders | ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw -Encoding UTF8 }) -join "`n"
+Assert-Contains $templateDeclarations 'struct GoldenTemplate<int>' 'All-headers export must keep the readable template declaration'
+if ($templateDeclarations -match 'struct GoldenTemplate_int_') {
+    throw 'All-headers export must not flatten the template declaration name.'
 }
 # Unknown names are not a reconstruction invariant; CLI lookup behavior is
 # covered elsewhere. Keep the golden set focused on layout contracts.
