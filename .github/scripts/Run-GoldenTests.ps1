@@ -48,6 +48,7 @@ function Assert-NotContains {
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $fixtureSource = Join-Path $repoRoot 'tests\golden\fixtures\golden_types.cpp'
+$fixtureV2Source = Join-Path $repoRoot 'tests\golden\fixtures\golden_types_v2.cpp'
 $syntaxFixtureSource = Join-Path $repoRoot 'tests\golden\fixtures\syntax_contract.cpp'
 $artifactRoot = Join-Path $repoRoot ".tmp-build\golden\$Configuration"
 $exportRoot = Join-Path $artifactRoot 'exports'
@@ -55,7 +56,11 @@ New-Item -ItemType Directory -Path $artifactRoot -Force | Out-Null
 New-Item -ItemType Directory -Path $exportRoot -Force | Out-Null
 
 $fixtureDll = Join-Path $artifactRoot 'golden_types.dll'
+$fixtureV2Dll = Join-Path $artifactRoot 'golden_types_v2.dll'
 $syntaxFixtureDll = Join-Path $artifactRoot 'syntax_contract.dll'
+$fixtureCache = Join-Path $artifactRoot 'golden_types.pdb.pdbcache'
+$fixtureV2Cache = Join-Path $artifactRoot 'golden_types_v2.pdb.pdbcache'
+$syntaxFixtureCache = Join-Path $artifactRoot 'syntax_contract.pdb.pdbcache'
 
 # Use a hermetic configuration so the suite does not depend on whatever
 # config.ini the developer's x64\Release directory happens to contain.
@@ -82,11 +87,19 @@ $staleArtifacts = @(
     (Join-Path $artifactRoot 'golden_types.lib'),
     (Join-Path $artifactRoot 'golden_types.obj'),
     (Join-Path $artifactRoot 'golden_types.pdb'),
+    $fixtureCache,
+    (Join-Path $artifactRoot 'golden_types_v2.dll'),
+    (Join-Path $artifactRoot 'golden_types_v2.exp'),
+    (Join-Path $artifactRoot 'golden_types_v2.lib'),
+    (Join-Path $artifactRoot 'golden_types_v2.obj'),
+    (Join-Path $artifactRoot 'golden_types_v2.pdb'),
+    $fixtureV2Cache,
     (Join-Path $artifactRoot 'syntax_contract.dll'),
     (Join-Path $artifactRoot 'syntax_contract.exp'),
     (Join-Path $artifactRoot 'syntax_contract.lib'),
     (Join-Path $artifactRoot 'syntax_contract.obj'),
-    (Join-Path $artifactRoot 'syntax_contract.pdb')
+    (Join-Path $artifactRoot 'syntax_contract.pdb'),
+    $syntaxFixtureCache
 )
 foreach ($staleArtifact in $staleArtifacts) {
     if (Test-Path -LiteralPath $staleArtifact) {
@@ -117,6 +130,16 @@ if ($LASTEXITCODE -ne 0) {
 $fixturePdb = Join-Path $artifactRoot 'golden_types.pdb'
 if (-not (Test-Path $fixturePdb)) {
     throw "Golden fixture PDB was not produced: $fixturePdb"
+}
+
+$v2BuildCommand = "call `"$vcvars`" >nul && cl.exe /nologo /std:c++17 /EHsc /LD /Zi /FS /Fd`"$artifactRoot\golden_types_v2.pdb`" /Fo`"$artifactRoot\\`" `"$fixtureV2Source`" /link /OUT:`"$fixtureV2Dll`" /DEBUG"
+cmd.exe /d /s /c $v2BuildCommand
+if ($LASTEXITCODE -ne 0) {
+    throw "Failed to build golden v2 fixture (exit code $LASTEXITCODE)."
+}
+$fixtureV2Pdb = Join-Path $artifactRoot 'golden_types_v2.pdb'
+if (-not (Test-Path $fixtureV2Pdb)) {
+    throw "Golden v2 fixture PDB was not produced: $fixtureV2Pdb"
 }
 
 $syntaxBuildCommand = "call `"$vcvars`" >nul && cl.exe /nologo /std:c++17 /EHsc /LD /Zi /FS /Fd`"$artifactRoot\syntax_contract.pdb`" /Fo`"$artifactRoot\\`" `"$syntaxFixtureSource`" /link /OUT:`"$syntaxFixtureDll`" /DEBUG"
@@ -158,7 +181,7 @@ $expected = Get-Content -LiteralPath $expectedPath -Raw -Encoding UTF8 | Convert
 
 foreach ($typeName in @('GoldenDerived','GoldenAnonymous','GoldenBitfield','GoldenNested','GoldenWithVTable')) {
     $headerPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot "$typeName.h"))
-    Invoke-PdbInsight @('-e', 'header', '-c', $typeName, '-o', $headerPath, $fixturePdb) | Out-Null
+    Invoke-PdbInsight @('--no-cache', '-e', 'header', '-c', $typeName, '-o', $headerPath, $fixturePdb) | Out-Null
     Start-Sleep -Milliseconds 250
     if (-not (Test-Path -LiteralPath $headerPath -PathType Leaf)) {
         $matches = @(Get-ChildItem -Path $exportRoot -Recurse -Filter "$typeName.h" -ErrorAction SilentlyContinue)
@@ -211,7 +234,7 @@ if ($bitfieldHeader -notmatch ':\s*3' -or $bitfieldHeader -notmatch ':\s*5') {
 # forces the enum into the PDB by using it as a pointer parameter; otherwise the
 # linker can omit an otherwise unreferenced enum type.
 $enumsHeaderPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot 'enums.h'))
-Invoke-PdbInsight @('-q', '-e', 'enums', '-o', $enumsHeaderPath, $fixturePdb) | Out-Null
+Invoke-PdbInsight @('-q', '--no-cache', '-e', 'enums', '-o', $enumsHeaderPath, $fixturePdb) | Out-Null
 $enumsDeadline = (Get-Date).AddSeconds(30)
 while ((Get-Date) -lt $enumsDeadline) {
     if (Test-Path -LiteralPath $enumsHeaderPath -PathType Leaf) {
@@ -233,7 +256,7 @@ Assert-Contains $enumsHeader 'GoldenEnum_Zero = 0x0' 'Enum export must preserve 
 # CSV and XML are consumed by external tools; they must carry the same grade
 # information as the header and JSON surfaces.
 $classesCsvPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot 'classes.csv'))
-Invoke-PdbInsight @('-q', '-e', 'classes-csv', '-o', $classesCsvPath, $fixturePdb) | Out-Null
+Invoke-PdbInsight @('-q', '--no-cache', '-e', 'classes-csv', '-o', $classesCsvPath, $fixturePdb) | Out-Null
 $csvDeadline = (Get-Date).AddSeconds(30)
 while ((Get-Date) -lt $csvDeadline) {
     if (Test-Path -LiteralPath $classesCsvPath -PathType Leaf) {
@@ -250,12 +273,14 @@ Assert-Contains $classesCsv 'Class Name,Grade,Issues,Member Name' 'CSV export mu
 Assert-Contains $classesCsv 'GoldenDerived' 'CSV export must include GoldenDerived in the class list'
 
 $xmlPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot 'export.xml'))
-Invoke-PdbInsight @('-q', '-e', 'xml', '-o', $xmlPath, $fixturePdb) | Out-Null
+Invoke-PdbInsight @('-q', '--no-cache', '-e', 'xml', '-o', $xmlPath, $fixturePdb) | Out-Null
 $xmlDeadline = (Get-Date).AddSeconds(30)
+$lastXmlLength = -1
 while ((Get-Date) -lt $xmlDeadline) {
     if (Test-Path -LiteralPath $xmlPath -PathType Leaf) {
         $xmlText = Get-Content -LiteralPath $xmlPath -Raw -Encoding UTF8
-        if ($xmlText -match 'GoldenDerived') { break }
+        if ($xmlText -match 'GoldenDerived' -and $xmlText.Length -eq $lastXmlLength) { break }
+        $lastXmlLength = $xmlText.Length
     }
     Start-Sleep -Milliseconds 150
 }
@@ -282,7 +307,7 @@ $layoutJsonPath = Join-Path $exportRoot 'layout.json'
 $layout = $null
 for ($exportAttempt = 0; $exportAttempt -lt 3 -and -not $layout; ++$exportAttempt) {
     if (Test-Path -LiteralPath $layoutJsonPath) { Remove-Item -LiteralPath $layoutJsonPath -Force }
-    Invoke-PdbInsight @('-q', '-e', 'json', '-o', $layoutJsonPath, $fixturePdb) | Out-Null
+    Invoke-PdbInsight @('-q', '--no-cache', '-e', 'json', '-o', $layoutJsonPath, $fixturePdb) | Out-Null
     $deadline = (Get-Date).AddSeconds(20)
     while ((Get-Date) -lt $deadline) {
         try {
@@ -350,7 +375,7 @@ Assert-Contains $derivedHeader 'int derived; // 0x8' 'GoldenDerived must preserv
 # Instantiated templates must survive with a readable specialization name and a
 # partial grade instead of a flattened synthetic identifier.
 $templateHeaderPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot 'GoldenTemplate.h'))
-Invoke-PdbInsight @('-e', 'header', '-c', 'GoldenTemplate<int>', '-o', $templateHeaderPath, $fixturePdb) | Out-Null
+Invoke-PdbInsight @('--no-cache', '-e', 'header', '-c', 'GoldenTemplate<int>', '-o', $templateHeaderPath, $fixturePdb) | Out-Null
 Start-Sleep -Milliseconds 250
 if (-not (Test-Path -LiteralPath $templateHeaderPath -PathType Leaf)) {
     throw "Template header export failed: $templateHeaderPath"
@@ -371,7 +396,7 @@ if ($usesTemplateLayout.grade -ne 'partial') {
 }
 $templatePath = Join-Path $repoRoot 'tests\golden\templates\inventory.tpl'
 $templateOutput = Join-Path $exportRoot 'template-inventory.txt'
-Invoke-PdbInsight @('-e', 'template', '--template', $templatePath, '-o', $templateOutput, $fixturePdb) | Out-Null
+Invoke-PdbInsight @('--no-cache', '-e', 'template', '--template', $templatePath, '-o', $templateOutput, $fixturePdb) | Out-Null
 Start-Sleep -Milliseconds 250
 if (-not (Test-Path -LiteralPath $templateOutput -PathType Leaf)) {
     throw "Template export failed: $templateOutput"
@@ -398,6 +423,34 @@ if ($typesByNamePropertyCount -le 0) {
 }
 if ($layout.typesByName.GoldenDerived.grade -ne 'exact') {
     throw 'typesByName must preserve the GoldenDerived grade.'
+}
+
+# ABI diff must be part of the reconstruction contract, not a manual-only
+# feature. The v2 fixture adds one type and otherwise mirrors the baseline.
+$abiDiffPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot 'abi-diff.json'))
+if (Test-Path -LiteralPath $abiDiffPath) { Remove-Item -LiteralPath $abiDiffPath -Force }
+Invoke-PdbInsight @('-q', '--no-cache', '--diff', $fixturePdb, '--diff-output', $abiDiffPath, $fixtureV2Pdb) | Out-Null
+$abiDeadline = (Get-Date).AddSeconds(30)
+while ((Get-Date) -lt $abiDeadline) {
+    if (Test-Path -LiteralPath $abiDiffPath -PathType Leaf) {
+        $abiText = Get-Content -LiteralPath $abiDiffPath -Raw -Encoding UTF8
+        if ($abiText -match 'GoldenAdded') { break }
+    }
+    Start-Sleep -Milliseconds 150
+}
+if (-not (Test-Path -LiteralPath $abiDiffPath -PathType Leaf)) {
+    throw "ABI diff export failed: $abiDiffPath"
+}
+$abiDiff = Get-Content -LiteralPath $abiDiffPath -Raw -Encoding UTF8 | ConvertFrom-Json
+if ($abiDiff.schema -ne 'pdb-insight.abi-diff/1') {
+    throw "Unexpected ABI diff schema: $($abiDiff.schema)"
+}
+$added = @($abiDiff.changes | Where-Object { $_.kind -eq 'type-added' -and $_.type -eq 'GoldenAdded' })
+if ($added.Count -ne 1) {
+    throw 'ABI diff must report GoldenAdded as a type addition.'
+}
+if ($added[0].breaking -ne $false) {
+    throw 'Adding a type must not be marked as an ABI-breaking change.'
 }
 
 # Cross-surface consistency: the exported header text and the JSON layout model
@@ -433,12 +486,13 @@ foreach ($consistencyType in @('GoldenDerived','GoldenNested')) {
     }
     Assert-HeaderMatchesLayout -TypeName $consistencyType -HeaderPath $consistencyHeader -Layout $consistencyLayout
 }
+
 # All-headers export must keep instantiated templates readable inside the
 # generated files. The on-disk file name is sanitized, but the declaration text
 # must not regress to GoldenTemplate_int_.
 $allHeadersRoot = Join-Path $exportRoot 'allheaders'
 if (Test-Path -LiteralPath $allHeadersRoot) { Remove-Item -LiteralPath $allHeadersRoot -Recurse -Force }
-Invoke-PdbInsight @('-e', 'header', '-a', '-o', $allHeadersRoot, $fixturePdb) | Out-Null
+Invoke-PdbInsight @('--no-cache', '-e', 'header', '-a', '-o', $allHeadersRoot, $fixturePdb) | Out-Null
 $templateHeaders = @()
 $allHeadersDeadline = (Get-Date).AddSeconds(30)
 while ((Get-Date) -lt $allHeadersDeadline) {

@@ -4,6 +4,7 @@
 #include "LanguageManager.h"
 #include "TreeNodeHelper.h"
 #include "TreeViewManager.h"
+#include "TypeLayoutModel.h"
 namespace {
 enum class ListViewContentMode {
     Empty,
@@ -46,7 +47,28 @@ void GetVirtualClassText(const std::vector<ClassInfo>& classes, size_t index,
         case 1: text = std::to_wstring(cls.size); break;
         case 2: text = std::to_wstring(cls.members.size()); break;
         case 3: text = std::to_wstring(cls.baseClasses.size()); break;
+        case 4: {
+            const TypeLayoutModel layout = TypeLayoutModel::Build(
+                cls, &g_moduleInfo, g_expandBaseClasses, false);
+            text = TypeLayoutModel::GradeName(layout.grade);
+            break;
+        }
     }
+}
+
+std::wstring DescribeLayoutIssues(const TypeLayoutModel& layout) {
+    std::wstring description;
+    auto& lang = LanguageManager::GetInstance();
+    for (const auto& issue : layout.issues) {
+        if (!description.empty()) description += L"; ";
+        description += lang.GetString(std::wstring(L"comment_issue_") + issue.code,
+                                      issue.code);
+        if (!issue.detail.empty()) description += L": " + issue.detail;
+    }
+    if (description.empty()) {
+        description = lang.GetString(L"prop_no_issues", L"(none)");
+    }
+    return description;
 }
 
 void GetVirtualEnumText(size_t index, size_t subItem, std::wstring& text) {
@@ -184,6 +206,7 @@ void PopulateListView(HTREEITEM hItem)
             AddListViewColumn(1, LanguageManager::GetInstance().GetString(L"col_size", L"大小"), 80);
             AddListViewColumn(2, LanguageManager::GetInstance().GetString(L"col_member_count", L"成员数量"), 100);
             AddListViewColumn(3, LanguageManager::GetInstance().GetString(L"col_base_count", L"基类数量"), 100);
+            AddListViewColumn(4, LanguageManager::GetInstance().GetString(L"col_grade", L"等级"), 100);
 
             ListView_SetItemCountEx(hListView, static_cast<int>(pClasses->size()),
                 LVSICF_NOINVALIDATEALL | LVSICF_NOSCROLL);
@@ -300,6 +323,12 @@ void PopulateListView(HTREEITEM hItem)
             if (pClass->isStruct) typeName = LanguageManager::GetInstance().GetString(L"type_struct", L"结构体");
             else if (pClass->isUnion) typeName = LanguageManager::GetInstance().GetString(L"type_union", L"联合体");
             addItem(LanguageManager::GetInstance().GetString(L"prop_type", L"类型"), typeName);
+            const TypeLayoutModel classLayout = TypeLayoutModel::Build(
+                *pClass, &g_moduleInfo, g_expandBaseClasses, false);
+            addItem(LanguageManager::GetInstance().GetString(L"prop_reconstruction", L"重建"),
+                    TypeLayoutModel::GradeName(classLayout.grade));
+            addItem(LanguageManager::GetInstance().GetString(L"prop_reconstruction_issues", L"重建问题"),
+                    DescribeLayoutIssues(classLayout));
             
             addItem(LanguageManager::GetInstance().GetString(L"col_size", L"大小"), PDBHeaderGenerator::FormatNumber(pClass->size, g_numberMode));
             

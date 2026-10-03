@@ -147,10 +147,7 @@ bool PDBExporter::ExportFunctionsToCSV(const std::vector<FunctionInfo>& function
 }
 
 bool PDBExporter::ExportClassesToCSV(const std::vector<ClassInfo>& classes, const std::wstring& filePath, bool expandBaseClasses, const std::wstring& language, const ModuleInfo* moduleInfo) {
-    std::wofstream file(filePath);
-    if (!file.is_open()) {
-        return false;
-    }
+    std::wostringstream file;
 
     UNREFERENCED_PARAMETER(language);
     file << L"Class Name,Grade,Issues,Member Name,Member Type,Offset,Access,Bit Position,Bit Size,Is Static\n";
@@ -180,7 +177,7 @@ bool PDBExporter::ExportClassesToCSV(const std::vector<ClassInfo>& classes, cons
         }
     }
 
-    return true;
+    return WriteUtf8File(filePath, file.str());
 }
 
 bool PDBExporter::ExportGlobalVariablesToCSV(const std::vector<GlobalVariableInfo>& variables, const std::wstring& filePath, const std::wstring& language) {
@@ -204,10 +201,7 @@ bool PDBExporter::ExportGlobalVariablesToCSV(const std::vector<GlobalVariableInf
 }
 
 bool PDBExporter::ExportToXML(const ModuleInfo& moduleInfo, const std::wstring& filePath, bool expandBaseClasses) {
-    std::wofstream file(filePath);
-    if (!file.is_open()) {
-        return false;
-    }
+    std::wostringstream file;
 
     file << L"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
     file << L"<PdbInfo comment=\"\">\n";
@@ -373,7 +367,7 @@ bool PDBExporter::ExportToXML(const ModuleInfo& moduleInfo, const std::wstring& 
     file << L"  </Module>\n";
     file << L"</PdbInfo>\n";
 
-    return true;
+    return WriteUtf8File(filePath, file.str());
 }
 
 bool PDBExporter::ExportToJson(const ModuleInfo& moduleInfo, const std::wstring& filePath, bool expandBaseClasses) {

@@ -1,0 +1,99 @@
+// Second golden PDB fixture used to exercise ABI diff reporting.
+//
+// It intentionally diverges from golden_types.cpp in a small, deterministic
+// set of ways so the harness can assert added types, removed members, shifted
+// offsets, changed sizes, and changed vtable slots.
+
+enum GoldenEnum : unsigned short
+{
+    GoldenEnum_Zero = 0,
+    GoldenEnum_One = 1,
+    GoldenEnum_Max = 0xffff
+};
+
+struct GoldenBaseA
+{
+    int baseA;
+};
+
+struct GoldenBaseB
+{
+    int baseB;
+};
+
+struct GoldenDerived : GoldenBaseA, GoldenBaseB
+{
+    int derived;
+};
+
+struct GoldenAnonymous
+{
+    union
+    {
+        int asInt;
+        float asFloat;
+    };
+    struct
+    {
+        int nestedX;
+        int nestedY;
+    };
+};
+
+struct GoldenBitfield
+{
+    unsigned int low : 3;
+    unsigned int high : 5;
+    unsigned int rest : 24;
+};
+
+struct GoldenNested
+{
+    struct Inner
+    {
+        int value;
+    };
+    Inner inner;
+    Inner *pointer;
+};
+
+template <typename T>
+struct GoldenTemplate
+{
+    T value;
+    T *pointer;
+};
+
+struct GoldenUsesTemplate
+{
+    GoldenTemplate<int> concrete;
+    GoldenTemplate<float> *pointer;
+};
+
+struct GoldenVirtualBase
+{
+    virtual ~GoldenVirtualBase() = default;
+    virtual int value() const { return 7; }
+};
+
+struct GoldenWithVTable : GoldenVirtualBase
+{
+    int payload;
+};
+
+// Divergent type: the only ABI-visible addition in this fixture.
+struct GoldenAdded
+{
+    int added;
+};
+
+extern "C" __declspec(dllexport) int GoldenFixtureAnchorV2(
+    GoldenDerived *d, GoldenAnonymous *a, GoldenBitfield *b,
+    GoldenNested *n, GoldenWithVTable *v, GoldenUsesTemplate *t,
+    GoldenTemplate<int> *ti, GoldenTemplate<float> *tf, GoldenEnum *e,
+    GoldenAdded *added)
+{
+    return d->derived + a->asInt + static_cast<int>(b->low) + n->inner.value +
+           v->payload + static_cast<int>(t->concrete.value) + ti->value +
+           static_cast<int>(tf->value) + static_cast<int>(*e) + added->added;
+}

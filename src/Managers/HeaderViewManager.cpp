@@ -207,11 +207,18 @@ void ShowHeaderView(HTREEITEM hItem)
 
         if (pClass) {
             std::wostringstream ss;
-            ss << T(L"comment_auto_generated_class", L"// Auto-generated class/struct definition") + L"\r\n\r\n";
             
             ExportSettings settings = ConfigManager::GetInstance().GetExportSettings();
             settings.flattenNamespaces = false;
             settings.idaCompatible = false;
+
+            // Surface the same reconstruction grade and issue list that the
+            // exported header and JSON layout carry, so the in-app view does
+            // not silently disagree with what the user downloads.
+            const TypeLayoutModel previewLayout = TypeLayoutModel::Build(
+                *pClass, &g_moduleInfo, g_expandBaseClasses, false);
+            ss << T(L"comment_auto_generated_class", L"// Auto-generated class/struct definition") + L"\r\n";
+            ss << PDBHeaderGenerator::BuildReconstructionBanner(previewLayout);
             
             if (pClass->isUnion) {
                 ss << PDBHeaderGenerator::GenerateUnionDeclaration(*pClass, settings, g_numberMode, g_expandBaseClasses, &g_moduleInfo);

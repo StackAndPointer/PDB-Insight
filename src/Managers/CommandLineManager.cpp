@@ -316,7 +316,7 @@ int CommandLineManager::RunCommandLine() const {
         }
         baseline.module.pdbFileName = m_options.diffPdbPath;
 
-        AbiDiffResult diff = AbiDiffer::Compare(module, baseline.module);
+        AbiDiffResult diff = AbiDiffer::Compare(baseline.module, module);
         std::wstring diffOutput = m_options.diffOutputPath;
         if (diffOutput.empty()) {
             diffOutput = m_options.exportPath.empty() ? L"abi-diff.json" : m_options.exportPath;
