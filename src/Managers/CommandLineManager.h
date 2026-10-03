@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <windows.h>
 #include <string>
@@ -20,6 +20,7 @@ struct CommandLineOptions {
     bool useCache = true;
     std::wstring diffPdbPath;
     std::wstring diffOutputPath;
+    std::wstring templatePath;
 };
 
 class CommandLineManager {

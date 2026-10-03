@@ -182,6 +182,17 @@ $derivedHeader = Get-Content -LiteralPath (Join-Path $exportRoot 'GoldenDerived.
 Assert-Contains $derivedHeader 'struct GoldenDerived : GoldenBaseA, GoldenBaseB' 'GoldenDerived must preserve base classes'
 Assert-Contains $derivedHeader 'int derived; // 0x8' 'GoldenDerived must preserve the derived-member offset'
 
+$templatePath = Join-Path $repoRoot 'tests\golden\templates\inventory.tpl'
+$templateOutput = Join-Path $exportRoot 'template-inventory.txt'
+Invoke-PdbInsight @('-e', 'template', '--template', $templatePath, '-o', $templateOutput, $fixturePdb) | Out-Null
+Start-Sleep -Milliseconds 250
+if (-not (Test-Path -LiteralPath $templateOutput -PathType Leaf)) {
+    throw "Template export failed: $templateOutput"
+}
+$templateText = Get-Content -LiteralPath $templateOutput -Raw -Encoding UTF8
+Assert-Contains $templateText 'name=GoldenDerived grade=exact' 'Template export must include the derived type grade'
+Assert-Contains $templateText 'derived int offset=8' 'Template export must include member offsets'
+
 # Unknown names are not a reconstruction invariant; CLI lookup behavior is
 # covered elsewhere. Keep the golden set focused on layout contracts.
 

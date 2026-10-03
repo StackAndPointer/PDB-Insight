@@ -82,8 +82,10 @@ Options:
       --diff PDB    Compare another PDB and report ABI changes
       --diff-output PATH
                     Write ABI diff JSON to a specific file
+      --template PATH
+                    Template file for scripted export
   -d, --download    Auto-download PDB for DLL/EXE
-  -e, --export      Export format (csv, xml, json, idl, rust, csharp, header, allheaders)
+  -e, --export      Export format (csv, xml, json, idl, rust, csharp, header, allheaders, template)
   -o, --output      Output file/directory path
   -c, --class       Export specific class/struct
   -a, --all         Export all classes/structs
@@ -95,6 +97,7 @@ Examples:
   PDBInsight.exe -e csv -o output.csv mylib.pdb  # Export to CSV
   PDBInsight.exe -e header -c MyClass -o MyClass.h mylib.pdb  # Export specific class
   PDBInsight.exe --diff old.pdb -o abi-diff.json new.pdb  # Detect ABI changes
+  PDBInsight.exe -e template --template layout.tpl -o layout.txt mylib.pdb
   PDBInsight.exe -l mylib.pdb               # List all classes
 ```
 
