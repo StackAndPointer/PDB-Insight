@@ -8,6 +8,8 @@ class PDBCache {
 public:
     static bool IsEnabled();
     static std::wstring ComputeKey(const std::wstring& pdbPath);
+    static std::wstring ComposeKey(const std::wstring& identity,
+                                   const std::wstring& pdbPath);
     static std::wstring GetDefaultCachePath(const std::wstring& pdbPath);
     static bool Load(const std::wstring& cachePath,
                      const std::wstring& expectedKey,
