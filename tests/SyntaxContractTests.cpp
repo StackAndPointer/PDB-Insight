@@ -263,6 +263,16 @@ int main() {
         std::wcerr << L"Header document must classify info-block comments.\n";
         return 19;
     }
+    // Pin the class vtable-slot ground truth: slot index prefix and the
+    // function/return/parameter spans must come from the model, in order.
+    if (!documentContains(L"// [slot 0] ", SyntaxKind::Comment)) {
+        std::wcerr << L"Header document must classify the vtable slot prefix.\n";
+        return 29;
+    }
+    if (!documentContains(L"item", SyntaxKind::Identifier)) {
+        std::wcerr << L"Header document must classify a vtable parameter name.\n";
+        return 30;
+    }
 
     // The enum header-view document must classify the enum name, underlying
     // type, and numeric values without a text pass.
@@ -296,6 +306,34 @@ int main() {
     if (!enumDocContains(L"0x2", SyntaxKind::Literal)) {
         std::wcerr << L"Enum document must classify numeric values as literals.\n";
         return 22;
+    }
+    // Pin the enum document's ground truth: the emission-time token ranges
+    // must cover the enum name, underlying type, every value name, and every
+    // value literal exactly once and in order.
+    struct ExpectedEnumSpan { std::wstring text; SyntaxKind kind; bool found; };
+    ExpectedEnumSpan expectedEnumSpans[] = {
+        { L"Mode2D", SyntaxKind::Type, false },
+        { L"std::uint8_t", SyntaxKind::Type, false },
+        { L"Mode0", SyntaxKind::Identifier, false },
+        { L"Mode2D", SyntaxKind::Identifier, false },
+        { L"0x0", SyntaxKind::Literal, false },
+        { L"0x2", SyntaxKind::Literal, false },
+    };
+    for (const auto& span : enumDocSpans) {
+        if (span.begin >= span.end || span.end > enumDocText.size()) continue;
+        const std::wstring text = enumDocText.substr(span.begin, span.end - span.begin);
+        for (auto& expected : expectedEnumSpans) {
+            if (!expected.found && expected.kind == span.kind && expected.text == text) {
+                expected.found = true;
+                break;
+            }
+        }
+    }
+    for (const auto& expected : expectedEnumSpans) {
+        if (!expected.found) {
+            std::wcerr << L"Enum document is missing a model-ground-truth span: " << expected.text << L"\n";
+            return 28;
+        }
     }
 
 

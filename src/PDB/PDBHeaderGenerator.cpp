@@ -1220,17 +1220,42 @@ std::wstring PDBHeaderGenerator::GenerateClassHeaderViewDocument(
            << L"\r\n";
         for (size_t i = 0; i < classInfo.virtualFunctions.size(); ++i) {
             const auto& vfunc = classInfo.virtualFunctions[i];
+            const size_t slotCommentBegin = ss.str().size();
             ss << lang.GetString(L"comment_vtable_slot_prefix", L"// [slot ")
                << vfunc.vtableIndex << L"] ";
+            spans.push_back({ slotCommentBegin, ss.str().size(),
+                              SyntaxKind::Comment });
             const std::wstring& returnType = vfunc.returnType;
-            const size_t lineBegin = ss.str().size();
-            ss << returnType << L" " << vfunc.name << L"(";
+            const size_t returnBegin = ss.str().size();
+            ss << returnType;
+            if (!returnType.empty()) {
+                spans.push_back({ returnBegin, returnBegin + returnType.size(),
+                                  SyntaxKind::Type });
+            }
+            ss << L" ";
+            const size_t functionBegin = ss.str().size();
+            ss << vfunc.name;
+            if (!vfunc.name.empty()) {
+                spans.push_back({ functionBegin, functionBegin + vfunc.name.size(),
+                                  SyntaxKind::Function });
+            }
+            ss << L"(";
             for (size_t j = 0; j < vfunc.parameters.size(); ++j) {
                 if (j > 0) ss << L", ";
                 const std::wstring& paramType = vfunc.parameters[j].type;
+                const size_t paramTypeBegin = ss.str().size();
                 ss << paramType;
+                if (!paramType.empty()) {
+                    spans.push_back({ paramTypeBegin, paramTypeBegin + paramType.size(),
+                                      SyntaxKind::Type });
+                }
                 if (!vfunc.parameters[j].name.empty()) {
-                    ss << L" " << vfunc.parameters[j].name;
+                    ss << L" ";
+                    const size_t paramNameBegin = ss.str().size();
+                    ss << vfunc.parameters[j].name;
+                    spans.push_back({ paramNameBegin,
+                                      paramNameBegin + vfunc.parameters[j].name.size(),
+                                      SyntaxKind::Identifier });
                 }
             }
             ss << L")";
@@ -1244,21 +1269,6 @@ std::wstring PDBHeaderGenerator::GenerateClassHeaderViewDocument(
                    << L"0x" << std::hex << vfunc.virtualAddress << std::dec;
             }
             ss << L"\r\n";
-            const size_t lineEnd = ss.str().size();
-            const std::wstring line = ss.str();
-            RecordWholeWordOccurrences(line, vfunc.name, SyntaxKind::Function,
-                                       lineBegin, spans);
-            if (!returnType.empty()) {
-                RecordWholeWordOccurrences(line, returnType, SyntaxKind::Type,
-                                           lineBegin, spans);
-            }
-            for (const auto& parameter : vfunc.parameters) {
-                if (!parameter.type.empty()) {
-                    RecordWholeWordOccurrences(line, parameter.type,
-                                               SyntaxKind::Type,
-                                               lineBegin, spans);
-                }
-            }
         }
         ss << lang.GetString(L"comment_rule",
                              L"//=======================================")
@@ -1468,12 +1478,26 @@ std::wstring PDBHeaderGenerator::GenerateEnumHeaderViewDocument(
     ss << L"\r\n"
        << lang.GetString(L"comment_additional_info", L"// Additional Information:")
        << L"\r\n";
-    ss << lang.GetString(L"comment_underlying_type", L"// Underlying type: ")
-       << (enumInfo.underlyingType.empty() ? L"int" : enumInfo.underlyingType)
-       << L"\r\n";
+    ss << lang.GetString(L"comment_underlying_type", L"// Underlying type: ");
+    const std::wstring underlyingDisplay =
+        enumInfo.underlyingType.empty() ? L"int" : enumInfo.underlyingType;
+    const size_t underlyingInfoBegin = ss.str().size();
+    ss << underlyingDisplay << L"\r\n";
+    if (!underlyingDisplay.empty()) {
+        spans.push_back({ underlyingInfoBegin,
+                          underlyingInfoBegin + underlyingDisplay.size(),
+                          SyntaxKind::Type });
+    }
     ss << lang.GetString(L"comment_value_count", L"// Value count: ")
        << enumInfo.values.size() << L"\r\n";
     RecordCommentLines(ss.str(), infoBegin, ss.str().size(), spans);
+    // RecordCommentLines classifies the whole info block as comments. Re-append
+    // the underlying type span so the specific model-derived range wins.
+    if (!underlyingDisplay.empty()) {
+        spans.push_back({ underlyingInfoBegin,
+                          underlyingInfoBegin + underlyingDisplay.size(),
+                          SyntaxKind::Type });
+    }
     return ss.str();
 }
 
