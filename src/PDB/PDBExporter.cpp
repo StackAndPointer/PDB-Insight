@@ -191,7 +191,7 @@ bool PDBExporter::ExportClassesToCSV(const std::vector<ClassInfo>& classes, cons
     std::wostringstream file;
 
     UNREFERENCED_PARAMETER(language);
-    file << L"Class Name,Grade,Issues,Member Name,Member Type,Offset,Access,Bit Position,Bit Size,Is Static\n";
+    file << L"Class Name,Grade,Issues,Member Name,Member Type,Size,Offset,Access,Bit Position,Bit Size,Is Static,Is Anonymous,Is Union Member,Is Base Class\n";
     for (const auto& cls : classes) {
         const TypeLayoutModel layout = TypeLayoutModel::Build(
             cls, moduleInfo, expandBaseClasses, false);
@@ -210,11 +210,15 @@ bool PDBExporter::ExportClassesToCSV(const std::vector<ClassInfo>& classes, cons
                  << EscapeCSV(issueCodes) << L","
                  << EscapeCSV(memberName) << L","
                  << EscapeCSV(PDBHeaderGenerator::RenderDeclaration(member.typeRef, L"", true)) << L","
+                 << (member.sizeKnown ? std::to_wstring(member.size) : L"") << L","
                  << (member.offsetKnown ? std::to_wstring(member.offset) : L"") << L","
                  << EscapeCSV(PDBParser::AccessTypeToString(member.access)) << L","
                  << member.bitPosition << L","
                  << member.bitSize << L","
-                 << (member.isStatic ? L"true" : L"false") << L"\n";
+                 << (member.isStatic ? L"true" : L"false") << L","
+                 << (member.isAnonymous ? L"true" : L"false") << L","
+                 << (member.isUnionMember ? L"true" : L"false") << L","
+                 << (member.fromBaseClass ? L"true" : L"false") << L"\n";
         }
     }
 
@@ -315,11 +319,14 @@ bool PDBExporter::ExportToXML(const ModuleInfo& moduleInfo, const std::wstring& 
                  << L"\" type=\"" << EscapeXML(
                         PDBHeaderGenerator::RenderDeclaration(member.typeRef, L"", true))
                  << L"\" offset=\"" << (member.offsetKnown ? std::to_wstring(member.offset) : L"")
+                 << L"\" size=\"" << (member.sizeKnown ? std::to_wstring(member.size) : L"")
                  << L"\" access=\"" << EscapeXML(PDBParser::AccessTypeToString(member.access))
                  << L"\" bitPosition=\"" << member.bitPosition
                  << L"\" bitSize=\"" << member.bitSize
                  << L"\" isStatic=\"" << (member.isStatic ? L"true" : L"false")
                  << L"\" isBaseClass=\"" << (member.fromBaseClass ? L"true" : L"false")
+                 << L"\" isAnonymous=\"" << (member.isAnonymous ? L"true" : L"false")
+                 << L"\" isUnionMember=\"" << (member.isUnionMember ? L"true" : L"false")
                  << L"\" comment=\"\"/>\n";
         }
 
