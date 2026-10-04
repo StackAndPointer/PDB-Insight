@@ -579,6 +579,12 @@ Assert-Contains (Get-Content -LiteralPath $formatOutputs['enums'] -Raw -Encoding
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['idl'] -Raw -Encoding UTF8) 'struct GoldenDerived' 'CLI idl export must include struct declarations'
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['rust'] -Raw -Encoding UTF8) '#[repr(C)]' 'CLI rust export must include repr(C) structs'
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['csharp'] -Raw -Encoding UTF8) '[StructLayout' 'CLI csharp export must include StructLayout attributes'
+foreach ($gradedFormat in @('idl','rust','csharp')) {
+    $gradedText = Get-Content -LiteralPath $formatOutputs[$gradedFormat] -Raw -Encoding UTF8
+    if ($gradedText -notmatch '// grade: (exact|partial|layout-only|unresolved)') {
+        throw "CLI $gradedFormat export must carry a reconstruction grade comment."
+    }
+}
 
 # All-headers export must keep instantiated templates readable inside the
 # generated files. The on-disk file name is sanitized, but the declaration text

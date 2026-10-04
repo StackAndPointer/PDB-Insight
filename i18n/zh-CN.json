@@ -194,6 +194,7 @@
     "comment_template_placeholder_hint": "// PDB 未提供可用类型名时使用 /* template-param */ 标注。",
     "comment_template_source_level_hint": "// PDB 只包含实例化后的类型，不包含源码级模板参数。",
     "comment_issue_template_instance": "模板实例",
+    "comment_issue_unresolved_type": "PDB 中类型标识不可用",
     "comment_issue_external_type": "此 PDB 中未定义的外部类型",
     "comment_issue_external_base": "此 PDB 中未定义的外部基类",
     "comment_issue_anonymous_type": "匿名聚合类型",

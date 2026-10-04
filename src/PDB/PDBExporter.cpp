@@ -524,10 +524,13 @@ bool PDBExporter::ExportToIdl(const ModuleInfo& moduleInfo, const std::wstring& 
             const std::wstring identifier = SanitizeIdentifier(type.name);
             if (!emitted.insert(identifier).second) continue;
             const TypeLayoutModel layout = TypeLayoutModel::Build(type, &moduleInfo, expandBaseClasses, false);
+            out << L"// grade: " << TypeLayoutModel::GradeName(layout.grade) << L"\r\n";
             out << keyword << L" " << identifier << L"\r\n{\r\n";
             for (const auto& member : layout.members) {
                 if (member.isStatic) continue;
-                out << L"    " << member.type << L" " << SanitizeIdentifier(member.name) << L";";
+                out << L"    "
+                    << PDBHeaderGenerator::RenderDeclaration(member.typeRef, member.name, true)
+                    << L";";
                 if (member.offsetKnown) out << L" // offset " << member.offset;
                 out << L"\r\n";
             }
@@ -549,12 +552,14 @@ bool PDBExporter::ExportToRust(const ModuleInfo& moduleInfo, const std::wstring&
             const std::wstring identifier = SanitizeIdentifier(type.name);
             if (!emitted.insert(identifier).second) continue;
             const TypeLayoutModel layout = TypeLayoutModel::Build(type, &moduleInfo, expandBaseClasses, false);
+            out << L"// grade: " << TypeLayoutModel::GradeName(layout.grade) << L"\r\n";
             out << L"#[repr(C)]\r\n";
             out << L"pub struct " << identifier << L" {\r\n";
             for (const auto& member : layout.members) {
                 if (member.isStatic) continue;
                 out << L"    pub " << SanitizeIdentifier(member.name) << L": "
-                    << MapTypeForRust(member.type) << L",\r\n";
+                    << MapTypeForRust(PDBHeaderGenerator::RenderDeclaration(
+                           member.typeRef, L"", true)) << L",\r\n";
             }
             out << L"}\r\n\r\n";
         }
@@ -574,12 +579,14 @@ bool PDBExporter::ExportToCSharp(const ModuleInfo& moduleInfo, const std::wstrin
             const std::wstring identifier = SanitizeIdentifier(type.name);
             if (!emitted.insert(identifier).second) continue;
             const TypeLayoutModel layout = TypeLayoutModel::Build(type, &moduleInfo, expandBaseClasses, false);
+            out << L"// grade: " << TypeLayoutModel::GradeName(layout.grade) << L"\r\n";
             out << L"[StructLayout(LayoutKind.Explicit, Size = " << type.size << L")]\r\n";
             out << L"public struct " << identifier << L"\r\n{\r\n";
             for (const auto& member : layout.members) {
                 if (member.isStatic || !member.offsetKnown) continue;
                 out << L"    [FieldOffset(" << member.offset << L")] public "
-                    << MapTypeForCSharp(member.type) << L" "
+                    << MapTypeForCSharp(PDBHeaderGenerator::RenderDeclaration(
+                           member.typeRef, L"", true)) << L" "
                     << SanitizeIdentifier(member.name) << L";\r\n";
             }
             out << L"}\r\n\r\n";

@@ -57,6 +57,12 @@ void AddIssue(std::vector<TypeLayoutIssue>& issues,
 
 void InspectTypeRef(const TypeRef& type, const ModuleInfo* module,
                     std::vector<TypeLayoutIssue>& issues) {
+    if (type.isUnresolved) {
+        // The renderer will emit a /* template-param */ placeholder for this
+        // position. Any declaration containing it cannot be treated as exact.
+        AddIssue(issues, L"unresolved_type", type.name);
+        return;
+    }
     switch (type.kind) {
     case TypeRefKind::Named:
         if (ContainsTemplateSyntax(type.name)) {
@@ -92,7 +98,8 @@ void ClassifyGrade(std::vector<TypeLayoutIssue>& issues,
     if (!grade) return;
     for (const auto& issue : issues) {
         if (issue.code == L"external_type" || issue.code == L"external_base" ||
-            issue.code == L"anonymous_type") {
+            issue.code == L"anonymous_type" ||
+            issue.code == L"unresolved_type") {
             *grade = ReconstructionGrade::Unresolved;
             return;
         }
