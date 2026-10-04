@@ -720,7 +720,23 @@ foreach ($format in $formatOutputs.Keys) {
 }
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['csv'] -Raw -Encoding UTF8) '=== Functions ===' 'CLI csv export must produce the full inventory'
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['classes-csv'] -Raw -Encoding UTF8) 'GoldenNested' 'CLI classes-csv export must include structs'
+$classesCsvText = Get-Content -LiteralPath $formatOutputs['classes-csv'] -Raw -Encoding UTF8
+if ($classesCsvText -notmatch 'Member Type,Size,Offset') {
+    throw 'CLI classes-csv export must expose member size in the member inventory.'
+}
+if ($classesCsvText -notmatch 'Is Union Member') {
+    throw 'CLI classes-csv export must expose the union-member flag.'
+}
+$anonymousCsvLine = @($classesCsvText -split "`r?`n" | Where-Object { $_ -match '^GoldenAnonymous,' -and $_ -match 'asFloat' })
+if ($anonymousCsvLine.Count -eq 0) {
+    throw 'CLI classes-csv export is missing the GoldenAnonymous union member row.'
+}
+if ($anonymousCsvLine[0] -notmatch ',true\s*$' -and $anonymousCsvLine[0] -notmatch ',true,') {
+    throw 'CLI classes-csv export must mark flattened anonymous-union members as union members.'
+}
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['xml'] -Raw -Encoding UTF8) 'grade="' 'CLI xml export must include reconstruction grades'
+Assert-Contains (Get-Content -LiteralPath $formatOutputs['xml'] -Raw -Encoding UTF8) 'isUnionMember="true"' 'CLI xml export must expose flattened anonymous-union member flags'
+Assert-Contains (Get-Content -LiteralPath $formatOutputs['xml'] -Raw -Encoding UTF8) 'isAnonymous="' 'CLI xml export must expose anonymity flags'
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['json'] -Raw -Encoding UTF8) '"schema": "pdb-insight.layout/2"' 'CLI json export must use the layout schema'
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['json'] -Raw -Encoding UTF8) '"enums"' 'CLI json export must include enum entries'
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['enums'] -Raw -Encoding UTF8) 'enum GoldenEnum' 'CLI enums export must include explicit enum declarations'
