@@ -408,6 +408,99 @@ std::wstring DescribeMemberDeclaration(const TypeLayoutMember& member,
     return declaration.str();
 }
 
+// Produce the complete details-list view model for a class/struct/union from
+// the shared structured layout. Keeping one builder for the detail rows means
+// the display reads the same TypeLayoutModel the header/JSON exports use, so
+// the two surfaces cannot disagree about offsets, grades, or sections.
+std::vector<ListViewRow> BuildClassDetailRows(const ClassInfo& type,
+                                              const TypeLayoutModel& layout,
+                                              bool expandBaseClasses,
+                                              bool inventoryOnly) {
+    auto& lang = LanguageManager::GetInstance();
+    std::vector<ListViewRow> rows;
+    auto addItem = [&rows](const std::wstring& name, const std::wstring& value) {
+        rows.push_back({ name, value });
+    };
+
+    addItem(lang.GetString(L"prop_name", L"Name"), type.name);
+    std::wstring typeName = lang.GetString(L"type_class", L"Class");
+    if (type.isStruct) typeName = lang.GetString(L"type_struct", L"Struct");
+    else if (type.isUnion) typeName = lang.GetString(L"type_union", L"Union");
+    addItem(lang.GetString(L"prop_type", L"Type"), typeName);
+    addItem(lang.GetString(L"prop_reconstruction", L"Reconstruction"),
+            TypeLayoutModel::GradeName(layout.grade));
+    addItem(lang.GetString(L"prop_reconstruction_issues", L"Issues"),
+            DescribeLayoutIssues(layout));
+    if (inventoryOnly) {
+        addItem(lang.GetString(L"prop_materializing", L"Detailed type"),
+                lang.GetString(L"prop_materializing_pending",
+                               L"Loading members..."));
+    }
+    addItem(lang.GetString(L"col_size", L"Size"),
+            PDBHeaderGenerator::FormatNumber(type.size, g_numberMode));
+
+    if (!type.baseClasses.empty()) {
+        std::wstring baseStr;
+        for (size_t i = 0; i < type.baseClasses.size(); ++i) {
+            if (i > 0) baseStr += L", ";
+            baseStr += type.baseClasses[i].name;
+        }
+        addItem(lang.GetString(L"prop_base_classes", L"Base Classes"), baseStr);
+    }
+
+    addItem(lang.GetString(L"prop_member_count", L"Member Count"),
+            std::to_wstring(layout.members.size()));
+    addItem(lang.GetString(L"col_virtual_function_count",
+                           L"Virtual Function Count"),
+            std::to_wstring(type.virtualFunctions.size()));
+    addItem(L"", L"");
+
+    if (!type.virtualFunctions.empty()) {
+        addItem(lang.GetString(L"prop_virtual_function_table",
+                               L"--- Virtual Function Table ---"), L"");
+        for (const auto& vfunc : type.virtualFunctions) {
+            std::wstringstream ssVFunc;
+            ssVFunc << lang.GetString(L"comment_vtable_slot_prefix",
+                                      L"// [slot ")
+                    << vfunc.vtableIndex << L"] " << vfunc.returnType << L" "
+                    << vfunc.name;
+            std::wstringstream ssAddr;
+            if (vfunc.rva != 0) {
+                ssAddr << L"RVA: 0x" << std::hex << vfunc.rva;
+            }
+            if (vfunc.virtualAddress != 0) {
+                if (vfunc.rva != 0) ssAddr << L", ";
+                ssAddr << L"VA: 0x" << std::hex << vfunc.virtualAddress;
+            }
+            addItem(ssVFunc.str(), ssAddr.str());
+        }
+        addItem(L"", L"");
+    }
+
+    if (expandBaseClasses && !type.baseClasses.empty()) {
+        std::wstring activeBaseClass;
+        for (const auto& member : layout.members) {
+            if (member.fromBaseClass && member.baseClassName != activeBaseClass) {
+                if (!activeBaseClass.empty()) addItem(L"", L"");
+                activeBaseClass = member.baseClassName;
+                addItem(lang.GetString(L"prop_expanded_from_base",
+                                       L"--- Expanded from base class: ") +
+                            activeBaseClass + L" ---", L"");
+            }
+            std::wstring offsetText;
+            addItem(DescribeMemberDeclaration(member, &offsetText), offsetText);
+        }
+        if (!activeBaseClass.empty()) addItem(L"", L"");
+    } else {
+        addItem(lang.GetString(L"prop_members_list", L"--- Member List ---"), L"");
+        for (const auto& member : layout.members) {
+            std::wstring offsetText;
+            addItem(DescribeMemberDeclaration(member, &offsetText), offsetText);
+        }
+    }
+    return rows;
+}
+
 void GetVirtualEnumText(size_t index, size_t subItem, std::wstring& text) {
     if (index >= g_moduleInfo.enums.size()) return;
     const auto& enm = g_moduleInfo.enums[index];
@@ -738,99 +831,11 @@ void PopulateListView(HTREEITEM hItem)
             g_listViewContentMode = ListViewContentMode::Details;
             AddListViewColumn(0, LanguageManager::GetInstance().GetString(L"col_property", L"属性"), 150);
             AddListViewColumn(1, LanguageManager::GetInstance().GetString(L"col_value", L"值"), 450);
-            
-            auto addItem = [&](const std::wstring& name, const std::wstring& value) {
-                g_detailRows.push_back({name, value});
-            };
-            
-            addItem(LanguageManager::GetInstance().GetString(L"prop_name", L"名称"), pClass->name);
-            std::wstring typeName = LanguageManager::GetInstance().GetString(L"type_class", L"类");
-            if (pClass->isStruct) typeName = LanguageManager::GetInstance().GetString(L"type_struct", L"结构体");
-            else if (pClass->isUnion) typeName = LanguageManager::GetInstance().GetString(L"type_union", L"联合体");
-            addItem(LanguageManager::GetInstance().GetString(L"prop_type", L"类型"), typeName);
             const TypeLayoutModel classLayout = TypeLayoutModel::Build(
                 *pClass, &g_moduleInfo, g_expandBaseClasses, false);
-            addItem(LanguageManager::GetInstance().GetString(L"prop_reconstruction", L"重建"),
-                    TypeLayoutModel::GradeName(classLayout.grade));
-            addItem(LanguageManager::GetInstance().GetString(L"prop_reconstruction_issues", L"重建问题"),
-                    DescribeLayoutIssues(classLayout));
-
-            if (ClassGradeCache::IsInventoryOnly(*pClass)) {
-                addItem(LanguageManager::GetInstance().GetString(
-                            L"prop_materializing", L"详细类型"),
-                        LanguageManager::GetInstance().GetString(
-                            L"prop_materializing_pending", L"Loading members..."));
-            }
-            
-            addItem(LanguageManager::GetInstance().GetString(L"col_size", L"大小"), PDBHeaderGenerator::FormatNumber(pClass->size, g_numberMode));
-            
-            if (!pClass->baseClasses.empty())
-            {
-                std::wstring baseStr;
-                for (size_t i = 0; i < pClass->baseClasses.size(); ++i)
-                {
-                    if (i > 0) baseStr += L", ";
-                    baseStr += pClass->baseClasses[i].name;
-                }
-                addItem(LanguageManager::GetInstance().GetString(L"prop_base_classes", L"基类"), baseStr);
-            }
-            
-            addItem(LanguageManager::GetInstance().GetString(L"prop_member_count", L"成员数量"),
-                    std::to_wstring(classLayout.members.size()));
-            addItem(LanguageManager::GetInstance().GetString(L"col_virtual_function_count", L"虚函数数量"), std::to_wstring(pClass->virtualFunctions.size()));
-            addItem(L"", L"");
-            
-            if (!pClass->virtualFunctions.empty())
-            {
-                addItem(LanguageManager::GetInstance().GetString(L"prop_virtual_function_table", L"--- 虚函数表 ---"), L"");
-                for (size_t i = 0; i < pClass->virtualFunctions.size(); ++i)
-                {
-                    const auto& vfunc = pClass->virtualFunctions[i];
-                    std::wstringstream ssVFunc;
-                    ssVFunc << LanguageManager::GetInstance().GetString(L"comment_vtable_slot_prefix", L"// [slot ")
-                            << vfunc.vtableIndex << L"] " << vfunc.returnType << L" " << vfunc.name;
-                    std::wstringstream ssAddr;
-                    if (vfunc.rva != 0)
-                    {
-                        ssAddr << L"RVA: 0x" << std::hex << vfunc.rva;
-                    }
-                    if (vfunc.virtualAddress != 0)
-                    {
-                        if (vfunc.rva != 0) ssAddr << L", ";
-                        ssAddr << L"VA: 0x" << std::hex << vfunc.virtualAddress;
-                    }
-                    addItem(ssVFunc.str(), ssAddr.str());
-                }
-                addItem(L"", L"");
-            }
-            
-            if (g_expandBaseClasses && !pClass->baseClasses.empty())
-            {
-                std::wstring activeBaseClass;
-                for (const auto& member : classLayout.members)
-                {
-                    if (member.fromBaseClass && member.baseClassName != activeBaseClass)
-                    {
-                        if (!activeBaseClass.empty()) addItem(L"", L"");
-                        activeBaseClass = member.baseClassName;
-                        addItem(LanguageManager::GetInstance().GetString(
-                                    L"prop_expanded_from_base", L"--- Expanded from base class: ") +
-                                activeBaseClass + L" ---", L"");
-                    }
-                    std::wstring offsetText;
-                    addItem(DescribeMemberDeclaration(member, &offsetText), offsetText);
-                }
-                if (!activeBaseClass.empty()) addItem(L"", L"");
-            }
-            else
-            {
-                addItem(LanguageManager::GetInstance().GetString(L"prop_members_list", L"--- 成员列表 ---"), L"");
-                for (const auto& member : classLayout.members)
-                {
-                    std::wstring offsetText;
-                    addItem(DescribeMemberDeclaration(member, &offsetText), offsetText);
-                }
-            }
+            g_detailRows = BuildClassDetailRows(
+                *pClass, classLayout, g_expandBaseClasses,
+                ClassGradeCache::IsInventoryOnly(*pClass));
         }
     }
     else if (TreeNodeParamHelper::IsEnumNode(param))
