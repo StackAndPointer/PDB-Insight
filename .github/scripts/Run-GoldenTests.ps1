@@ -554,6 +554,32 @@ function Assert-HeaderMatchesLayout {
     }
 }
 
+# Pure-C (IDA-compatible) flattening is selected by configuration, so flip
+# the hermetic config for this one export and restore it afterwards.
+$idaConfigLines = Get-Content -LiteralPath $configPath -Encoding UTF8
+$idaConfigLines = $idaConfigLines -replace '^exportIDACompatible=0$', 'exportIDACompatible=1'
+Set-Content -LiteralPath $configPath -Value $idaConfigLines -Encoding UTF8
+$pureCHeaderPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot 'GoldenDerived_ida.h'))
+Invoke-PdbInsight @('-q', '--no-cache', '-e', 'header', '-c', 'GoldenDerived', '-o', $pureCHeaderPath, $fixturePdb) | Out-Null
+Start-Sleep -Milliseconds 250
+if (-not (Test-Path -LiteralPath $pureCHeaderPath -PathType Leaf)) {
+    throw "Pure-C header export failed: $pureCHeaderPath"
+}
+$pureCText = Get-Content -LiteralPath $pureCHeaderPath -Raw -Encoding UTF8
+Assert-Contains $pureCText 'struct GoldenDerived' 'Pure-C header must declare the struct'
+Assert-Contains $pureCText 'baseA' 'Pure-C header must flatten base-class members'
+Assert-Contains $pureCText 'baseB' 'Pure-C header must flatten all non-virtual bases'
+Assert-Contains $pureCText 'derived' 'Pure-C header must keep derived members'
+if ($pureCText -notmatch 'int baseA; // 0x0') {
+    throw 'Pure-C header must preserve flattened base member offsets.'
+}
+if ($pureCText -notmatch 'int derived; // 0x8') {
+    throw 'Pure-C header must preserve derived member offsets.'
+}
+
+$idaConfigLines = $idaConfigLines -replace '^exportIDACompatible=1$', 'exportIDACompatible=0'
+Set-Content -LiteralPath $configPath -Value $idaConfigLines -Encoding UTF8
+
 foreach ($consistencyType in @('GoldenDerived','GoldenNested')) {
     $consistencyLayout = $typesByName[$consistencyType]
     if (-not $consistencyLayout) { throw "JSON layout is missing $consistencyType for consistency checks." }

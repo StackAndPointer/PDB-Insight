@@ -369,7 +369,9 @@ bool PDBHeaderGenerator::GenerateClassHeader(const ClassInfo& classInfo,
     file << BuildReconstructionBanner(layout);
     file << L"#pragma once\r\n\r\n";
 
-    if (classInfo.isUnion) {
+    if (settings.idaCompatible) {
+        file << GeneratePureCStructDeclaration(classInfo, settings, numberMode, moduleInfo);
+    } else if (classInfo.isUnion) {
         file << GenerateUnionDeclaration(classInfo, settings, numberMode, expandBaseClasses, moduleInfo);
     } else if (classInfo.isStruct) {
         file << GenerateStructDeclaration(classInfo, settings, numberMode, expandBaseClasses, moduleInfo);
@@ -469,43 +471,36 @@ std::wstring PDBHeaderGenerator::GeneratePureCStructDeclaration(
     NumberDisplayMode numberMode, const ModuleInfo* moduleInfo) {
     std::wostringstream ss;
     const std::wstring className = ProcessDeclarationName(classInfo.name, settings);
+
+    // The structured model already knows how to flatten base classes for a C
+    // layout, reconstruct missing offsets, and record what had to be inferred.
+    // Rendering from that model keeps the pure-C path from drifting away from
+    // the grade and issue data shown everywhere else.
+    const TypeLayoutModel layout = TypeLayoutModel::Build(
+        classInfo, moduleInfo, true, true);
     std::vector<MemberVariableInfo> allMembers;
-
-    if (moduleInfo) {
-        std::set<std::pair<const ClassInfo*, LONG>> activeClasses;
-        std::function<void(const ClassInfo&, LONG, bool, int)> collectMembers =
-            [&](const ClassInfo& current, LONG currentOffset, bool offsetKnown, int depth) {
-                if (depth > 32 || !activeClasses.insert({&current, currentOffset}).second) return;
-
-                // Virtual bases do not have a fixed offset in the complete object.
-                // They cannot be represented safely in a flattened C declaration.
-                for (const auto& base : current.baseClasses) {
-                    if (base.inheritanceType == PDB_INHERITANCE_VIRTUAL) continue;
-                    const ClassInfo* baseClass = FindClassInfo(base.name, moduleInfo);
-                    if (!baseClass) continue;
-                    const LONG baseOrigin = offsetKnown
-                        ? PDBHeaderGenerator::ResolveOffset(base.offset, currentOffset)
-                        : -1;
-                    collectMembers(*baseClass, baseOrigin, baseOrigin >= 0, depth + 1);
-                }
-
-                for (const auto& member : current.members) {
-                    // Static members do not contribute to the C object layout.
-                    if (member.isStatic) continue;
-                    MemberVariableInfo expanded = member;
-                    expanded.offset = offsetKnown
-                        ? PDBHeaderGenerator::ResolveOffset(expanded.offset, currentOffset)
-                        : -1;
-                    allMembers.push_back(std::move(expanded));
-                }
-
-                activeClasses.erase({&current, currentOffset});
-            };
-        collectMembers(classInfo, 0, true, 0);
-    } else {
-        for (const auto& member : classInfo.members) {
-            if (!member.isStatic) allMembers.push_back(member);
-        }
+    allMembers.reserve(layout.members.size());
+    for (const auto& member : layout.members) {
+        if (member.isStatic) continue;
+        MemberVariableInfo expanded;
+        expanded.name = member.name;
+        expanded.type = member.type;
+        expanded.typeRef = member.typeRef;
+        expanded.offset = member.offsetKnown ? member.offset : -1;
+        expanded.typeSize = member.size;
+        expanded.typeAlignment = member.alignment;
+        expanded.offsetReconstructed = member.offsetReconstructed;
+        expanded.access = member.access;
+        expanded.bitPosition = member.bitPosition;
+        expanded.bitSize = member.bitSize;
+        expanded.baseClassName = member.baseClassName;
+        expanded.fromBaseClass = member.fromBaseClass;
+        expanded.typeSizeKnown = member.sizeKnown;
+        expanded.typeAlignmentKnown = member.alignmentKnown;
+        expanded.isBitfield = member.isBitfield;
+        expanded.isAnonymous = member.isAnonymous;
+        expanded.anonymousType = member.anonymousLayout;
+        allMembers.push_back(std::move(expanded));
     }
 
     ss << (classInfo.isUnion ? L"union " : L"struct ") << className << L"\r\n{\r\n";
