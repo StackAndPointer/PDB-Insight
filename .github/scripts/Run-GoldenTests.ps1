@@ -902,6 +902,41 @@ Assert-Contains $formatJsonText '"bitPosition", "bitSize"' 'CLI json export sche
 Assert-Contains $formatJsonText '"templateInstance": ["isInstance", "baseName", "arguments"]' 'CLI json export schema must document template instance metadata'
 Assert-Contains $formatJsonText '"compileability": ["blocksCompile", "requiresExternalDeclarations"]' 'CLI json export schema must document compileability metadata'
 Assert-Contains $formatJsonText '"nestedType": ["name", "kind", "size", "grade"]' 'CLI json export schema must document nested-type metadata'
+Assert-Contains $formatJsonText '"displaySection": [' 'CLI json export schema must document display sections'
+
+# Targeted export: --type must restrict bulk output to the requested records so
+# very large PDBs can be processed without materializing every layout.
+$filteredJsonPath = Join-Path $exportRoot 'GoldenDerived_filtered.json'
+if (Test-Path -LiteralPath $filteredJsonPath) { Remove-Item -LiteralPath $filteredJsonPath -Force }
+Invoke-PdbInsight @('-q', '--no-cache', '--type', 'GoldenDerived', '-e', 'json', '-o', $filteredJsonPath, $fixturePdb) | Out-Null
+$filteredDeadline = (Get-Date).AddSeconds(20)
+$filteredJson = $null
+while ((Get-Date) -lt $filteredDeadline) {
+    try {
+        $filteredJson = Get-Content -LiteralPath $filteredJsonPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($filteredJson.types.Count -gt 0) { break }
+    } catch { }
+    Start-Sleep -Milliseconds 150
+}
+if (-not $filteredJson) { throw 'Targeted --type export produced no JSON.' }
+$filteredTypeNames = @($filteredJson.types | ForEach-Object { $_.name })
+# Default behavior keeps the selected type and its base classes so the emitted
+# header can compile; unrelated fixture types must be dropped.
+foreach ($required in @('GoldenDerived', 'GoldenBaseA', 'GoldenBaseB')) {
+    if ($filteredTypeNames -notcontains $required) {
+        throw "--type GoldenDerived must retain $required for compilability."
+    }
+}
+foreach ($unrelated in @('GoldenAnonymous', 'GoldenFlattenedUnionTail', 'GoldenBitfield', 'GoldenNested')) {
+    if ($filteredTypeNames -contains $unrelated) {
+        throw "--type GoldenDerived must drop unrelated type $unrelated, but it was emitted."
+    }
+}
+$filteredDerived = @($filteredJson.types | Where-Object { $_.name -eq 'GoldenDerived' })[0]
+$filteredMemberNames = @($filteredDerived.members | ForEach-Object { $_.name })
+if ($filteredMemberNames -notcontains 'derived') {
+    throw 'Targeted export must preserve the selected type members.'
+}
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['json'] -Raw -Encoding UTF8) '"enums"' 'CLI json export must include enum entries'
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['enums'] -Raw -Encoding UTF8) 'enum GoldenEnum' 'CLI enums export must include explicit enum declarations'
 $enumsFormatText = Get-Content -LiteralPath $formatOutputs['enums'] -Raw -Encoding UTF8

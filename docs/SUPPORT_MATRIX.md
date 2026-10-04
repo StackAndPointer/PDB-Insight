@@ -88,6 +88,18 @@ are ignored instead of silently loading an outdated layout.
 | C# | `[StructLayout]` layout inspection. Header and anonymous-union overlap comments use the active language resources. |
 | ABI diff JSON | Detecting added, removed, shifted, or changed members and virtual functions. |
 
+## Targeted Export
+
+Large PDBs can be exported without materializing layouts for every record by
+passing `--type <name>` (repeatable) to the CLI. Matching types are kept, nested
+types are retained because the enclosing declaration cannot compile without
+them, and base classes are retained by default so the selected declaration stays
+compilable. Pass `--no-base-types` to keep only the selected records.
+
+Filtering happens before layout and text generation, so it directly bounds the
+cost of `classes-csv`, `json`, `xml`, header, and cross-language exports on
+multi-hundred-megabyte PDBs.
+
 ## ABI Diff Semantics
 
 ABI diff reports type additions and removals, size changes, base changes,

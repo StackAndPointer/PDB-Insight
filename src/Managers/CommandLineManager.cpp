@@ -11,6 +11,7 @@
 #include "LanguageManager.h"
 #include <sstream>
 #include <algorithm>
+#include <set>
 #include <shellapi.h>
 #include <chrono>
 
@@ -94,6 +95,15 @@ bool CommandLineManager::ParseCommandLine(LPWSTR lpCmdLine) {
             std::wstring value;
             if (takeValue(value)) m_options.templatePath = ExtractFilePath(value);
         }
+        else if (lowerArg == L"--type" || lowerArg == L"--type-filter") {
+            std::wstring value;
+            if (takeValue(value) && !value.empty()) {
+                m_options.typeFilters.push_back(value);
+            }
+        }
+        else if (lowerArg == L"--no-base-types") {
+            m_options.includeBaseTypes = false;
+        }
         else if (IsPdbFile(arg)) {
             m_options.pdbPath = ExtractFilePath(arg);
         }
@@ -126,6 +136,8 @@ std::wstring CommandLineManager::GetHelpText() const {
     help += L"      --template <path>  Template file for -e template\n";
     help += L"  -o, --output <path> Output file/directory path\n";
     help += L"  -c, --class <name> Export specific class/struct\n";
+    help += L"      --type <name>  Restrict bulk exports to a type (repeatable)\n";
+    help += L"      --no-base-types  Do not pull in base classes for --type filters\n";
     help += L"  -a, --all          Export all classes/structs\n";
     help += L"  -l, --list         List all classes in PDB\n\n";
     help += L"File:\n";
@@ -221,6 +233,71 @@ const ClassInfo* FindCommandLineType(const ModuleInfo& module, const std::wstrin
     return search(module.unions);
 }
 
+bool CommandLineTypeMatches(const ClassInfo& type, const std::wstring& filter) {
+    if (filter.empty()) return false;
+    if (_wcsicmp(type.name.c_str(), filter.c_str()) == 0) return true;
+    const std::wstring flattenedFilter = PDBHeaderGenerator::FlattenName(filter);
+    return _wcsicmp(PDBHeaderGenerator::FlattenName(type.name).c_str(),
+                    flattenedFilter.c_str()) == 0;
+}
+
+// Drop every type that is not selected by --type. Nested types are always kept
+// because the enclosing declaration cannot compile without them; base classes
+// are kept unless the caller explicitly opts out. This avoids materializing
+// layouts for unrelated records on very large PDBs.
+void FilterCommandLineTypes(ModuleInfo& module,
+                            const std::vector<std::wstring>& filters,
+                            bool includeBaseTypes) {
+    if (filters.empty()) return;
+
+    std::set<std::wstring> keep;
+    auto select = [&](const std::vector<ClassInfo>& types) {
+        for (const auto& type : types) {
+            for (const auto& filter : filters) {
+                if (CommandLineTypeMatches(type, filter)) {
+                    keep.insert(type.name);
+                    break;
+                }
+            }
+        }
+    };
+    select(module.classes);
+    select(module.structs);
+    select(module.unions);
+
+    if (includeBaseTypes && !keep.empty()) {
+        bool changed = true;
+        while (changed) {
+            changed = false;
+            auto addBases = [&](const std::vector<ClassInfo>& types) {
+                for (const auto& type : types) {
+                    if (keep.find(type.name) == keep.end()) continue;
+                    for (const auto& base : type.baseClasses) {
+                        if (keep.insert(base.name).second) changed = true;
+                    }
+                }
+            };
+            addBases(module.classes);
+            addBases(module.structs);
+            addBases(module.unions);
+        }
+    }
+
+    auto filterGroup = [&](std::vector<ClassInfo>& types) {
+        std::vector<ClassInfo> filtered;
+        filtered.reserve(types.size());
+        for (auto& type : types) {
+            if (keep.find(type.name) != keep.end()) {
+                filtered.push_back(std::move(type));
+            }
+        }
+        types = std::move(filtered);
+    };
+    filterGroup(module.classes);
+    filterGroup(module.structs);
+    filterGroup(module.unions);
+}
+
 bool EnsureCommandLineDirectory(const std::wstring& path) {
     if (path.empty()) return false;
     if (CreateDirectoryW(path.c_str(), nullptr)) return true;
@@ -301,6 +378,7 @@ int CommandLineManager::RunCommandLine() const {
     }
     ModuleInfo module = std::move(loadResult.module);
     module.pdbFileName = pdbPath;
+    FilterCommandLineTypes(module, m_options.typeFilters, m_options.includeBaseTypes);
     if (m_options.showCacheStatus) {
         WriteCommandLineLine(output, loadResult.fromCache
             ? L"Cache: hit" : L"Cache: miss");
