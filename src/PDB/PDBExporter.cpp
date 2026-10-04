@@ -477,7 +477,8 @@ bool PDBExporter::ExportToJson(const ModuleInfo& moduleInfo, const std::wstring&
     json << L"    \"base\": [\"name\", \"offset\", \"access\", \"virtual\"],\n";
     json << L"    \"templateInstance\": [\"isInstance\", \"baseName\", \"arguments\"],\n";
     json << L"    \"virtualFunction\": [\"name\", \"returnType\", \"vtableIndex\", \"rva\", \"virtualAddress\", \"access\", \"pure\"],\n";
-    json << L"    \"compileability\": [\"blocksCompile\", \"requiresExternalDeclarations\"]\n";
+    json << L"    \"compileability\": [\"blocksCompile\", \"requiresExternalDeclarations\"],\n";
+    json << L"    \"nestedType\": [\"name\", \"kind\", \"size\", \"grade\"]\n";
     json << L"  },\n";
     json << L"  \"module\": \"" << EscapeJson(moduleInfo.name) << L"\",\n";
     // "types" is the ordered array that preserves duplicate UDT records.
@@ -508,6 +509,20 @@ bool PDBExporter::ExportToJson(const ModuleInfo& moduleInfo, const std::wstring&
                  << (blocksCompile ? L"true" : L"false")
                  << L", \"requiresExternalDeclarations\": "
                  << (blocksCompile ? L"true" : L"false") << L" },\n";
+            json << L"      \"nestedTypes\": [";
+            for (size_t i = 0; i < layout.nestedTypes.size(); ++i) {
+                if (i > 0) json << L", ";
+                const ClassInfo& nested = layout.nestedTypes[i];
+                const TypeLayoutModel nestedLayout = TypeLayoutModel::Build(
+                    nested, nullptr, false, false);
+                json << L"{ \"name\": \"" << EscapeJson(nested.name)
+                     << L"\", \"kind\": \""
+                     << (nested.isUnion ? L"union" : (nested.isStruct ? L"struct" : L"class"))
+                     << L"\", \"size\": " << nested.size
+                     << L", \"grade\": \"" << TypeLayoutModel::GradeName(nestedLayout.grade)
+                     << L"\" }";
+            }
+            json << L"],\n";
             json << L"      \"templateInstance\": { \"isInstance\": "
                  << (layout.templateInfo.isInstance ? L"true" : L"false")
                  << L", \"baseName\": \"" << EscapeJson(layout.templateInfo.baseName)
@@ -585,6 +600,20 @@ bool PDBExporter::ExportToJson(const ModuleInfo& moduleInfo, const std::wstring&
                             << (blocksCompile ? L"true" : L"false")
                             << L", \"requiresExternalDeclarations\": "
                             << (blocksCompile ? L"true" : L"false") << L" },\n";
+                typesByName << L"      \"nestedTypes\": [";
+                for (size_t i = 0; i < layout.nestedTypes.size(); ++i) {
+                    if (i > 0) typesByName << L", ";
+                    const ClassInfo& nested = layout.nestedTypes[i];
+                    const TypeLayoutModel nestedLayout = TypeLayoutModel::Build(
+                        nested, nullptr, false, false);
+                    typesByName << L"{ \"name\": \"" << EscapeJson(nested.name)
+                                << L"\", \"kind\": \""
+                                << (nested.isUnion ? L"union" : (nested.isStruct ? L"struct" : L"class"))
+                                << L"\", \"size\": " << nested.size
+                                << L", \"grade\": \"" << TypeLayoutModel::GradeName(nestedLayout.grade)
+                                << L"\" }";
+                }
+                typesByName << L"],\n";
                 typesByName << L"      \"templateInstance\": { \"isInstance\": "
                             << (layout.templateInfo.isInstance ? L"true" : L"false")
                             << L", \"baseName\": \"" << EscapeJson(layout.templateInfo.baseName)

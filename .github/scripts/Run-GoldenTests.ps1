@@ -479,6 +479,13 @@ if ($nestedMembers['inner'].type -ne 'GoldenNested::Inner' -or $nestedMembers['i
 if ($nestedMembers['pointer'].type -ne 'GoldenNested::Inner *' -or $nestedMembers['pointer'].offset -ne 8) {
     throw 'GoldenNested pointer must preserve its nested type spelling and offset 8.'
 }
+$nestedTypeEntries = @($nestedLayout.nestedTypes)
+if ($nestedTypeEntries.Count -lt 1) {
+    throw 'GoldenNested must expose its nested UDT in the structured layout model.'
+}
+if ($nestedTypeEntries[0].name -ne 'Inner' -or $nestedTypeEntries[0].kind -ne 'struct') {
+    throw "GoldenNested nested type must be reported as struct Inner, got '$($nestedTypeEntries[0].name)'."
+}
 
 $virtualBaseLayout = $typesByName['GoldenVirtualBase']
 if (-not $virtualBaseLayout) { throw 'JSON layout is missing GoldenVirtualBase.' }
@@ -867,6 +874,7 @@ Assert-Contains $formatJsonText '"unionGroup"' 'CLI json export schema must docu
 Assert-Contains $formatJsonText '"bitPosition", "bitSize"' 'CLI json export schema must document bitfield member metadata'
 Assert-Contains $formatJsonText '"templateInstance": ["isInstance", "baseName", "arguments"]' 'CLI json export schema must document template instance metadata'
 Assert-Contains $formatJsonText '"compileability": ["blocksCompile", "requiresExternalDeclarations"]' 'CLI json export schema must document compileability metadata'
+Assert-Contains $formatJsonText '"nestedType": ["name", "kind", "size", "grade"]' 'CLI json export schema must document nested-type metadata'
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['json'] -Raw -Encoding UTF8) '"enums"' 'CLI json export must include enum entries'
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['enums'] -Raw -Encoding UTF8) 'enum GoldenEnum' 'CLI enums export must include explicit enum declarations'
 $enumsFormatText = Get-Content -LiteralPath $formatOutputs['enums'] -Raw -Encoding UTF8
