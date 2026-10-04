@@ -78,9 +78,9 @@ are ignored instead of silently loading an outdated layout.
 | JSON | Automation, regression checks, and custom tooling. Uses schema `pdb-insight.layout/4`, emits both an ordered `types` array and a strict `typesByName` dictionary, includes a `schemaFields` descriptor for member/base/template/vtable metadata, and exposes `templateInstance` for instantiated template UDTs. |
 | Template / scripted | Sandboxed text templates with type filters, base/vtable/issue expansion, and custom naming rules. |
 | CSV / XML | Spreadsheet and symbol inventory workflows. CSV emits a `Union Group` column and XML emits `unionGroup`; both retain `isUnionMember` for flattened anonymous-union rows. |
-| IDL | COM-oriented interop stubs. |
-| Rust | `#[repr(C)]` layout inspection. |
-| C# | `[StructLayout]` layout inspection. |
+| IDL | COM-oriented interop stubs. Header and grade comments use the active language resources. |
+| Rust | `#[repr(C)]` layout inspection. Header and anonymous-union overlap comments use the active language resources. |
+| C# | `[StructLayout]` layout inspection. Header and anonymous-union overlap comments use the active language resources. |
 | ABI diff JSON | Detecting added, removed, shifted, or changed members and virtual functions. |
 
 ## ABI Diff Semantics
