@@ -112,11 +112,31 @@ void AppendLayoutMembers(std::wostringstream& ss,
                          const ExportSettings& settings,
                          bool forceAccessLabels,
                          LONG offsetBase,
-                         bool bodyIndentApplied = true);
+                        bool bodyIndentApplied = true);
+void AppendLayoutMembersAnnotated(
+    std::wostringstream& ss, const std::vector<TypeLayoutMember>& members,
+    NumberDisplayMode numberMode, int indentLevel, bool includeOffset,
+    AccessType defaultAccess, const ExportSettings& settings,
+    bool forceAccessLabels, LONG offsetBase, bool bodyIndentApplied,
+    std::vector<PDBHeaderGenerator::EmittedSpan>* spans);
+void AppendLayoutMemberDeclarationAnnotated(
+    std::wostringstream& ss, const TypeLayoutMember& member,
+    NumberDisplayMode numberMode, int indentLevel, bool includeOffset,
+    const ExportSettings& settings, int extraIndent,
+    std::vector<PDBHeaderGenerator::EmittedSpan>* spans);
 void AppendLayoutMemberDeclaration(std::wostringstream& ss, const TypeLayoutMember& member,
                                    NumberDisplayMode numberMode, int indentLevel,
                                    bool includeOffset, const ExportSettings& settings,
                                    int extraIndent = 0) {
+    AppendLayoutMemberDeclarationAnnotated(ss, member, numberMode, indentLevel,
+                                           includeOffset, settings, extraIndent,
+                                           nullptr);
+}
+void AppendLayoutMemberDeclarationAnnotated(
+    std::wostringstream& ss, const TypeLayoutMember& member,
+    NumberDisplayMode numberMode, int indentLevel, bool includeOffset,
+    const ExportSettings& settings, int extraIndent,
+    std::vector<PDBHeaderGenerator::EmittedSpan>* spans) {
     auto& lang = LanguageManager::GetInstance();
     const std::wstring indent((indentLevel + extraIndent) * 4, L' ');
     if (member.anonymousLayout && settings.expandAnonymousAggregates) {
@@ -158,10 +178,11 @@ void AppendLayoutMemberDeclaration(std::wostringstream& ss, const TypeLayoutMemb
             layoutChild.baseClassName.clear();
             nested.push_back(std::move(layoutChild));
         }
-        AppendLayoutMembers(ss, nested, numberMode, indentLevel + 1, includeOffset,
-                            defaultAccess, settings,
-                            !aggregate.isStruct && !aggregate.isUnion,
-                            member.offsetKnown ? member.offset : 0, true);
+        AppendLayoutMembersAnnotated(ss, nested, numberMode, indentLevel + 1,
+                                     includeOffset, defaultAccess, settings,
+                                     !aggregate.isStruct && !aggregate.isUnion,
+                                     member.offsetKnown ? member.offset : 0, true,
+                                     spans);
         ss << indent << L"};";
         if (includeOffset && member.offsetKnown) {
             ss << L" // " << PDBHeaderGenerator::FormatOffset(
@@ -185,8 +206,27 @@ void AppendLayoutMemberDeclaration(std::wostringstream& ss, const TypeLayoutMemb
 
     ss << indent;
     if (member.isStatic) ss << L"static ";
-    ss << PDBHeaderGenerator::RenderDeclaration(member.typeRef, member.name,
-                                                settings.annotateTemplateParameters);
+    if (spans) {
+        // Record the rendered type spelling where it was actually emitted,
+        // instead of re-finding it in the finished text.
+        const std::wstring renderedType = PDBHeaderGenerator::RenderDeclaration(
+            member.typeRef, L"", settings.annotateTemplateParameters);
+        const size_t declarationBegin = ss.str().size();
+        ss << PDBHeaderGenerator::RenderDeclaration(
+            member.typeRef, member.name, settings.annotateTemplateParameters);
+        if (!renderedType.empty()) {
+            const std::wstring window = ss.str().substr(declarationBegin);
+            const size_t typePos = window.find(renderedType);
+            if (typePos != std::wstring::npos) {
+                spans->push_back({ declarationBegin + typePos,
+                                   declarationBegin + typePos + renderedType.size(),
+                                   SyntaxKind::Type });
+            }
+        }
+    } else {
+        ss << PDBHeaderGenerator::RenderDeclaration(
+            member.typeRef, member.name, settings.annotateTemplateParameters);
+    }
     if (member.isBitfield && member.bitSize > 0) ss << L" : " << member.bitSize;
     ss << L";";
     if (includeOffset && !member.isStatic && member.offsetKnown) {
@@ -204,6 +244,20 @@ void AppendLayoutMembers(std::wostringstream& ss,
                          bool forceAccessLabels,
                          LONG offsetBase,
                          bool bodyIndentApplied) {
+    AppendLayoutMembersAnnotated(ss, members, numberMode, indentLevel,
+                                 includeOffset, defaultAccess, settings,
+                                 forceAccessLabels, offsetBase,
+                                 bodyIndentApplied, nullptr);
+}
+void AppendLayoutMembersAnnotated(std::wostringstream& ss,
+                         const std::vector<TypeLayoutMember>& members,
+                         NumberDisplayMode numberMode, int indentLevel,
+                         bool includeOffset, AccessType defaultAccess,
+                         const ExportSettings& settings,
+                         bool forceAccessLabels,
+                         LONG offsetBase,
+                         bool bodyIndentApplied,
+                         std::vector<PDBHeaderGenerator::EmittedSpan>* spans) {
     // Renderers that already advanced `indentLevel` past the opening brace of
     // an anonymous aggregate pass true here. Members then stay one level
     // shallower, matching the surrounding declaration instead of drifting one
@@ -239,8 +293,9 @@ void AppendLayoutMembers(std::wostringstream& ss,
                     adjusted.offset, offsetBase);
                 adjusted.offsetKnown = adjusted.offset >= 0;
             }
-            AppendLayoutMemberDeclaration(ss, adjusted, numberMode, memberIndentLevel + 1,
-                                          includeOffset, settings, 1);
+            AppendLayoutMemberDeclarationAnnotated(
+                ss, adjusted, numberMode, memberIndentLevel + 1, includeOffset,
+                settings, 1, spans);
         }
         ss << unionIndent << L"};\r\n";
     };
@@ -281,9 +336,9 @@ void AppendLayoutMembers(std::wostringstream& ss,
             AppendAccessLabel(ss, adjusted.access, memberIndentLevel);
             currentAccess = adjusted.access;
         }
-        AppendLayoutMemberDeclaration(ss, adjusted, numberMode, memberIndentLevel + 1,
-                                      includeOffset, settings,
-                                      0);
+        AppendLayoutMemberDeclarationAnnotated(
+            ss, adjusted, numberMode, memberIndentLevel + 1, includeOffset,
+            settings, 0, spans);
     }
     if (!activeBaseClass.empty()) {
         ss << std::wstring(memberIndentLevel * 4, L' ')
@@ -950,34 +1005,52 @@ void RecordSpan(std::vector<PDBHeaderGenerator::EmittedSpan>& spans,
     }
 }
 
-// Produce authoritative spans for a rendered declaration. The declaration
-// keyword and record name are known from the model, the base list names come
-// from baseClasses, and each member's line is located by its rendered type and
-// member name. Everything else (comments, literals, keywords) is left to the
-// lexical filler so this stays a small, model-anchored addition.
-void CollectDeclarationSpans(
-    const std::wstring& text, const std::wstring& recordName,
-    const std::vector<BaseClassInfo>& bases, const ClassInfo& type,
+}  // namespace
+
+namespace {
+// Render a record declaration while capturing member type ranges where they are
+// actually emitted. The class/struct/union keyword and record name are recorded
+// from the model directly, so no token is re-found in the finished text.
+std::wstring RenderAnnotatedRecord(
+    const ClassInfo& record, const ExportSettings& settings,
+    NumberDisplayMode numberMode, bool expandBaseClasses,
+    const ModuleInfo* moduleInfo,
     std::vector<PDBHeaderGenerator::EmittedSpan>& spans) {
-    RecordSpan(spans, text, recordName, SyntaxKind::Type);
-    for (const auto& base : bases) {
-        if (base.name.empty()) continue;
-        RecordSpan(spans, text, base.name, SyntaxKind::Type);
-    }
-    std::function<void(const ClassInfo&)> visitMembers = [&](const ClassInfo& current) {
-        for (const auto& member : current.members) {
-            const std::wstring rendered = PDBHeaderGenerator::RenderDeclaration(
-                member.typeRef, L"", false);
-            if (!rendered.empty()) {
-                RecordSpan(spans, text, rendered, SyntaxKind::Type);
+    std::wostringstream ss;
+    const std::wstring recordName = PDBHeaderGenerator::ProcessDeclarationName(
+        record.name, settings);
+    ss << (record.isUnion ? L"union " : (record.isStruct ? L"struct " : L"class "))
+       << recordName;
+    spans.push_back({ ss.str().size() - recordName.size(), ss.str().size(),
+                      SyntaxKind::Type });
+    if (!record.baseClasses.empty()) {
+        ss << L" : ";
+        for (size_t i = 0; i < record.baseClasses.size(); ++i) {
+            if (i > 0) ss << L", ";
+            const auto& base = record.baseClasses[i];
+            const std::wstring baseName = base.name;
+            ss << (base.inheritanceType == PDB_INHERITANCE_VIRTUAL
+                       ? L"virtual " : L"")
+               << PDBParser::AccessTypeToString(base.access) << L" ";
+            const size_t baseBegin = ss.str().size();
+            ss << baseName;
+            if (!baseName.empty()) {
+                spans.push_back({ baseBegin, baseBegin + baseName.size(),
+                                  SyntaxKind::Type });
             }
         }
-        for (const auto& nested : current.nestedTypes) {
-            RecordSpan(spans, text, nested.name, SyntaxKind::Type);
-            visitMembers(nested);
-        }
-    };
-    visitMembers(type);
+    }
+    ss << L"\r\n{\r\n";
+
+    const TypeLayoutModel layout = TypeLayoutModel::Build(
+        record, moduleInfo, expandBaseClasses, settings.idaCompatible);
+    // Rebase recorded member spans: they are captured relative to this stream.
+    AppendLayoutMembersAnnotated(
+        ss, layout.members, numberMode, 0, true,
+        record.isStruct || record.isUnion ? PDB_ACCESS_PUBLIC : PDB_ACCESS_PRIVATE,
+        settings, record.isStruct || record.isUnion, 0, true, &spans);
+    ss << L"};\r\n";
+    return ss.str();
 }
 }  // namespace
 
@@ -985,36 +1058,24 @@ std::wstring PDBHeaderGenerator::GenerateStructDeclarationAnnotated(
     const ClassInfo& structInfo, const ExportSettings& settings,
     NumberDisplayMode numberMode, bool expandBaseClasses,
     const ModuleInfo* moduleInfo, std::vector<EmittedSpan>& spans) {
-    const std::wstring text =
-        GenerateStructDeclaration(structInfo, settings, numberMode,
-                                  expandBaseClasses, moduleInfo);
-    CollectDeclarationSpans(text, ProcessDeclarationName(structInfo.name, settings),
-                            structInfo.baseClasses, structInfo, spans);
-    return text;
+    return RenderAnnotatedRecord(structInfo, settings, numberMode,
+                                 expandBaseClasses, moduleInfo, spans);
 }
 
 std::wstring PDBHeaderGenerator::GenerateClassDeclarationAnnotated(
     const ClassInfo& classInfo, const ExportSettings& settings,
     NumberDisplayMode numberMode, bool expandBaseClasses,
     const ModuleInfo* moduleInfo, std::vector<EmittedSpan>& spans) {
-    const std::wstring text =
-        GenerateClassDeclaration(classInfo, settings, numberMode,
-                                 expandBaseClasses, moduleInfo);
-    CollectDeclarationSpans(text, ProcessDeclarationName(classInfo.name, settings),
-                            classInfo.baseClasses, classInfo, spans);
-    return text;
+    return RenderAnnotatedRecord(classInfo, settings, numberMode,
+                                 expandBaseClasses, moduleInfo, spans);
 }
 
 std::wstring PDBHeaderGenerator::GenerateUnionDeclarationAnnotated(
     const ClassInfo& unionInfo, const ExportSettings& settings,
     NumberDisplayMode numberMode, bool expandBaseClasses,
     const ModuleInfo* moduleInfo, std::vector<EmittedSpan>& spans) {
-    const std::wstring text =
-        GenerateUnionDeclaration(unionInfo, settings, numberMode,
-                                 expandBaseClasses, moduleInfo);
-    CollectDeclarationSpans(text, ProcessDeclarationName(unionInfo.name, settings),
-                            unionInfo.baseClasses, unionInfo, spans);
-    return text;
+    return RenderAnnotatedRecord(unionInfo, settings, numberMode,
+                                 expandBaseClasses, moduleInfo, spans);
 }
 
 std::wstring PDBHeaderGenerator::RenderDeclaration(const TypeRef& type, const std::wstring& name,

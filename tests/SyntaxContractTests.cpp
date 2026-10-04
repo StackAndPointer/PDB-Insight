@@ -1,5 +1,6 @@
 #include "HeaderViewManager.h"
 #include "HeaderRenderPlan.h"
+#include "PDBHeaderGenerator.h"
 #include <algorithm>
 #include <iostream>
 #include <string>
@@ -179,6 +180,46 @@ int main() {
     if (!modelContains(L"DWORD", SyntaxKind::Type)) {
         std::wcerr << L"Model-derived spans must classify the underlying type as a type.\n";
         return 14;
+    }
+
+    // The annotated declaration generator must report the record name and every
+    // member type spelling where they were emitted, so the header view does not
+    // have to re-find them in the finished text.
+    ClassInfo annotated;
+    annotated.name = L"GoldenDerived";
+    annotated.isStruct = true;
+    MemberVariableInfo baseMember;
+    baseMember.name = L"baseA";
+    baseMember.typeRef.name = L"int";
+    annotated.members.push_back(baseMember);
+    MemberVariableInfo tailMember;
+    tailMember.name = L"derived";
+    tailMember.typeRef.name = L"long long";
+    annotated.members.push_back(tailMember);
+    ExportSettings annotatedSettings;
+    annotatedSettings.annotateTemplateParameters = false;
+    std::vector<PDBHeaderGenerator::EmittedSpan> annotatedSpans;
+    const std::wstring annotatedText =
+        PDBHeaderGenerator::GenerateStructDeclarationAnnotated(
+            annotated, annotatedSettings, NUMBER_HEX, false, nullptr,
+            annotatedSpans);
+    auto annotatedContains = [&](const std::wstring& text, SyntaxKind kind) {
+        for (const auto& span : annotatedSpans) {
+            if (span.kind != kind || span.end > annotatedText.size()) continue;
+            if (annotatedText.substr(span.begin, span.end - span.begin) == text) {
+                return true;
+            }
+        }
+        return false;
+    };
+    if (!annotatedContains(L"GoldenDerived", SyntaxKind::Type)) {
+        std::wcerr << L"Annotated generator must record the record name as a type.\n";
+        return 15;
+    }
+    if (!annotatedContains(L"int", SyntaxKind::Type) ||
+        !annotatedContains(L"long long", SyntaxKind::Type)) {
+        std::wcerr << L"Annotated generator must record member type spellings.\n";
+        return 16;
     }
 
     std::wcout << L"Syntax contract checks passed.\n";
