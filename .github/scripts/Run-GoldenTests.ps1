@@ -598,6 +598,10 @@ Assert-Contains (Get-Content -LiteralPath $formatOutputs['xml'] -Raw -Encoding U
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['json'] -Raw -Encoding UTF8) '"schema": "pdb-insight.layout/2"' 'CLI json export must use the layout schema'
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['json'] -Raw -Encoding UTF8) '"enums"' 'CLI json export must include enum entries'
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['enums'] -Raw -Encoding UTF8) 'enum GoldenEnum' 'CLI enums export must include explicit enum declarations'
+$enumsFormatText = Get-Content -LiteralPath $formatOutputs['enums'] -Raw -Encoding UTF8
+if ($enumsFormatText -notmatch 'Reconstruction grade:') {
+    throw 'Combined enums export must keep per-type reconstruction banners.'
+}
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['idl'] -Raw -Encoding UTF8) 'struct GoldenDerived' 'CLI idl export must include struct declarations'
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['rust'] -Raw -Encoding UTF8) '#[repr(C)]' 'CLI rust export must include repr(C) structs'
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['csharp'] -Raw -Encoding UTF8) '[StructLayout' 'CLI csharp export must include StructLayout attributes'

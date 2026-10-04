@@ -548,6 +548,9 @@ bool PDBHeaderGenerator::GenerateEnumsHeader(const ModuleInfo& moduleInfo,
             const std::wstring typeName = settings.flattenNamespaces
                 ? FlattenName(type.name) : EscapeForHeader(type.name);
             if (!exportedNames.insert(typeName).second) continue;
+            const TypeLayoutModel layout = TypeLayoutModel::Build(
+                type, &moduleInfo, expandBaseClasses, settings.idaCompatible);
+            file << BuildReconstructionBanner(layout);
             if (settings.idaCompatible) {
                 file << GeneratePureCStructDeclaration(type, settings, numberMode, &moduleInfo);
             } else if (type.isUnion) {
