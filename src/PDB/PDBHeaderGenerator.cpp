@@ -708,9 +708,9 @@ std::wstring PDBHeaderGenerator::GenerateClassDeclaration(
     if (!classInfo.baseClasses.empty()) ss << L" : " << BuildBaseList(classInfo, settings, true);
     ss << L"\r\n{\r\n";
 
-    if (expandBaseClasses && moduleInfo) {
+    if (moduleInfo) {
         const TypeLayoutModel layout = TypeLayoutModel::Build(
-            classInfo, moduleInfo, true, settings.idaCompatible);
+            classInfo, moduleInfo, expandBaseClasses, settings.idaCompatible);
         AppendLayoutMembers(ss, layout.members, numberMode, 0, true,
                             PDB_ACCESS_PRIVATE, settings, true, 0);
     } else {
@@ -730,9 +730,9 @@ std::wstring PDBHeaderGenerator::GenerateStructDeclaration(
     if (!structInfo.baseClasses.empty()) ss << L" : " << BuildBaseList(structInfo, settings, false);
     ss << L"\r\n{\r\n";
 
-    if (expandBaseClasses && moduleInfo) {
+    if (moduleInfo) {
         const TypeLayoutModel layout = TypeLayoutModel::Build(
-            structInfo, moduleInfo, true, settings.idaCompatible);
+            structInfo, moduleInfo, expandBaseClasses, settings.idaCompatible);
         AppendLayoutMembers(ss, layout.members, numberMode, 0, true,
                             PDB_ACCESS_PUBLIC, settings, false, 0);
     } else {
