@@ -21,7 +21,6 @@ void ShowHeaderView(HTREEITEM hItem)
     TreeView_GetItem(hTreeView, &tvi);
     DWORD param = (DWORD)tvi.lParam;
     std::vector<PDBHeaderGenerator::EmittedSpan> declarationSpans;
-    size_t declaredOffset = 0;
 
     if (param == 0)
     {
@@ -208,82 +207,15 @@ void ShowHeaderView(HTREEITEM hItem)
         }
 
         if (pClass) {
-            std::wostringstream ss;
-            
             ExportSettings settings = ConfigManager::GetInstance().GetExportSettings();
             settings.flattenNamespaces = false;
             settings.idaCompatible = false;
-
-            // Surface the same reconstruction grade and issue list that the
-            // exported header and JSON layout carry, so the in-app view does
-            // not silently disagree with what the user downloads.
-            const TypeLayoutModel previewLayout = TypeLayoutModel::Build(
-                *pClass, &g_moduleInfo, g_expandBaseClasses, false);
-            ss << T(L"comment_auto_generated_class", L"// Auto-generated class/struct definition") + L"\r\n";
-            ss << PDBHeaderGenerator::BuildReconstructionBanner(previewLayout);
-            
-            // Render the declaration separately so the authoritative token
-            // ranges can be rebased onto the final content string below.
-            std::vector<PDBHeaderGenerator::EmittedSpan> declarationSpans;
-            std::wstring declarationText;
-            if (pClass->isUnion) {
-                declarationText = PDBHeaderGenerator::GenerateUnionDeclaration(
-                    *pClass, settings, g_numberMode, g_expandBaseClasses,
-                    &g_moduleInfo);
-            } else if (pClass->isStruct) {
-                declarationText = PDBHeaderGenerator::GenerateStructDeclarationAnnotated(
-                    *pClass, settings, g_numberMode, g_expandBaseClasses,
-                    &g_moduleInfo, declarationSpans);
-            } else {
-                declarationText = PDBHeaderGenerator::GenerateClassDeclarationAnnotated(
-                    *pClass, settings, g_numberMode, g_expandBaseClasses,
-                    &g_moduleInfo, declarationSpans);
-            }
-            declaredOffset = ss.str().size();
-            ss << declarationText;
-            
-            if (!pClass->virtualFunctions.empty()) {
-                ss << L"\r\n" + T(L"comment_virtual_function_table", L"// Virtual Function Table:") + L"\r\n";
-                ss << T(L"comment_rule", L"//=======================================") + L"\r\n";
-                for (size_t i = 0; i < pClass->virtualFunctions.size(); ++i) {
-                    const auto& vfunc = pClass->virtualFunctions[i];
-                    ss << T(L"comment_vtable_slot_prefix", L"// [slot ") << vfunc.vtableIndex << L"] "
-                       << vfunc.returnType << L" " << vfunc.name << L"(";
-                    for (size_t j = 0; j < vfunc.parameters.size(); ++j) {
-                        if (j > 0) ss << L", ";
-                        ss << vfunc.parameters[j].type;
-                        if (!vfunc.parameters[j].name.empty()) {
-                            ss << L" " << vfunc.parameters[j].name;
-                        }
-                    }
-                    ss << L")";
-                    if (vfunc.rva != 0) {
-                        ss << L" " + T(L"comment_rva", L"// RVA: ") + L"0x" << std::hex << vfunc.rva;
-                    }
-                    if (vfunc.virtualAddress != 0) {
-                        if (vfunc.rva != 0) ss << L", ";
-                        ss << L" " + T(L"comment_va", L"VA: ") << L"0x" << std::hex << vfunc.virtualAddress;
-                    }
-                    ss << L"\r\n";
-                }
-                ss << T(L"comment_rule", L"//=======================================") + L"\r\n";
-            }
-            
-            ss << L"\r\n" + T(L"comment_additional_info", L"// Additional Information:") + L"\r\n";
-            ss << T(L"comment_size", L"// Size: ") << PDBHeaderGenerator::FormatNumber(pClass->size, g_numberMode) << T(L"comment_bytes", L" bytes") + L"\r\n";
-            ss << T(L"comment_member_count", L"// Member count: ") << pClass->members.size() << L"\r\n";
-            ss << T(L"comment_virtual_function_count", L"// Virtual function count: ") << pClass->virtualFunctions.size() << L"\r\n";
-            
-            if (!pClass->baseClasses.empty()) {
-                ss << T(L"comment_base_classes", L"// Base classes: ");
-                for (size_t i = 0; i < pClass->baseClasses.size(); ++i) {
-                    if (i > 0) ss << L", ";
-                    ss << pClass->baseClasses[i].name;
-                }
-                ss << L"\r\n";
-            }
-            
-            content = ss.str();
+            // The generator owns the full header-view document, including the
+            // virtual-function table and additional-information block, so
+            // every section shares one model-anchored span set.
+            content = PDBHeaderGenerator::GenerateClassHeaderViewDocument(
+                *pClass, settings, g_numberMode, g_expandBaseClasses,
+                &g_moduleInfo, declarationSpans);
         }
     }
     else if (TreeNodeParamHelper::IsEnumNode(param))
@@ -381,12 +313,11 @@ void ShowHeaderView(HTREEITEM hItem)
         }
         HeaderRenderPlan plan = BuildHeaderRenderPlan(content, knownTypeNames,
                                                       knownFunctionNames);
-        // Model-anchored declaration spans take precedence over re-lexing. The
-        // ranges were captured relative to the declaration text, so rebase them
-        // onto the assembled content before applying the plan.
+        // Model-anchored spans take precedence over re-lexing. For class-like
+        // records they cover the whole document (banner, declaration, vtable,
+        // info block) and are already relative to content.
         for (const auto& emitted : declarationSpans) {
-            plan.spans.push_back({ declaredOffset + emitted.begin,
-                                   declaredOffset + emitted.end, emitted.kind });
+            plan.spans.push_back({ emitted.begin, emitted.end, emitted.kind });
         }
         ApplyHeaderRenderPlan(hRichEdit, plan);
     }

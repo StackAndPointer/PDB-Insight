@@ -1078,6 +1078,189 @@ std::wstring PDBHeaderGenerator::GenerateUnionDeclarationAnnotated(
                                  expandBaseClasses, moduleInfo, spans);
 }
 
+namespace {
+// Records every whole-word occurrence of a model-known name as a span. Used for
+// the banner, virtual-function table, and additional-information block, where
+// the text mentions record/type/function names outside the declaration body.
+void RecordWholeWordOccurrences(const std::wstring& text,
+                                const std::wstring& token,
+                                SyntaxKind kind, size_t searchFrom,
+                                std::vector<PDBHeaderGenerator::EmittedSpan>& spans) {
+    if (token.empty()) return;
+    size_t pos = searchFrom;
+    while (true) {
+        size_t begin = 0;
+        size_t end = 0;
+        if (!FindWholeWord(text, token, pos, begin, end)) break;
+        spans.push_back({ begin, end, kind });
+        pos = end;
+    }
+}
+
+void RecordCommentLines(const std::wstring& text, size_t begin, size_t end,
+                        std::vector<PDBHeaderGenerator::EmittedSpan>& spans) {
+    size_t pos = begin;
+    while (pos < end) {
+        const size_t lineEnd = text.find(L'\n', pos);
+        const size_t stop = lineEnd == std::wstring::npos ? end
+                            : (std::min)(lineEnd + 1, end);
+        size_t content = pos;
+        while (content < stop && (text[content] == L' ' || text[content] == L'\t' ||
+                                  text[content] == L'\r' || text[content] == L'\n')) {
+            ++content;
+        }
+        if (content + 1 < stop && text[content] == L'/' && text[content + 1] == L'/') {
+            size_t commentEnd = stop;
+            while (commentEnd > content &&
+                   (text[commentEnd - 1] == L'\r' || text[commentEnd - 1] == L'\n')) {
+                --commentEnd;
+            }
+            spans.push_back({ content, commentEnd, SyntaxKind::Comment });
+        }
+        if (lineEnd == std::wstring::npos) break;
+        pos = lineEnd + 1;
+    }
+}
+}  // namespace
+
+std::wstring PDBHeaderGenerator::GenerateClassHeaderViewDocument(
+    const ClassInfo& classInfo, const ExportSettings& settings,
+    NumberDisplayMode numberMode, bool expandBaseClasses,
+    const ModuleInfo* moduleInfo, std::vector<EmittedSpan>& spans) {
+    auto& lang = LanguageManager::GetInstance();
+    std::wostringstream ss;
+
+    // Reconstruction banner. Comments are located from their emitted ranges;
+    // record, base, and function names inside them stay model-classified below.
+    const TypeLayoutModel layout = TypeLayoutModel::Build(
+        classInfo, moduleInfo, expandBaseClasses, settings.idaCompatible);
+    ss << lang.GetString(L"comment_auto_generated_class",
+                         L"// Auto-generated class/struct definition") << L"\r\n";
+    const size_t bannerBegin = ss.str().size();
+    ss << BuildReconstructionBanner(layout);
+    const size_t bannerEnd = ss.str().size();
+    RecordCommentLines(ss.str(), bannerBegin, bannerEnd, spans);
+
+    // Declaration body: model-anchored spans come from the annotated generator.
+    const size_t declarationBegin = ss.str().size();
+    std::wstring declarationText;
+    if (classInfo.isUnion) {
+        declarationText = GenerateUnionDeclarationAnnotated(
+            classInfo, settings, numberMode, expandBaseClasses, moduleInfo,
+            spans);
+    } else if (classInfo.isStruct) {
+        declarationText = GenerateStructDeclarationAnnotated(
+            classInfo, settings, numberMode, expandBaseClasses, moduleInfo,
+            spans);
+    } else {
+        declarationText = GenerateClassDeclarationAnnotated(
+            classInfo, settings, numberMode, expandBaseClasses, moduleInfo,
+            spans);
+    }
+    // Spans appended by the annotated generators are relative to the
+    // declaration text; rebase them onto the document stream.
+    if (declarationBegin != 0) {
+        for (auto& span : spans) {
+            if (span.begin >= declarationBegin) continue;
+            span.begin += declarationBegin;
+            span.end += declarationBegin;
+        }
+    }
+    ss << declarationText;
+
+    // Virtual-function table.
+    if (!classInfo.virtualFunctions.empty()) {
+        ss << L"\r\n"
+           << lang.GetString(L"comment_virtual_function_table",
+                             L"// Virtual Function Table:")
+           << L"\r\n";
+        ss << lang.GetString(L"comment_rule",
+                             L"//=======================================")
+           << L"\r\n";
+        for (size_t i = 0; i < classInfo.virtualFunctions.size(); ++i) {
+            const auto& vfunc = classInfo.virtualFunctions[i];
+            ss << lang.GetString(L"comment_vtable_slot_prefix", L"// [slot ")
+               << vfunc.vtableIndex << L"] ";
+            const std::wstring& returnType = vfunc.returnType;
+            const size_t lineBegin = ss.str().size();
+            ss << returnType << L" " << vfunc.name << L"(";
+            for (size_t j = 0; j < vfunc.parameters.size(); ++j) {
+                if (j > 0) ss << L", ";
+                const std::wstring& paramType = vfunc.parameters[j].type;
+                ss << paramType;
+                if (!vfunc.parameters[j].name.empty()) {
+                    ss << L" " << vfunc.parameters[j].name;
+                }
+            }
+            ss << L")";
+            if (vfunc.rva != 0) {
+                ss << L" " << lang.GetString(L"comment_rva", L"// RVA: ")
+                   << L"0x" << std::hex << vfunc.rva << std::dec;
+            }
+            if (vfunc.virtualAddress != 0) {
+                if (vfunc.rva != 0) ss << L", ";
+                ss << L" " << lang.GetString(L"comment_va", L"VA: ")
+                   << L"0x" << std::hex << vfunc.virtualAddress << std::dec;
+            }
+            ss << L"\r\n";
+            const size_t lineEnd = ss.str().size();
+            const std::wstring line = ss.str();
+            RecordWholeWordOccurrences(line, vfunc.name, SyntaxKind::Function,
+                                       lineBegin, spans);
+            if (!returnType.empty()) {
+                RecordWholeWordOccurrences(line, returnType, SyntaxKind::Type,
+                                           lineBegin, spans);
+            }
+            for (const auto& parameter : vfunc.parameters) {
+                if (!parameter.type.empty()) {
+                    RecordWholeWordOccurrences(line, parameter.type,
+                                               SyntaxKind::Type,
+                                               lineBegin, spans);
+                }
+            }
+        }
+        ss << lang.GetString(L"comment_rule",
+                             L"//=======================================")
+           << L"\r\n";
+    }
+
+    // Additional-information block.
+    const size_t infoBegin = ss.str().size();
+    ss << L"\r\n"
+       << lang.GetString(L"comment_additional_info", L"// Additional Information:")
+       << L"\r\n";
+    ss << lang.GetString(L"comment_size", L"// Size: ")
+       << FormatNumber(classInfo.size, numberMode)
+       << lang.GetString(L"comment_bytes", L" bytes") << L"\r\n";
+    ss << lang.GetString(L"comment_member_count", L"// Member count: ")
+       << classInfo.members.size() << L"\r\n";
+    ss << lang.GetString(L"comment_virtual_function_count",
+                         L"// Virtual function count: ")
+       << classInfo.virtualFunctions.size() << L"\r\n";
+    if (!classInfo.baseClasses.empty()) {
+        ss << lang.GetString(L"comment_base_classes", L"// Base classes: ");
+        for (size_t i = 0; i < classInfo.baseClasses.size(); ++i) {
+            if (i > 0) ss << L", ";
+            ss << classInfo.baseClasses[i].name;
+        }
+        ss << L"\r\n";
+    }
+    const size_t infoEnd = ss.str().size();
+    RecordCommentLines(ss.str(), infoBegin, infoEnd, spans);
+
+    // Mark the record name and base names wherever they appear in the
+    // banner/info commentary so the summary lines stay type-colored.
+    const std::wstring recordName = ProcessDeclarationName(classInfo.name, settings);
+    RecordWholeWordOccurrences(ss.str(), recordName, SyntaxKind::Type,
+                               infoBegin, spans);
+    for (const auto& base : classInfo.baseClasses) {
+        RecordWholeWordOccurrences(ss.str(), base.name, SyntaxKind::Type,
+                                   infoBegin, spans);
+    }
+
+    return ss.str();
+}
+
 std::wstring PDBHeaderGenerator::RenderDeclaration(const TypeRef& type, const std::wstring& name,
                                                    bool annotateUnresolved) {
     return RenderDeclarationImpl(type, name, annotateUnresolved);

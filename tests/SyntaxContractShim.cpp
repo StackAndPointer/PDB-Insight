@@ -2,6 +2,8 @@
 #include "FontManager.h"
 #include "LanguageManager.h"
 #include "PDBParser.h"
+#include <fstream>
+#include <map>
 
 ModuleInfo g_moduleInfo;
 bool g_pdbLoaded = false;
@@ -15,16 +17,50 @@ std::wstring FontManager::s_codeFontName;
 HFONT FontManager::GetCodeFont() { return nullptr; }
 int FontManager::GetDPI() { return 96; }
 
-// Minimal language stub: syntax contract tests exercise the generator's
-// annotation path, which reads localized comments. Returning the fallback keeps
-// the tests independent of resource files and the real language loader.
+namespace {
+// Loads the real i18n catalog so the generator's localized comments render the
+// same text the application shows. The syntax contract then fails if a key the
+// generator relies on is missing or renamed, which a fallback-only stub would
+// hide.
+std::map<std::wstring, std::wstring>& Catalog() {
+    static std::map<std::wstring, std::wstring> catalog = [] {
+        std::map<std::wstring, std::wstring> strings;
+        std::wifstream file("i18n/en-US.json");
+        if (!file.is_open()) return strings;
+        std::wstring content((std::istreambuf_iterator<wchar_t>(file)),
+                             std::istreambuf_iterator<wchar_t>());
+        size_t pos = 0;
+        while (pos < content.size()) {
+            pos = content.find(L'"', pos);
+            if (pos == std::wstring::npos) break;
+            const size_t keyStart = pos + 1;
+            pos = content.find(L'"', keyStart);
+            if (pos == std::wstring::npos) break;
+            const std::wstring key = content.substr(keyStart, pos - keyStart);
+            pos = content.find(L':', pos);
+            if (pos == std::wstring::npos) break;
+            pos = content.find(L'"', pos);
+            if (pos == std::wstring::npos) break;
+            const size_t valueStart = pos + 1;
+            pos = content.find(L'"', valueStart);
+            if (pos == std::wstring::npos) break;
+            strings[key] = content.substr(valueStart, pos - valueStart);
+            ++pos;
+        }
+        return strings;
+    }();
+    return catalog;
+}
+}  // namespace
+
 LanguageManager& LanguageManager::GetInstance() {
     static LanguageManager instance;
     return instance;
 }
 
-std::wstring LanguageManager::GetString(const std::wstring&, const std::wstring& defaultValue) {
-    return defaultValue;
+std::wstring LanguageManager::GetString(const std::wstring& key, const std::wstring& defaultValue) {
+    const auto it = Catalog().find(key);
+    return it != Catalog().end() ? it->second : defaultValue;
 }
 
 std::wstring PDBParser::AccessTypeToString(AccessType access) {

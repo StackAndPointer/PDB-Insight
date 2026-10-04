@@ -32,6 +32,19 @@ public:
         NumberDisplayMode numberMode, bool expandBaseClasses,
         const ModuleInfo* moduleInfo, std::vector<EmittedSpan>& spans);
 
+    // Render the full class/struct/union document the header view shows: the
+    // auto-generated banner, the graded declaration, the virtual-function
+    // table, and the additional-information block. Every token the generator
+    // knows the kind of (record name, base names, member types, function names,
+    // qualified spellings, comments, literals, keywords) is reported through
+    // `spans`, so the view colors the document from parsed data instead of
+    // re-lexing the assembled text. Positions are relative to the returned
+    // string.
+    static std::wstring GenerateClassHeaderViewDocument(
+        const ClassInfo& classInfo, const ExportSettings& settings,
+        NumberDisplayMode numberMode, bool expandBaseClasses,
+        const ModuleInfo* moduleInfo, std::vector<EmittedSpan>& spans);
+
     static bool WriteTextFileUtf8(const std::wstring& filePath, const std::wstring& content);
     static bool GenerateClassHeader(const ClassInfo& classInfo, const std::wstring& filePath, NumberDisplayMode numberMode = NUMBER_HEX, bool expandBaseClasses = false, const ModuleInfo* moduleInfo = nullptr);
     static bool GenerateAllHeaders(const ModuleInfo& moduleInfo, const std::wstring& directoryPath, NumberDisplayMode numberMode = NUMBER_HEX, bool expandBaseClasses = false);

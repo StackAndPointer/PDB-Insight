@@ -217,9 +217,50 @@ int main() {
         return 15;
     }
     if (!annotatedContains(L"int", SyntaxKind::Type) ||
-        !annotatedContains(L"long long", SyntaxKind::Type)) {
+       !annotatedContains(L"long long", SyntaxKind::Type)) {
         std::wcerr << L"Annotated generator must record member type spellings.\n";
         return 16;
+    }
+
+    // The full header-view document must emit spans for the virtual-function
+    // table (function name + types) and the additional-information block, so
+    // the view no longer needs to re-lex those sections.
+    ClassInfo documented = annotated;
+    VirtualFunctionInfo vfunc;
+    vfunc.name = L"update";
+    vfunc.returnType = L"void";
+    ParameterInfo vparam;
+    vparam.name = L"item";
+    vparam.type = L"GoldenDerived";
+    vfunc.parameters.push_back(vparam);
+    vfunc.vtableIndex = 0;
+    documented.virtualFunctions.push_back(vfunc);
+    std::vector<PDBHeaderGenerator::EmittedSpan> documentSpans;
+    const std::wstring documentText =
+        PDBHeaderGenerator::GenerateClassHeaderViewDocument(
+            documented, annotatedSettings, NUMBER_HEX, false, nullptr,
+            documentSpans);
+    auto documentContains = [&](const std::wstring& text, SyntaxKind kind) {
+        for (const auto& span : documentSpans) {
+            if (span.kind != kind || span.end > documentText.size()) continue;
+            if (documentText.substr(span.begin, span.end - span.begin) == text) {
+                return true;
+            }
+        }
+        return false;
+    };
+    if (!documentContains(L"update", SyntaxKind::Function)) {
+        std::wcerr << L"Header document must record vtable function names.\n";
+        return 17;
+    }
+    if (documentContains(L"void", SyntaxKind::Literal) &&
+        !documentContains(L"void", SyntaxKind::Type)) {
+        std::wcerr << L"Header document classified a return type as a literal.\n";
+        return 18;
+    }
+    if (!documentContains(L"// Additional Information:", SyntaxKind::Comment)) {
+        std::wcerr << L"Header document must classify info-block comments.\n";
+        return 19;
     }
 
     std::wcout << L"Syntax contract checks passed.\n";
