@@ -316,6 +316,15 @@ TypeLayoutModel TypeLayoutModel::Build(const ClassInfo& type,
             }
         } else if (expandBaseClasses) {
             for (const auto& base : current.baseClasses) {
+                // DIA reports offset 0 for virtual bases that actually live
+                // later in the object behind a vbptr. Expanding those members
+                // at offset 0 would fabricate a second copy of the base at the
+                // object start, so keep them out of the expanded member list
+                // and record why.
+                if (base.inheritanceType == PDB_INHERITANCE_VIRTUAL) {
+                    AddIssue(model.issues, L"virtual_base", base.name);
+                    continue;
+                }
                 const ClassInfo* baseType = FindClass(base.name, module);
                 if (!baseType) {
                     AddIssue(model.issues, L"external_base", base.name, true);

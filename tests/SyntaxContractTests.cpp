@@ -1,4 +1,8 @@
 #include "HeaderViewManager.h"
+#include "HeaderRenderPlan.h"
+#include "PDBHeaderGenerator.h"
+#include "LayoutDetailRows.h"
+#include <algorithm>
 #include <iostream>
 #include <string>
 
@@ -89,6 +93,297 @@ int main() {
         std::wcerr << L"Semantic function hints were not applied.\n";
         return 7;
     }
+
+    // Enum, function, and global hint collectors all live on the render-plan
+    // path now; exercise them so a missing collector cannot silently drop the
+    // semantic classification for non-class tree items.
+    EnumInfo enumInfo;
+    enumInfo.name = L"SexyColor";
+    enumInfo.underlyingType = L"DWORD";
+    enumInfo.values.push_back({ L"DRAWMODE_NORMAL", 0 });
+    enumInfo.values.push_back({ L"DRAWMODE_ADDITIVE", 1 });
+    std::vector<std::wstring> enumTypes;
+    std::vector<std::wstring> enumFunctions;
+    CollectEnumSyntaxHints(enumInfo, enumTypes, enumFunctions);
+    const auto enumSpans = BuildSyntaxSpansForTest(
+        L"enum SexyColor : DWORD\r\n{\r\n    DRAWMODE_NORMAL = 0x0,\r\n    DRAWMODE_ADDITIVE = 0x1\r\n};\r\n",
+        enumTypes, enumFunctions);
+    auto enumKind = [&](const std::wstring& text) -> SyntaxKind {
+        const std::wstring enumText = L"enum SexyColor : DWORD\r\n{\r\n    DRAWMODE_NORMAL = 0x0,\r\n    DRAWMODE_ADDITIVE = 0x1\r\n};\r\n";
+        for (const auto& span : enumSpans) {
+            if (span.end <= enumText.size() &&
+                enumText.substr(span.begin, span.end - span.begin) == text) {
+                return span.kind;
+            }
+        }
+        return SyntaxKind::Identifier;
+    };
+    if (enumKind(L"SexyColor") != SyntaxKind::Type ||
+        enumKind(L"DWORD") != SyntaxKind::Type) {
+        std::wcerr << L"Enum syntax hints were not applied.\n";
+        return 8;
+    }
+    if (enumKind(L"DRAWMODE_NORMAL") == SyntaxKind::Literal) {
+        std::wcerr << L"Enum value names must not be classified as literals.\n";
+        return 9;
+    }
+
+    FunctionInfo funcInfo;
+    funcInfo.name = L"update";
+    funcInfo.undecoratedName = L"update";
+    funcInfo.returnTypeRef.name = L"void";
+    ParameterInfo itemParam;
+    itemParam.typeRef.name = L"RenderItem";
+    funcInfo.parameters.push_back(itemParam);
+    std::vector<std::wstring> funcTypes;
+    std::vector<std::wstring> funcFunctions;
+    CollectFunctionSyntaxHints(funcInfo, funcTypes, funcFunctions);
+    if (std::find(funcTypes.begin(), funcTypes.end(), L"RenderItem") == funcTypes.end() ||
+        std::find(funcFunctions.begin(), funcFunctions.end(), L"update") == funcFunctions.end()) {
+        std::wcerr << L"Function syntax hints were not collected.\n";
+        return 10;
+    }
+
+    GlobalVariableInfo varInfo;
+    varInfo.name = L"g_item";
+    varInfo.typeRef.name = L"RenderItem";
+    std::vector<std::wstring> varTypes;
+    std::vector<std::wstring> varFunctions;
+    CollectGlobalSyntaxHints(varInfo, varTypes, varFunctions);
+    if (std::find(varTypes.begin(), varTypes.end(), L"RenderItem") == varTypes.end()) {
+        std::wcerr << L"Global variable syntax hints were not collected.\n";
+        return 11;
+    }
+
+    // Model-derived spans must be produced from the parsed record rather than
+    // by re-lexing the rendered text.
+    const std::wstring modelHeader =
+        L"enum SexyColor : DWORD\r\n"
+        L"{\r\n"
+        L"    DRAWMODE_NORMAL = 0x0\r\n"
+        L"};\r\n";
+    const auto modelSpans = BuildModelSyntaxSpans(modelHeader, enumInfo);
+    if (modelSpans.empty()) {
+        std::wcerr << L"Model-derived syntax spans were empty.\n";
+        return 12;
+    }
+    auto modelContains = [&](const std::wstring& text, SyntaxKind kind) {
+        for (const auto& span : modelSpans) {
+            if (span.kind != kind || span.end > modelHeader.size()) continue;
+            if (modelHeader.substr(span.begin, span.end - span.begin) == text) return true;
+        }
+        return false;
+    };
+    if (!modelContains(L"SexyColor", SyntaxKind::Type)) {
+        std::wcerr << L"Model-derived spans must classify the enum name as a type.\n";
+        return 13;
+    }
+    if (!modelContains(L"DWORD", SyntaxKind::Type)) {
+        std::wcerr << L"Model-derived spans must classify the underlying type as a type.\n";
+        return 14;
+    }
+
+    // The annotated declaration generator must report the record name and every
+    // member type spelling where they were emitted, so the header view does not
+    // have to re-find them in the finished text.
+    ClassInfo annotated;
+    annotated.name = L"GoldenDerived";
+    annotated.isStruct = true;
+    MemberVariableInfo baseMember;
+    baseMember.name = L"baseA";
+    baseMember.typeRef.name = L"int";
+    annotated.members.push_back(baseMember);
+    MemberVariableInfo tailMember;
+    tailMember.name = L"derived";
+    tailMember.typeRef.name = L"long long";
+    annotated.members.push_back(tailMember);
+    ExportSettings annotatedSettings;
+    annotatedSettings.annotateTemplateParameters = false;
+    std::vector<PDBHeaderGenerator::EmittedSpan> annotatedSpans;
+    const std::wstring annotatedText =
+        PDBHeaderGenerator::GenerateStructDeclarationAnnotated(
+            annotated, annotatedSettings, NUMBER_HEX, false, nullptr,
+            annotatedSpans);
+    auto annotatedContains = [&](const std::wstring& text, SyntaxKind kind) {
+        for (const auto& span : annotatedSpans) {
+            if (span.kind != kind || span.end > annotatedText.size()) continue;
+            if (annotatedText.substr(span.begin, span.end - span.begin) == text) {
+                return true;
+            }
+        }
+        return false;
+    };
+    if (!annotatedContains(L"GoldenDerived", SyntaxKind::Type)) {
+        std::wcerr << L"Annotated generator must record the record name as a type.\n";
+        return 15;
+    }
+    if (!annotatedContains(L"int", SyntaxKind::Type) ||
+       !annotatedContains(L"long long", SyntaxKind::Type)) {
+        std::wcerr << L"Annotated generator must record member type spellings.\n";
+        return 16;
+    }
+
+    // The full header-view document must emit spans for the virtual-function
+    // table (function name + types) and the additional-information block, so
+    // the view no longer needs to re-lex those sections.
+    ClassInfo documented = annotated;
+    VirtualFunctionInfo vfunc;
+    vfunc.name = L"update";
+    vfunc.returnType = L"void";
+    ParameterInfo vparam;
+    vparam.name = L"item";
+    vparam.type = L"GoldenDerived";
+    vfunc.parameters.push_back(vparam);
+    vfunc.vtableIndex = 0;
+    documented.virtualFunctions.push_back(vfunc);
+    std::vector<PDBHeaderGenerator::EmittedSpan> documentSpans;
+    const std::wstring documentText =
+        PDBHeaderGenerator::GenerateClassHeaderViewDocument(
+            documented, annotatedSettings, NUMBER_HEX, false, nullptr,
+            documentSpans);
+    auto documentContains = [&](const std::wstring& text, SyntaxKind kind) {
+        for (const auto& span : documentSpans) {
+            if (span.kind != kind || span.end > documentText.size()) continue;
+            if (documentText.substr(span.begin, span.end - span.begin) == text) {
+                return true;
+            }
+        }
+        return false;
+    };
+    if (!documentContains(L"update", SyntaxKind::Function)) {
+        std::wcerr << L"Header document must record vtable function names.\n";
+        return 17;
+    }
+    if (documentContains(L"void", SyntaxKind::Literal) &&
+        !documentContains(L"void", SyntaxKind::Type)) {
+        std::wcerr << L"Header document classified a return type as a literal.\n";
+        return 18;
+    }
+    if (!documentContains(L"// Additional Information:", SyntaxKind::Comment)) {
+        std::wcerr << L"Header document must classify info-block comments.\n";
+        return 19;
+    }
+
+    // The enum header-view document must classify the enum name, underlying
+    // type, and numeric values without a text pass.
+    EnumInfo enumDocInfo;
+    enumDocInfo.name = L"Mode2D";
+    enumDocInfo.underlyingType = L"std::uint8_t";
+    enumDocInfo.values.push_back({ L"Mode0", 0 });
+    enumDocInfo.values.push_back({ L"Mode2D", 2 });
+    ExportSettings enumDocSettings;
+    std::vector<PDBHeaderGenerator::EmittedSpan> enumDocSpans;
+    const std::wstring enumDocText =
+        PDBHeaderGenerator::GenerateEnumHeaderViewDocument(
+            enumDocInfo, enumDocSettings, NUMBER_HEX, enumDocSpans);
+    auto enumDocContains = [&](const std::wstring& text, SyntaxKind kind) {
+        for (const auto& span : enumDocSpans) {
+            if (span.kind != kind || span.end > enumDocText.size()) continue;
+            if (enumDocText.substr(span.begin, span.end - span.begin) == text) {
+                return true;
+            }
+        }
+        return false;
+    };
+    if (!enumDocContains(L"Mode2D", SyntaxKind::Type)) {
+        std::wcerr << L"Enum document must classify the enum name as a type.\n";
+        return 20;
+    }
+    if (!enumDocContains(L"std::uint8_t", SyntaxKind::Type)) {
+        std::wcerr << L"Enum document must classify the underlying type.\n";
+        return 21;
+    }
+    if (!enumDocContains(L"0x2", SyntaxKind::Literal)) {
+        std::wcerr << L"Enum document must classify numeric values as literals.\n";
+        return 22;
+    }
+
+    // The details table must be built from the same structured layout the
+    // header and JSON exports use. Pin the expanded base-class grouping so the
+    // list cannot silently diverge from them.
+    ClassInfo detailType;
+    detailType.name = L"GoldenDerived";
+    detailType.isStruct = true;
+    detailType.size = 12;
+    BaseClassInfo detailBaseClassA;
+    detailBaseClassA.name = L"GoldenBaseA";
+    detailBaseClassA.offset = 0;
+    detailBaseClassA.access = PDB_ACCESS_PUBLIC;
+    BaseClassInfo detailBaseClassB;
+    detailBaseClassB.name = L"GoldenBaseB";
+    detailBaseClassB.offset = 4;
+    detailBaseClassB.access = PDB_ACCESS_PUBLIC;
+    detailType.baseClasses.push_back(detailBaseClassA);
+    detailType.baseClasses.push_back(detailBaseClassB);
+    TypeLayoutMember detailBaseA;
+    detailBaseA.name = L"baseA";
+    detailBaseA.typeRef.name = L"int";
+    detailBaseA.offset = 0;
+    detailBaseA.offsetKnown = true;
+    detailBaseA.sizeKnown = true;
+    detailBaseA.size = 4;
+    detailBaseA.access = PDB_ACCESS_PUBLIC;
+    detailBaseA.fromBaseClass = true;
+    detailBaseA.baseClassName = L"GoldenBaseA";
+    TypeLayoutMember detailBaseB = detailBaseA;
+    detailBaseB.name = L"baseB";
+    detailBaseB.offset = 4;
+    detailBaseB.baseClassName = L"GoldenBaseB";
+    TypeLayoutMember detailDerived = detailBaseA;
+    detailDerived.name = L"derived";
+    detailDerived.offset = 8;
+    detailDerived.fromBaseClass = false;
+    detailDerived.baseClassName.clear();
+    TypeLayoutModel detailLayout;
+    detailLayout.typeName = detailType.name;
+    detailLayout.kind = L"struct";
+    detailLayout.size = detailType.size;
+    detailLayout.grade = ReconstructionGrade::Exact;
+    detailLayout.bases = detailType.baseClasses;
+    detailLayout.members = { detailBaseA, detailBaseB, detailDerived };
+    const std::vector<LayoutDetailRow> detailRows = BuildClassDetailRows(
+        detailType, detailLayout, NUMBER_HEX, true, false);
+    if (detailRows.empty() || detailRows[0].value != L"GoldenDerived") {
+        std::wcerr << L"Details rows must start with the type name.\n";
+        return 23;
+    }
+    int detailMemberRows = 0;
+    bool detailSawBaseAGroup = false;
+    bool detailSawBaseBGroup = false;
+    bool detailSawBaseAValue = false;
+    bool detailSawBaseBValue = false;
+    bool detailSawDerivedValue = false;
+    for (const auto& row : detailRows) {
+        if (row.name.find(L"GoldenBaseA") != std::wstring::npos) {
+            detailSawBaseAGroup = true;
+        }
+        if (row.name.find(L"GoldenBaseB") != std::wstring::npos) {
+            detailSawBaseBGroup = true;
+        }
+        if (row.name.find(L"baseA") != std::wstring::npos) {
+            detailSawBaseAValue = true;
+        }
+        if (row.name.find(L"baseB") != std::wstring::npos) {
+            detailSawBaseBValue = true;
+        }
+        if (row.name.find(L"derived") != std::wstring::npos) {
+            detailSawDerivedValue = true;
+        }
+        if (row.value.find(L"Offset:") != std::wstring::npos) ++detailMemberRows;
+    }
+    if (!detailSawBaseAValue || !detailSawBaseBValue || !detailSawDerivedValue) {
+        std::wcerr << L"Details rows must include expanded base and derived members.\n";
+        return 24;
+    }
+    if (detailMemberRows < 3) {
+        std::wcerr << L"Details rows must carry an offset for each expanded member.\n";
+        return 25;
+    }
+    if (!detailSawBaseAGroup || !detailSawBaseBGroup) {
+        std::wcerr << L"Details rows must group expanded members by base class.\n";
+        return 26;
+    }
+
     std::wcout << L"Syntax contract checks passed.\n";
     return 0;
 }

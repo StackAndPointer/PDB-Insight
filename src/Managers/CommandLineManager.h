@@ -16,6 +16,7 @@ struct CommandLineOptions {
     bool exportAll = false;
     bool listClasses = false;
     bool measureTiming = false;
+    bool lazyTypeInventory = false;
     bool showCacheStatus = false;
     std::wstring cachePath;
     bool useCache = true;

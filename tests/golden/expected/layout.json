@@ -145,6 +145,21 @@
       ]
     },
     {
+      "name": "GoldenPaddedDerived",
+      "kind": "struct",
+      "size": 24,
+      "grade": "exact",
+      "bases": [
+        { "name": "GoldenBaseA", "offset": 0, "access": "public" },
+        { "name": "GoldenPaddedBase", "offset": 8, "access": "public" }
+      ],
+      "members": [
+        { "name": "baseA", "type": "int", "offset": 0, "isBase": true },
+        { "name": "wide", "type": "double", "offset": 8, "isBase": true },
+        { "name": "tail", "type": "int", "offset": 16 }
+      ]
+    },
+    {
       "name": "GoldenTemplate<int>",
       "kind": "struct",
       "size": 16,

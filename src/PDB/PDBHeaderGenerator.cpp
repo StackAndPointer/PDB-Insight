@@ -7,6 +7,8 @@
 #include <map>
 #include <functional>
 #include <fstream>
+#include <functional>
+#include <windows.h>
 
 namespace {
 std::wstring RenderTypeQualifiers(const TypeRef& type) {
@@ -110,11 +112,31 @@ void AppendLayoutMembers(std::wostringstream& ss,
                          const ExportSettings& settings,
                          bool forceAccessLabels,
                          LONG offsetBase,
-                         bool bodyIndentApplied = true);
+                        bool bodyIndentApplied = true);
+void AppendLayoutMembersAnnotated(
+    std::wostringstream& ss, const std::vector<TypeLayoutMember>& members,
+    NumberDisplayMode numberMode, int indentLevel, bool includeOffset,
+    AccessType defaultAccess, const ExportSettings& settings,
+    bool forceAccessLabels, LONG offsetBase, bool bodyIndentApplied,
+    std::vector<PDBHeaderGenerator::EmittedSpan>* spans);
+void AppendLayoutMemberDeclarationAnnotated(
+    std::wostringstream& ss, const TypeLayoutMember& member,
+    NumberDisplayMode numberMode, int indentLevel, bool includeOffset,
+    const ExportSettings& settings, int extraIndent,
+    std::vector<PDBHeaderGenerator::EmittedSpan>* spans);
 void AppendLayoutMemberDeclaration(std::wostringstream& ss, const TypeLayoutMember& member,
                                    NumberDisplayMode numberMode, int indentLevel,
                                    bool includeOffset, const ExportSettings& settings,
                                    int extraIndent = 0) {
+    AppendLayoutMemberDeclarationAnnotated(ss, member, numberMode, indentLevel,
+                                           includeOffset, settings, extraIndent,
+                                           nullptr);
+}
+void AppendLayoutMemberDeclarationAnnotated(
+    std::wostringstream& ss, const TypeLayoutMember& member,
+    NumberDisplayMode numberMode, int indentLevel, bool includeOffset,
+    const ExportSettings& settings, int extraIndent,
+    std::vector<PDBHeaderGenerator::EmittedSpan>* spans) {
     auto& lang = LanguageManager::GetInstance();
     const std::wstring indent((indentLevel + extraIndent) * 4, L' ');
     if (member.anonymousLayout && settings.expandAnonymousAggregates) {
@@ -156,10 +178,11 @@ void AppendLayoutMemberDeclaration(std::wostringstream& ss, const TypeLayoutMemb
             layoutChild.baseClassName.clear();
             nested.push_back(std::move(layoutChild));
         }
-        AppendLayoutMembers(ss, nested, numberMode, indentLevel + 1, includeOffset,
-                            defaultAccess, settings,
-                            !aggregate.isStruct && !aggregate.isUnion,
-                            member.offsetKnown ? member.offset : 0, true);
+        AppendLayoutMembersAnnotated(ss, nested, numberMode, indentLevel + 1,
+                                     includeOffset, defaultAccess, settings,
+                                     !aggregate.isStruct && !aggregate.isUnion,
+                                     member.offsetKnown ? member.offset : 0, true,
+                                     spans);
         ss << indent << L"};";
         if (includeOffset && member.offsetKnown) {
             ss << L" // " << PDBHeaderGenerator::FormatOffset(
@@ -183,8 +206,27 @@ void AppendLayoutMemberDeclaration(std::wostringstream& ss, const TypeLayoutMemb
 
     ss << indent;
     if (member.isStatic) ss << L"static ";
-    ss << PDBHeaderGenerator::RenderDeclaration(member.typeRef, member.name,
-                                                settings.annotateTemplateParameters);
+    if (spans) {
+        // Record the rendered type spelling where it was actually emitted,
+        // instead of re-finding it in the finished text.
+        const std::wstring renderedType = PDBHeaderGenerator::RenderDeclaration(
+            member.typeRef, L"", settings.annotateTemplateParameters);
+        const size_t declarationBegin = ss.str().size();
+        ss << PDBHeaderGenerator::RenderDeclaration(
+            member.typeRef, member.name, settings.annotateTemplateParameters);
+        if (!renderedType.empty()) {
+            const std::wstring window = ss.str().substr(declarationBegin);
+            const size_t typePos = window.find(renderedType);
+            if (typePos != std::wstring::npos) {
+                spans->push_back({ declarationBegin + typePos,
+                                   declarationBegin + typePos + renderedType.size(),
+                                   SyntaxKind::Type });
+            }
+        }
+    } else {
+        ss << PDBHeaderGenerator::RenderDeclaration(
+            member.typeRef, member.name, settings.annotateTemplateParameters);
+    }
     if (member.isBitfield && member.bitSize > 0) ss << L" : " << member.bitSize;
     ss << L";";
     if (includeOffset && !member.isStatic && member.offsetKnown) {
@@ -202,6 +244,20 @@ void AppendLayoutMembers(std::wostringstream& ss,
                          bool forceAccessLabels,
                          LONG offsetBase,
                          bool bodyIndentApplied) {
+    AppendLayoutMembersAnnotated(ss, members, numberMode, indentLevel,
+                                 includeOffset, defaultAccess, settings,
+                                 forceAccessLabels, offsetBase,
+                                 bodyIndentApplied, nullptr);
+}
+void AppendLayoutMembersAnnotated(std::wostringstream& ss,
+                         const std::vector<TypeLayoutMember>& members,
+                         NumberDisplayMode numberMode, int indentLevel,
+                         bool includeOffset, AccessType defaultAccess,
+                         const ExportSettings& settings,
+                         bool forceAccessLabels,
+                         LONG offsetBase,
+                         bool bodyIndentApplied,
+                         std::vector<PDBHeaderGenerator::EmittedSpan>* spans) {
     // Renderers that already advanced `indentLevel` past the opening brace of
     // an anonymous aggregate pass true here. Members then stay one level
     // shallower, matching the surrounding declaration instead of drifting one
@@ -237,8 +293,9 @@ void AppendLayoutMembers(std::wostringstream& ss,
                     adjusted.offset, offsetBase);
                 adjusted.offsetKnown = adjusted.offset >= 0;
             }
-            AppendLayoutMemberDeclaration(ss, adjusted, numberMode, memberIndentLevel + 1,
-                                          includeOffset, settings, 1);
+            AppendLayoutMemberDeclarationAnnotated(
+                ss, adjusted, numberMode, memberIndentLevel + 1, includeOffset,
+                settings, 1, spans);
         }
         ss << unionIndent << L"};\r\n";
     };
@@ -279,9 +336,9 @@ void AppendLayoutMembers(std::wostringstream& ss,
             AppendAccessLabel(ss, adjusted.access, memberIndentLevel);
             currentAccess = adjusted.access;
         }
-        AppendLayoutMemberDeclaration(ss, adjusted, numberMode, memberIndentLevel + 1,
-                                      includeOffset, settings,
-                                      0);
+        AppendLayoutMemberDeclarationAnnotated(
+            ss, adjusted, numberMode, memberIndentLevel + 1, includeOffset,
+            settings, 0, spans);
     }
     if (!activeBaseClass.empty()) {
         ss << std::wstring(memberIndentLevel * 4, L' ')
@@ -677,6 +734,10 @@ bool PDBHeaderGenerator::GenerateExplicitEnumsHeader(
 bool PDBHeaderGenerator::WriteTextFileUtf8(const std::wstring& filePath,
                                            const std::wstring& content) {
     if (filePath.empty()) return false;
+    std::wstring logicalPath = filePath;
+    for (auto& ch : logicalPath) {
+        if (ch == L'/') ch = L'\\';
+    }
     const int required = WideCharToMultiByte(CP_UTF8, 0, content.c_str(),
                                              static_cast<int>(content.size()),
                                              nullptr, 0, nullptr, nullptr);
@@ -685,10 +746,33 @@ bool PDBHeaderGenerator::WriteTextFileUtf8(const std::wstring& filePath,
     WideCharToMultiByte(CP_UTF8, 0, content.c_str(),
                         static_cast<int>(content.size()),
                         bytes.data(), required, nullptr, nullptr);
-    std::ofstream out(filePath, std::ios::binary | std::ios::trunc);
-    if (!out.is_open()) return false;
-    out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-    return out.good();
+
+    // Write to a sibling temp file and swap it into place so concurrent
+    // readers (including CLI-driven golden tests and a GUI that refreshes on a
+    // worker thread) never observe a half-written header.
+    // Keep the temp suffix out of the final component the callers scan for.
+    // The golden suite looks for "*.h"; a transient "*.h.tmp<pid>-<ticks>"
+    // name still matches "GoldenTemplate*" and produced intermittent read
+    // races while the rename was in flight.
+    const std::wstring tempPath = logicalPath + L".tmp-" +
+        std::to_wstring(GetCurrentProcessId()) + L"-" +
+        std::to_wstring(GetTickCount64());
+    {
+        std::ofstream out(tempPath, std::ios::binary | std::ios::trunc);
+        if (!out.is_open()) return false;
+        out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        if (!out.good()) {
+            out.close();
+            DeleteFileW(tempPath.c_str());
+            return false;
+        }
+    }
+    if (!MoveFileExW(tempPath.c_str(), logicalPath.c_str(),
+                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        DeleteFileW(tempPath.c_str());
+        return false;
+    }
+    return true;
 }
 
 std::wstring PDBHeaderGenerator::FormatNumber(ULONGLONG value, NumberDisplayMode mode) {
@@ -885,6 +969,298 @@ std::wstring PDBHeaderGenerator::RenderDeclaration(const TypeRef& type, const st
     return RenderDeclarationImpl(type, name, false);
 }
 
+namespace {
+// Locate a whole-word occurrence of `token` inside `text` starting at `from`,
+// returning the range or end() when absent. Used to record the range of a
+// token the caller already knows the kind of, without re-classifying text.
+bool FindWholeWord(const std::wstring& text, const std::wstring& token,
+                   size_t from, size_t& begin, size_t& end) {
+    if (token.empty()) return false;
+    auto isIdent = [](wchar_t c) {
+        return (c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') ||
+               (c >= L'0' && c <= L'9') || c == L'_';
+    };
+    size_t pos = text.find(token, from);
+    while (pos != std::wstring::npos) {
+        const size_t stop = pos + token.size();
+        const bool left = pos == 0 || !isIdent(text[pos - 1]);
+        const bool right = stop >= text.size() || !isIdent(text[stop]);
+        if (left && right) {
+            begin = pos;
+            end = stop;
+            return true;
+        }
+        pos = text.find(token, pos + 1);
+    }
+    return false;
+}
+
+void RecordSpan(std::vector<PDBHeaderGenerator::EmittedSpan>& spans,
+                const std::wstring& text, const std::wstring& token,
+                SyntaxKind kind, size_t searchFrom = 0) {
+    size_t begin = 0;
+    size_t end = 0;
+    if (FindWholeWord(text, token, searchFrom, begin, end)) {
+        spans.push_back({ begin, end, kind });
+    }
+}
+
+}  // namespace
+
+namespace {
+// Render a record declaration while capturing member type ranges where they are
+// actually emitted. The class/struct/union keyword and record name are recorded
+// from the model directly, so no token is re-found in the finished text.
+std::wstring RenderAnnotatedRecord(
+    const ClassInfo& record, const ExportSettings& settings,
+    NumberDisplayMode numberMode, bool expandBaseClasses,
+    const ModuleInfo* moduleInfo,
+    std::vector<PDBHeaderGenerator::EmittedSpan>& spans) {
+    std::wostringstream ss;
+    const std::wstring recordName = PDBHeaderGenerator::ProcessDeclarationName(
+        record.name, settings);
+    ss << (record.isUnion ? L"union " : (record.isStruct ? L"struct " : L"class "))
+       << recordName;
+    spans.push_back({ ss.str().size() - recordName.size(), ss.str().size(),
+                      SyntaxKind::Type });
+    if (!record.baseClasses.empty()) {
+        ss << L" : ";
+        for (size_t i = 0; i < record.baseClasses.size(); ++i) {
+            if (i > 0) ss << L", ";
+            const auto& base = record.baseClasses[i];
+            const std::wstring baseName = base.name;
+            ss << (base.inheritanceType == PDB_INHERITANCE_VIRTUAL
+                       ? L"virtual " : L"")
+               << PDBParser::AccessTypeToString(base.access) << L" ";
+            const size_t baseBegin = ss.str().size();
+            ss << baseName;
+            if (!baseName.empty()) {
+                spans.push_back({ baseBegin, baseBegin + baseName.size(),
+                                  SyntaxKind::Type });
+            }
+        }
+    }
+    ss << L"\r\n{\r\n";
+
+    const TypeLayoutModel layout = TypeLayoutModel::Build(
+        record, moduleInfo, expandBaseClasses, settings.idaCompatible);
+    // Rebase recorded member spans: they are captured relative to this stream.
+    AppendLayoutMembersAnnotated(
+        ss, layout.members, numberMode, 0, true,
+        record.isStruct || record.isUnion ? PDB_ACCESS_PUBLIC : PDB_ACCESS_PRIVATE,
+        settings, record.isStruct || record.isUnion, 0, true, &spans);
+    ss << L"};\r\n";
+    return ss.str();
+}
+}  // namespace
+
+std::wstring PDBHeaderGenerator::GenerateStructDeclarationAnnotated(
+    const ClassInfo& structInfo, const ExportSettings& settings,
+    NumberDisplayMode numberMode, bool expandBaseClasses,
+    const ModuleInfo* moduleInfo, std::vector<EmittedSpan>& spans) {
+    return RenderAnnotatedRecord(structInfo, settings, numberMode,
+                                 expandBaseClasses, moduleInfo, spans);
+}
+
+std::wstring PDBHeaderGenerator::GenerateClassDeclarationAnnotated(
+    const ClassInfo& classInfo, const ExportSettings& settings,
+    NumberDisplayMode numberMode, bool expandBaseClasses,
+    const ModuleInfo* moduleInfo, std::vector<EmittedSpan>& spans) {
+    return RenderAnnotatedRecord(classInfo, settings, numberMode,
+                                 expandBaseClasses, moduleInfo, spans);
+}
+
+std::wstring PDBHeaderGenerator::GenerateUnionDeclarationAnnotated(
+    const ClassInfo& unionInfo, const ExportSettings& settings,
+    NumberDisplayMode numberMode, bool expandBaseClasses,
+    const ModuleInfo* moduleInfo, std::vector<EmittedSpan>& spans) {
+    return RenderAnnotatedRecord(unionInfo, settings, numberMode,
+                                 expandBaseClasses, moduleInfo, spans);
+}
+
+namespace {
+// Records every whole-word occurrence of a model-known name as a span. Used for
+// the banner, virtual-function table, and additional-information block, where
+// the text mentions record/type/function names outside the declaration body.
+void RecordWholeWordOccurrences(const std::wstring& text,
+                                const std::wstring& token,
+                                SyntaxKind kind, size_t searchFrom,
+                                std::vector<PDBHeaderGenerator::EmittedSpan>& spans) {
+    if (token.empty()) return;
+    size_t pos = searchFrom;
+    while (true) {
+        size_t begin = 0;
+        size_t end = 0;
+        if (!FindWholeWord(text, token, pos, begin, end)) break;
+        spans.push_back({ begin, end, kind });
+        pos = end;
+    }
+}
+
+void RecordCommentLines(const std::wstring& text, size_t begin, size_t end,
+                        std::vector<PDBHeaderGenerator::EmittedSpan>& spans) {
+    size_t pos = begin;
+    while (pos < end) {
+        const size_t lineEnd = text.find(L'\n', pos);
+        const size_t stop = lineEnd == std::wstring::npos ? end
+                            : (std::min)(lineEnd + 1, end);
+        size_t content = pos;
+        while (content < stop && (text[content] == L' ' || text[content] == L'\t' ||
+                                  text[content] == L'\r' || text[content] == L'\n')) {
+            ++content;
+        }
+        if (content + 1 < stop && text[content] == L'/' && text[content + 1] == L'/') {
+            size_t commentEnd = stop;
+            while (commentEnd > content &&
+                   (text[commentEnd - 1] == L'\r' || text[commentEnd - 1] == L'\n')) {
+                --commentEnd;
+            }
+            spans.push_back({ content, commentEnd, SyntaxKind::Comment });
+        }
+        if (lineEnd == std::wstring::npos) break;
+        pos = lineEnd + 1;
+    }
+}
+}  // namespace
+
+std::wstring PDBHeaderGenerator::GenerateClassHeaderViewDocument(
+    const ClassInfo& classInfo, const ExportSettings& settings,
+    NumberDisplayMode numberMode, bool expandBaseClasses,
+    const ModuleInfo* moduleInfo, std::vector<EmittedSpan>& spans) {
+    auto& lang = LanguageManager::GetInstance();
+    std::wostringstream ss;
+
+    // Reconstruction banner. Comments are located from their emitted ranges;
+    // record, base, and function names inside them stay model-classified below.
+    const TypeLayoutModel layout = TypeLayoutModel::Build(
+        classInfo, moduleInfo, expandBaseClasses, settings.idaCompatible);
+    ss << lang.GetString(L"comment_auto_generated_class",
+                         L"// Auto-generated class/struct definition") << L"\r\n";
+    const size_t bannerBegin = ss.str().size();
+    ss << BuildReconstructionBanner(layout);
+    const size_t bannerEnd = ss.str().size();
+    RecordCommentLines(ss.str(), bannerBegin, bannerEnd, spans);
+
+    // Declaration body: model-anchored spans come from the annotated generator.
+    const size_t declarationBegin = ss.str().size();
+    std::wstring declarationText;
+    if (classInfo.isUnion) {
+        declarationText = GenerateUnionDeclarationAnnotated(
+            classInfo, settings, numberMode, expandBaseClasses, moduleInfo,
+            spans);
+    } else if (classInfo.isStruct) {
+        declarationText = GenerateStructDeclarationAnnotated(
+            classInfo, settings, numberMode, expandBaseClasses, moduleInfo,
+            spans);
+    } else {
+        declarationText = GenerateClassDeclarationAnnotated(
+            classInfo, settings, numberMode, expandBaseClasses, moduleInfo,
+            spans);
+    }
+    // Spans appended by the annotated generators are relative to the
+    // declaration text; rebase them onto the document stream.
+    if (declarationBegin != 0) {
+        for (auto& span : spans) {
+            if (span.begin >= declarationBegin) continue;
+            span.begin += declarationBegin;
+            span.end += declarationBegin;
+        }
+    }
+    ss << declarationText;
+
+    // Virtual-function table.
+    if (!classInfo.virtualFunctions.empty()) {
+        ss << L"\r\n"
+           << lang.GetString(L"comment_virtual_function_table",
+                             L"// Virtual Function Table:")
+           << L"\r\n";
+        ss << lang.GetString(L"comment_rule",
+                             L"//=======================================")
+           << L"\r\n";
+        for (size_t i = 0; i < classInfo.virtualFunctions.size(); ++i) {
+            const auto& vfunc = classInfo.virtualFunctions[i];
+            ss << lang.GetString(L"comment_vtable_slot_prefix", L"// [slot ")
+               << vfunc.vtableIndex << L"] ";
+            const std::wstring& returnType = vfunc.returnType;
+            const size_t lineBegin = ss.str().size();
+            ss << returnType << L" " << vfunc.name << L"(";
+            for (size_t j = 0; j < vfunc.parameters.size(); ++j) {
+                if (j > 0) ss << L", ";
+                const std::wstring& paramType = vfunc.parameters[j].type;
+                ss << paramType;
+                if (!vfunc.parameters[j].name.empty()) {
+                    ss << L" " << vfunc.parameters[j].name;
+                }
+            }
+            ss << L")";
+            if (vfunc.rva != 0) {
+                ss << L" " << lang.GetString(L"comment_rva", L"// RVA: ")
+                   << L"0x" << std::hex << vfunc.rva << std::dec;
+            }
+            if (vfunc.virtualAddress != 0) {
+                if (vfunc.rva != 0) ss << L", ";
+                ss << L" " << lang.GetString(L"comment_va", L"VA: ")
+                   << L"0x" << std::hex << vfunc.virtualAddress << std::dec;
+            }
+            ss << L"\r\n";
+            const size_t lineEnd = ss.str().size();
+            const std::wstring line = ss.str();
+            RecordWholeWordOccurrences(line, vfunc.name, SyntaxKind::Function,
+                                       lineBegin, spans);
+            if (!returnType.empty()) {
+                RecordWholeWordOccurrences(line, returnType, SyntaxKind::Type,
+                                           lineBegin, spans);
+            }
+            for (const auto& parameter : vfunc.parameters) {
+                if (!parameter.type.empty()) {
+                    RecordWholeWordOccurrences(line, parameter.type,
+                                               SyntaxKind::Type,
+                                               lineBegin, spans);
+                }
+            }
+        }
+        ss << lang.GetString(L"comment_rule",
+                             L"//=======================================")
+           << L"\r\n";
+    }
+
+    // Additional-information block.
+    const size_t infoBegin = ss.str().size();
+    ss << L"\r\n"
+       << lang.GetString(L"comment_additional_info", L"// Additional Information:")
+       << L"\r\n";
+    ss << lang.GetString(L"comment_size", L"// Size: ")
+       << FormatNumber(classInfo.size, numberMode)
+       << lang.GetString(L"comment_bytes", L" bytes") << L"\r\n";
+    ss << lang.GetString(L"comment_member_count", L"// Member count: ")
+       << classInfo.members.size() << L"\r\n";
+    ss << lang.GetString(L"comment_virtual_function_count",
+                         L"// Virtual function count: ")
+       << classInfo.virtualFunctions.size() << L"\r\n";
+    if (!classInfo.baseClasses.empty()) {
+        ss << lang.GetString(L"comment_base_classes", L"// Base classes: ");
+        for (size_t i = 0; i < classInfo.baseClasses.size(); ++i) {
+            if (i > 0) ss << L", ";
+            ss << classInfo.baseClasses[i].name;
+        }
+        ss << L"\r\n";
+    }
+    const size_t infoEnd = ss.str().size();
+    RecordCommentLines(ss.str(), infoBegin, infoEnd, spans);
+
+    // Mark the record name and base names wherever they appear in the
+    // banner/info commentary so the summary lines stay type-colored.
+    const std::wstring recordName = ProcessDeclarationName(classInfo.name, settings);
+    RecordWholeWordOccurrences(ss.str(), recordName, SyntaxKind::Type,
+                               infoBegin, spans);
+    for (const auto& base : classInfo.baseClasses) {
+        RecordWholeWordOccurrences(ss.str(), base.name, SyntaxKind::Type,
+                                   infoBegin, spans);
+    }
+
+    return ss.str();
+}
+
 std::wstring PDBHeaderGenerator::RenderDeclaration(const TypeRef& type, const std::wstring& name,
                                                    bool annotateUnresolved) {
     return RenderDeclarationImpl(type, name, annotateUnresolved);
@@ -951,5 +1327,213 @@ std::wstring PDBHeaderGenerator::GenerateEnumDeclaration(const EnumInfo& enumInf
         ss << L"\r\n";
     }
     ss << L"};\r\n";
+    return ss.str();
+}
+
+namespace {
+// Collect the type name spellings a TypeRef contributes, including template
+// base names and the scoped tail, so the function/global views can classify
+// each one where it is emitted.
+void CollectTypeRefNames(const TypeRef& type, std::vector<std::wstring>& names) {
+    if (!type.name.empty()) {
+        names.push_back(type.name);
+        const size_t templatePos = type.name.find(L'<');
+        if (templatePos != std::wstring::npos && templatePos > 0) {
+            names.push_back(type.name.substr(0, templatePos));
+        }
+        const size_t scopePos = type.name.rfind(L"::");
+        if (scopePos != std::wstring::npos && scopePos + 2 < type.name.size()) {
+            names.push_back(type.name.substr(scopePos + 2));
+        }
+    }
+    if (type.child) CollectTypeRefNames(*type.child, names);
+    for (const auto& parameter : type.functionParameters) {
+        CollectTypeRefNames(parameter, names);
+    }
+}
+}  // namespace
+
+std::wstring PDBHeaderGenerator::GenerateEnumHeaderViewDocument(
+    const EnumInfo& enumInfo, const ExportSettings& settings,
+    NumberDisplayMode numberMode, std::vector<EmittedSpan>& spans) {
+    auto& lang = LanguageManager::GetInstance();
+    std::wostringstream ss;
+    ss << lang.GetString(L"comment_auto_generated_enum",
+                         L"// Auto-generated enum definition")
+       << L"\r\n\r\n";
+
+    const EnumLayoutModel enumLayout = TypeLayoutModel::BuildEnum(enumInfo);
+    const size_t gradeBegin = ss.str().size();
+    ss << lang.GetString(L"comment_reconstruction_grade",
+                         L"// Reconstruction grade: ")
+       << TypeLayoutModel::GradeName(enumLayout.grade) << L"\r\n";
+    if (!enumLayout.issues.empty()) {
+        ss << lang.GetString(L"comment_reconstruction_notes",
+                             L"// Reconstruction notes:")
+           << L"\r\n";
+        for (const auto& issue : enumLayout.issues) {
+            const std::wstring label = lang.GetString(
+                std::wstring(L"comment_issue_") + issue.code, issue.code);
+            ss << L"// - " << label;
+            if (!issue.detail.empty()) ss << L": " << issue.detail;
+            ss << L"\r\n";
+        }
+    }
+    ss << L"\r\n";
+    RecordCommentLines(ss.str(), gradeBegin, ss.str().size(), spans);
+
+    const std::wstring enumName = settings.flattenNamespaces
+        ? FlattenName(enumInfo.name) : enumInfo.name;
+    ss << L"enum ";
+    const size_t enumNameBegin = ss.str().size();
+    ss << enumName;
+    if (!enumName.empty()) {
+        spans.push_back({ enumNameBegin, enumNameBegin + enumName.size(),
+                          SyntaxKind::Type });
+    }
+    if (!enumInfo.underlyingType.empty()) {
+        ss << L" : ";
+        const size_t underlyingBegin = ss.str().size();
+        ss << enumInfo.underlyingType;
+        spans.push_back({ underlyingBegin,
+                          underlyingBegin + enumInfo.underlyingType.size(),
+                          SyntaxKind::Type });
+    }
+    ss << L"\r\n{\r\n";
+    for (size_t i = 0; i < enumInfo.values.size(); ++i) {
+        ss << L"    ";
+        const size_t valueBegin = ss.str().size();
+        ss << enumInfo.values[i].name;
+        if (!enumInfo.values[i].name.empty()) {
+            spans.push_back({ valueBegin,
+                              valueBegin + enumInfo.values[i].name.size(),
+                              SyntaxKind::Identifier });
+        }
+        ss << L" = ";
+        const size_t literalBegin = ss.str().size();
+        const std::wstring literal = FormatNumber(
+            static_cast<ULONGLONG>(enumInfo.values[i].value), numberMode);
+        ss << literal;
+        spans.push_back({ literalBegin, literalBegin + literal.size(),
+                          SyntaxKind::Literal });
+        if (i + 1 < enumInfo.values.size()) ss << L",";
+        ss << L"\r\n";
+    }
+    ss << L"};\r\n";
+
+    const size_t infoBegin = ss.str().size();
+    ss << L"\r\n"
+       << lang.GetString(L"comment_additional_info", L"// Additional Information:")
+       << L"\r\n";
+    ss << lang.GetString(L"comment_underlying_type", L"// Underlying type: ")
+       << (enumInfo.underlyingType.empty() ? L"int" : enumInfo.underlyingType)
+       << L"\r\n";
+    ss << lang.GetString(L"comment_value_count", L"// Value count: ")
+       << enumInfo.values.size() << L"\r\n";
+    RecordCommentLines(ss.str(), infoBegin, ss.str().size(), spans);
+    return ss.str();
+}
+
+std::wstring PDBHeaderGenerator::GenerateFunctionHeaderViewDocument(
+    const FunctionInfo& func, NumberDisplayMode numberMode,
+    std::vector<EmittedSpan>& spans) {
+    (void)numberMode;
+    auto& lang = LanguageManager::GetInstance();
+    std::wostringstream ss;
+    ss << lang.GetString(L"comment_function_decl", L"// Function Declaration")
+       << L"\r\n\r\n";
+    const size_t signatureBegin = ss.str().size();
+    ss << PDBParser::GenerateFunctionSignature(func) << L";\r\n\r\n";
+    const std::wstring text = ss.str();
+    if (!func.name.empty()) {
+        RecordWholeWordOccurrences(text, func.name, SyntaxKind::Function,
+                                   signatureBegin, spans);
+    }
+    if (!func.undecoratedName.empty()) {
+        RecordWholeWordOccurrences(text, func.undecoratedName,
+                                   SyntaxKind::Function, signatureBegin, spans);
+    }
+    std::vector<std::wstring> typeNames;
+    CollectTypeRefNames(func.returnTypeRef, typeNames);
+    for (const auto& parameter : func.parameters) {
+        CollectTypeRefNames(parameter.typeRef, typeNames);
+    }
+    for (const auto& name : typeNames) {
+        RecordWholeWordOccurrences(text, name, SyntaxKind::Type,
+                                   signatureBegin, spans);
+    }
+
+    const size_t infoBegin = ss.str().size();
+    ss << lang.GetString(L"comment_additional_info", L"// Additional Information:")
+       << L"\r\n";
+    if (func.rva != 0) {
+        ss << lang.GetString(L"comment_rva", L"// RVA: ") << L"0x" << std::hex
+           << func.rva << std::dec << L"\r\n";
+    }
+    if (func.virtualAddress != 0) {
+        ss << lang.GetString(L"comment_virtual_address", L"// Virtual Address: ")
+           << L"0x" << std::hex << func.virtualAddress << std::dec << L"\r\n";
+    }
+    if (func.size != 0) {
+        ss << lang.GetString(L"comment_size", L"// Size: ") << func.size
+           << lang.GetString(L"comment_bytes", L" bytes") << L"\r\n";
+    }
+    if (func.isStatic) {
+        ss << lang.GetString(L"comment_static_yes", L"// Static: Yes") << L"\r\n";
+    }
+    if (func.isVirtual) {
+        ss << lang.GetString(L"comment_virtual_yes", L"// Virtual: Yes") << L"\r\n";
+    }
+    if (func.isMemberFunction && !func.className.empty()) {
+        ss << lang.GetString(L"comment_class", L"// Class: ") << func.className
+           << L"\r\n";
+    }
+    RecordCommentLines(ss.str(), infoBegin, ss.str().size(), spans);
+    if (!func.className.empty()) {
+        RecordWholeWordOccurrences(ss.str(), func.className, SyntaxKind::Type,
+                                   infoBegin, spans);
+    }
+    return ss.str();
+}
+
+std::wstring PDBHeaderGenerator::GenerateGlobalVariableHeaderViewDocument(
+    const GlobalVariableInfo& var, NumberDisplayMode numberMode,
+    std::vector<EmittedSpan>& spans) {
+    (void)numberMode;
+    auto& lang = LanguageManager::GetInstance();
+    std::wostringstream ss;
+    ss << lang.GetString(L"comment_global_variable_decl",
+                         L"// Global Variable Declaration")
+       << L"\r\n\r\n";
+    const size_t declarationBegin = ss.str().size();
+    ss << RenderDeclaration(var.typeRef, var.name) << L";\r\n\r\n";
+    const std::wstring text = ss.str();
+    if (!var.name.empty()) {
+        RecordWholeWordOccurrences(text, var.name, SyntaxKind::Identifier,
+                                   declarationBegin, spans);
+    }
+    std::vector<std::wstring> typeNames;
+    CollectTypeRefNames(var.typeRef, typeNames);
+    for (const auto& name : typeNames) {
+        RecordWholeWordOccurrences(text, name, SyntaxKind::Type,
+                                   declarationBegin, spans);
+    }
+
+    const size_t infoBegin = ss.str().size();
+    ss << lang.GetString(L"comment_additional_info", L"// Additional Information:")
+       << L"\r\n";
+    if (var.rva != 0) {
+        ss << lang.GetString(L"comment_rva", L"// RVA: ") << L"0x" << std::hex
+           << var.rva << std::dec << L"\r\n";
+    }
+    if (var.virtualAddress != 0) {
+        ss << lang.GetString(L"comment_virtual_address", L"// Virtual Address: ")
+           << L"0x" << std::hex << var.virtualAddress << std::dec << L"\r\n";
+    }
+    if (var.size != 0) {
+        ss << lang.GetString(L"comment_size", L"// Size: ") << var.size
+           << lang.GetString(L"comment_bytes", L" bytes") << L"\r\n";
+    }
+    RecordCommentLines(ss.str(), infoBegin, ss.str().size(), spans);
     return ss.str();
 }

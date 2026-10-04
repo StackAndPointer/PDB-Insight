@@ -194,7 +194,7 @@ bool PDBExporter::ExportClassesToCSV(const std::vector<ClassInfo>& classes, cons
     std::wostringstream file;
 
     UNREFERENCED_PARAMETER(language);
-    file << L"Class Name,Grade,Issues,Member Name,Member Type,Size,Offset,Access,Bit Position,Bit Size,Is Static,Is Anonymous,Union Group,Is Union Member,Is Base Class\n";
+    file << L"Class Name,Grade,Issues,Member Name,Member Type,Size,Offset,Access,Bit Position,Bit Size,Is Static,Is Anonymous,Union Group,Is Union Member,Is Base Class,Base Name\n";
     for (const auto& cls : classes) {
         const TypeLayoutModel layout = TypeLayoutModel::Build(
             cls, moduleInfo, expandBaseClasses, false);
@@ -222,7 +222,8 @@ bool PDBExporter::ExportClassesToCSV(const std::vector<ClassInfo>& classes, cons
                  << (member.isAnonymous ? L"true" : L"false") << L","
                  << member.unionGroup << L","
                  << (member.isUnionMember ? L"true" : L"false") << L","
-                 << (member.fromBaseClass ? L"true" : L"false") << L"\n";
+                 << (member.fromBaseClass ? L"true" : L"false") << L","
+                 << EscapeCSV(member.baseClassName) << L"\n";
         }
     }
 
@@ -332,6 +333,7 @@ bool PDBExporter::ExportToXML(const ModuleInfo& moduleInfo, const std::wstring& 
                  << L"\" isAnonymous=\"" << (member.isAnonymous ? L"true" : L"false")
                  << L"\" unionGroup=\"" << member.unionGroup
                  << L"\" isUnionMember=\"" << (member.isUnionMember ? L"true" : L"false")
+                 << L"\" baseName=\"" << EscapeXML(member.baseClassName)
                  << L"\" comment=\"\"/>\n";
         }
 
@@ -404,6 +406,7 @@ bool PDBExporter::ExportToXML(const ModuleInfo& moduleInfo, const std::wstring& 
                  << L"\" bitSize=\"" << member.bitSize
                  << L"\" isStatic=\"" << (member.isStatic ? L"true" : L"false")
                  << L"\" isBaseClass=\"" << (member.fromBaseClass ? L"true" : L"false")
+                 << L"\" baseName=\"" << EscapeXML(member.baseClassName)
                  << L"\" comment=\"\"/>\n";
         }
         file << L"        </Members>\n";
@@ -494,7 +497,7 @@ bool PDBExporter::ExportToJson(const ModuleInfo& moduleInfo, const std::wstring&
     json << L"  \"schema\": \"pdb-insight.layout/4\",\n";
     json << L"  \"schemaVersion\": 4,\n";
     json << L"  \"schemaFields\": {\n";
-    json << L"    \"member\": [\"name\", \"type\", \"offset\", \"size\", \"access\", \"isBase\", \"isAnonymous\", \"unionGroup\", \"isUnionMember\", \"isStatic\", \"bitPosition\", \"bitSize\"],\n";
+    json << L"    \"member\": [\"name\", \"type\", \"offset\", \"size\", \"access\", \"isBase\", \"baseName\", \"isAnonymous\", \"unionGroup\", \"isUnionMember\", \"isStatic\", \"bitPosition\", \"bitSize\"],\n";
     json << L"    \"base\": [\"name\", \"offset\", \"access\", \"virtual\"],\n";
     json << L"    \"templateInstance\": [\"isInstance\", \"baseName\", \"arguments\"],\n";
     json << L"    \"virtualFunction\": [\"name\", \"returnType\", \"vtableIndex\", \"rva\", \"virtualAddress\", \"access\", \"pure\"],\n";
@@ -573,6 +576,7 @@ bool PDBExporter::ExportToJson(const ModuleInfo& moduleInfo, const std::wstring&
                 if (member.sizeKnown) json << member.size; else json << L"null";
                 json << L", \"access\": \"" << PDBParser::AccessTypeToString(member.access)
                      << L"\", \"isBase\": " << (member.fromBaseClass ? L"true" : L"false")
+                     << L", \"baseName\": \"" << EscapeJson(member.baseClassName) << L"\""
                      << L", \"isAnonymous\": " << (member.isAnonymous ? L"true" : L"false")
                      << L", \"unionGroup\": " << member.unionGroup
                      << L", \"isUnionMember\": " << (member.isUnionMember ? L"true" : L"false")
@@ -659,6 +663,7 @@ bool PDBExporter::ExportToJson(const ModuleInfo& moduleInfo, const std::wstring&
                     if (member.sizeKnown) typesByName << member.size; else typesByName << L"null";
                     typesByName << L", \"access\": \"" << PDBParser::AccessTypeToString(member.access)
                                 << L"\", \"isBase\": " << (member.fromBaseClass ? L"true" : L"false")
+                                << L", \"baseName\": \"" << EscapeJson(member.baseClassName) << L"\""
                                 << L", \"isAnonymous\": " << (member.isAnonymous ? L"true" : L"false")
                                 << L", \"unionGroup\": " << member.unionGroup
                                 << L", \"isUnionMember\": " << (member.isUnionMember ? L"true" : L"false")

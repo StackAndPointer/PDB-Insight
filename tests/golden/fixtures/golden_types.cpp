@@ -140,6 +140,38 @@ struct GoldenWithVTable : GoldenVirtualBase
     int payload;
 };
 
+// Multiple inheritance where the second base cannot start immediately after
+// the first: GoldenBaseA is 4 bytes, but GoldenPaddedBase is 8-byte aligned, so
+// the second base lands on a padded, non-contiguous offset. This is the offset
+// shape that a naive "sum of base sizes" reconstruction gets wrong.
+struct alignas(8) GoldenPaddedBase
+{
+    double wide;
+};
+
+struct GoldenPaddedDerived : GoldenBaseA, GoldenPaddedBase
+{
+    int tail;
+};
+
+// Virtual inheritance keeps one shared GoldenBaseA subobject reachable from two
+// paths. The direct base stays at offset 0 and the virtual base is recorded
+// separately, so the layout must not double-count it.
+struct GoldenVirtualDiamondLeft : virtual GoldenBaseA
+{
+    int left;
+};
+
+struct GoldenVirtualDiamondRight : virtual GoldenBaseA
+{
+    int right;
+};
+
+struct GoldenVirtualDiamond : GoldenVirtualDiamondLeft, GoldenVirtualDiamondRight
+{
+    int bottom;
+};
+
 extern "C" __declspec(dllexport) int GoldenFixtureAnchor(GoldenDerived *d,
                                                          GoldenAnonymous *a,
                                                          GoldenFlattenedUnionTail *ft,
@@ -152,10 +184,13 @@ extern "C" __declspec(dllexport) int GoldenFixtureAnchor(GoldenDerived *d,
                                                          GoldenTemplateWithExternal *te,
                                                          GoldenTemplate<int> *ti,
                                                          GoldenTemplate<float> *tf,
-                                                         GoldenEnum *e)
+                                                         GoldenEnum *e,
+                                                         GoldenPaddedDerived *pd,
+                                                         GoldenVirtualDiamond *vd)
 {
     return d->derived + a->asInt + ft->leading + ft->second + na->trailing + nwa->value.payload.asInt + static_cast<int>(b->low) + n->inner.value +
            v->payload + static_cast<int>(t->concrete.value) +
            static_cast<int>(te->concrete.value) + ti->value +
-           static_cast<int>(tf->value) + static_cast<int>(*e);
+           static_cast<int>(tf->value) + static_cast<int>(*e) +
+           pd->tail + vd->bottom;
 }

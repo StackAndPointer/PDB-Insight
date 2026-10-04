@@ -20,6 +20,7 @@ void ShowHeaderView(HTREEITEM hItem)
     tvi.mask = TVIF_PARAM;
     TreeView_GetItem(hTreeView, &tvi);
     DWORD param = (DWORD)tvi.lParam;
+    std::vector<PDBHeaderGenerator::EmittedSpan> declarationSpans;
 
     if (param == 0)
     {
@@ -142,38 +143,8 @@ void ShowHeaderView(HTREEITEM hItem)
         if (idx < g_moduleInfo.functions.size())
         {
             const auto& func = g_moduleInfo.functions[idx];
-            std::wostringstream ss;
-            
-            ss << T(L"comment_function_decl", L"// Function Declaration") + L"\r\n\r\n";
-            ss << PDBParser::GenerateFunctionSignature(func) << L";\r\n\r\n";
-            
-            ss << T(L"comment_additional_info", L"// Additional Information:") + L"\r\n";
-            if (func.rva != 0)
-            {
-                ss << T(L"comment_rva", L"// RVA: ") << L"0x" << std::hex << func.rva << L"\r\n";
-            }
-            if (func.virtualAddress != 0)
-            {
-                ss << T(L"comment_virtual_address", L"// Virtual Address: ") << L"0x" << std::hex << func.virtualAddress << L"\r\n";
-            }
-            if (func.size != 0)
-            {
-                ss << T(L"comment_size", L"// Size: ") << std::dec << func.size << T(L"comment_bytes", L" bytes") + L"\r\n";
-            }
-            if (func.isStatic)
-            {
-                ss << T(L"comment_static_yes", L"// Static: Yes") + L"\r\n";
-            }
-            if (func.isVirtual)
-            {
-                ss << T(L"comment_virtual_yes", L"// Virtual: Yes") + L"\r\n";
-            }
-            if (func.isMemberFunction && !func.className.empty())
-            {
-                ss << T(L"comment_class", L"// Class: ") << func.className << L"\r\n";
-            }
-            
-            content = ss.str();
+            content = PDBHeaderGenerator::GenerateFunctionHeaderViewDocument(
+                func, g_numberMode, declarationSpans);
         }
     }
     else if (TreeNodeParamHelper::IsClassNode(param) || TreeNodeParamHelper::IsStructNode(param) || TreeNodeParamHelper::IsUnionNode(param))
@@ -206,70 +177,15 @@ void ShowHeaderView(HTREEITEM hItem)
         }
 
         if (pClass) {
-            std::wostringstream ss;
-            
             ExportSettings settings = ConfigManager::GetInstance().GetExportSettings();
             settings.flattenNamespaces = false;
             settings.idaCompatible = false;
-
-            // Surface the same reconstruction grade and issue list that the
-            // exported header and JSON layout carry, so the in-app view does
-            // not silently disagree with what the user downloads.
-            const TypeLayoutModel previewLayout = TypeLayoutModel::Build(
-                *pClass, &g_moduleInfo, g_expandBaseClasses, false);
-            ss << T(L"comment_auto_generated_class", L"// Auto-generated class/struct definition") + L"\r\n";
-            ss << PDBHeaderGenerator::BuildReconstructionBanner(previewLayout);
-            
-            if (pClass->isUnion) {
-                ss << PDBHeaderGenerator::GenerateUnionDeclaration(*pClass, settings, g_numberMode, g_expandBaseClasses, &g_moduleInfo);
-            } else if (pClass->isStruct) {
-                ss << PDBHeaderGenerator::GenerateStructDeclaration(*pClass, settings, g_numberMode, g_expandBaseClasses, &g_moduleInfo);
-            } else {
-                ss << PDBHeaderGenerator::GenerateClassDeclaration(*pClass, settings, g_numberMode, g_expandBaseClasses, &g_moduleInfo);
-            }
-            
-            if (!pClass->virtualFunctions.empty()) {
-                ss << L"\r\n" + T(L"comment_virtual_function_table", L"// Virtual Function Table:") + L"\r\n";
-                ss << T(L"comment_rule", L"//=======================================") + L"\r\n";
-                for (size_t i = 0; i < pClass->virtualFunctions.size(); ++i) {
-                    const auto& vfunc = pClass->virtualFunctions[i];
-                    ss << T(L"comment_vtable_slot_prefix", L"// [slot ") << vfunc.vtableIndex << L"] "
-                       << vfunc.returnType << L" " << vfunc.name << L"(";
-                    for (size_t j = 0; j < vfunc.parameters.size(); ++j) {
-                        if (j > 0) ss << L", ";
-                        ss << vfunc.parameters[j].type;
-                        if (!vfunc.parameters[j].name.empty()) {
-                            ss << L" " << vfunc.parameters[j].name;
-                        }
-                    }
-                    ss << L")";
-                    if (vfunc.rva != 0) {
-                        ss << L" " + T(L"comment_rva", L"// RVA: ") + L"0x" << std::hex << vfunc.rva;
-                    }
-                    if (vfunc.virtualAddress != 0) {
-                        if (vfunc.rva != 0) ss << L", ";
-                        ss << L" " + T(L"comment_va", L"VA: ") << L"0x" << std::hex << vfunc.virtualAddress;
-                    }
-                    ss << L"\r\n";
-                }
-                ss << T(L"comment_rule", L"//=======================================") + L"\r\n";
-            }
-            
-            ss << L"\r\n" + T(L"comment_additional_info", L"// Additional Information:") + L"\r\n";
-            ss << T(L"comment_size", L"// Size: ") << PDBHeaderGenerator::FormatNumber(pClass->size, g_numberMode) << T(L"comment_bytes", L" bytes") + L"\r\n";
-            ss << T(L"comment_member_count", L"// Member count: ") << pClass->members.size() << L"\r\n";
-            ss << T(L"comment_virtual_function_count", L"// Virtual function count: ") << pClass->virtualFunctions.size() << L"\r\n";
-            
-            if (!pClass->baseClasses.empty()) {
-                ss << T(L"comment_base_classes", L"// Base classes: ");
-                for (size_t i = 0; i < pClass->baseClasses.size(); ++i) {
-                    if (i > 0) ss << L", ";
-                    ss << pClass->baseClasses[i].name;
-                }
-                ss << L"\r\n";
-            }
-            
-            content = ss.str();
+            // The generator owns the full header-view document, including the
+            // virtual-function table and additional-information block, so
+            // every section shares one model-anchored span set.
+            content = PDBHeaderGenerator::GenerateClassHeaderViewDocument(
+                *pClass, settings, g_numberMode, g_expandBaseClasses,
+                &g_moduleInfo, declarationSpans);
         }
     }
     else if (TreeNodeParamHelper::IsEnumNode(param))
@@ -278,16 +194,11 @@ void ShowHeaderView(HTREEITEM hItem)
         if (idx < g_moduleInfo.enums.size())
         {
             const auto& enm = g_moduleInfo.enums[idx];
-            std::wostringstream ss;
-            ss << T(L"comment_auto_generated_enum", L"// Auto-generated enum definition") + L"\r\n\r\n";
             ExportSettings enumSettings = ConfigManager::GetInstance().GetExportSettings();
             enumSettings.flattenNamespaces = false;
             enumSettings.idaCompatible = false;
-            ss << PDBHeaderGenerator::GenerateEnumDeclaration(enm, enumSettings, g_numberMode);
-            ss << L"\r\n" + T(L"comment_additional_info", L"// Additional Information:") + L"\r\n";
-            ss << T(L"comment_underlying_type", L"// Underlying type: ") << (enm.underlyingType.empty() ? L"int" : enm.underlyingType) << L"\r\n";
-            ss << T(L"comment_value_count", L"// Value count: ") << enm.values.size() << L"\r\n";
-            content = ss.str();
+            content = PDBHeaderGenerator::GenerateEnumHeaderViewDocument(
+                enm, enumSettings, g_numberMode, declarationSpans);
         }
     }
     else if (TreeNodeParamHelper::IsGlobalVarNode(param))
@@ -296,23 +207,8 @@ void ShowHeaderView(HTREEITEM hItem)
         if (idx < g_moduleInfo.globalVariables.size())
         {
             const auto& var = g_moduleInfo.globalVariables[idx];
-            std::wostringstream ss;
-            ss << T(L"comment_global_variable_decl", L"// Global Variable Declaration") + L"\r\n\r\n";
-            ss << PDBHeaderGenerator::RenderDeclaration(var.typeRef, var.name) << L";\r\n\r\n";
-            ss << T(L"comment_additional_info", L"// Additional Information:") + L"\r\n";
-            if (var.rva != 0)
-            {
-                ss << T(L"comment_rva", L"// RVA: ") << L"0x" << std::hex << var.rva << L"\r\n";
-            }
-            if (var.virtualAddress != 0)
-            {
-                ss << T(L"comment_virtual_address", L"// Virtual Address: ") << L"0x" << std::hex << var.virtualAddress << L"\r\n";
-            }
-            if (var.size != 0)
-            {
-                ss << T(L"comment_size", L"// Size: ") << std::dec << var.size << T(L"comment_bytes", L" bytes") + L"\r\n";
-            }
-            content = ss.str();
+            content = PDBHeaderGenerator::GenerateGlobalVariableHeaderViewDocument(
+                var, g_numberMode, declarationSpans);
         }
     }
 
@@ -346,10 +242,34 @@ void ShowHeaderView(HTREEITEM hItem)
                 CollectHeaderSyntaxHints(*pClass, &g_moduleInfo, knownTypeNames,
                                          knownFunctionNames);
             }
+        } else if (TreeNodeParamHelper::IsEnumNode(param)) {
+            const size_t idx = TreeNodeParamHelper::GetIndex(param);
+            if (idx < g_moduleInfo.enums.size()) {
+                CollectEnumSyntaxHints(g_moduleInfo.enums[idx], knownTypeNames,
+                                       knownFunctionNames);
+            }
+        } else if (TreeNodeParamHelper::IsFunctionNode(param)) {
+            const size_t idx = TreeNodeParamHelper::GetIndex(param);
+            if (idx < g_moduleInfo.functions.size()) {
+                CollectFunctionSyntaxHints(g_moduleInfo.functions[idx],
+                                           knownTypeNames, knownFunctionNames);
+            }
+        } else if (TreeNodeParamHelper::IsGlobalVarNode(param)) {
+            const size_t idx = TreeNodeParamHelper::GetIndex(param);
+            if (idx < g_moduleInfo.globalVariables.size()) {
+                CollectGlobalSyntaxHints(g_moduleInfo.globalVariables[idx],
+                                         knownTypeNames, knownFunctionNames);
+            }
         }
-        ApplyHeaderRenderPlan(hRichEdit,
-                              BuildHeaderRenderPlan(content, knownTypeNames,
-                                                    knownFunctionNames));
+        HeaderRenderPlan plan = BuildHeaderRenderPlan(content, knownTypeNames,
+                                                      knownFunctionNames);
+        // Model-anchored spans take precedence over re-lexing. For class-like
+        // records they cover the whole document (banner, declaration, vtable,
+        // info block) and are already relative to content.
+        for (const auto& emitted : declarationSpans) {
+            plan.spans.push_back({ emitted.begin, emitted.end, emitted.kind });
+        }
+        ApplyHeaderRenderPlan(hRichEdit, plan);
     }
 }
 

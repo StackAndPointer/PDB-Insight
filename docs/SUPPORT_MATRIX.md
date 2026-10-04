@@ -35,7 +35,7 @@ limited to template spelling or anonymous naming.
 | C structs and unions | `exact` or `partial` | Layout is reconstructed from DIA symbols. Anonymous aggregates can be expanded when enabled. |
 | C++ classes | `exact`, `partial`, or `layout-only` | Multiple inheritance, virtual bases, access control, and vtable slots are represented when DIA exposes them. Nested UDTs exposed under a class are emitted inline before members that reference them, so `Outer::Inner` declarations can compile. |
 | Multiple inheritance | `partial` | Base offsets are emitted. Some base-class members can require expansion to preserve the full layout. |
-| Virtual inheritance | `layout-only` | The PDB exposes layout details, but source-level base declarations cannot always be reconstructed exactly. |
+| Virtual inheritance | `layout-only` | Direct base offsets are reconstructed. DIA does not expose the virtual-base subobject offset: `get_offset` returns `E_DIA_VALUE_INVALID`, and `get_virtualBasePointerOffset`/`get_virtualBaseDispIndex` carry the vbptr slot, not the resolved displacement. The shared virtual base is therefore declared but not expanded into members, and the output records a `virtual_base` issue instead of fabricating an offset. |
 | Bitfields | `exact` or `partial` | Bit position and width are preserved when available. Bitfield names are sometimes synthetic. |
 | Anonymous unions and structs | `exact` or `partial` | Optional expansion preserves member visibility when DIA exposes an anonymous UDT wrapper. Some toolchains flatten anonymous members into the enclosing record before the PDB is written; PDB Insight detects repeated-offset groups, preserves the real shared offsets, and regroups them as a `union` instead of reconstructing sequential offsets. Anonymous struct groups are emitted as inline fields because DIA does not retain the source-level wrapper name. |
 | Enums | `exact` or `partial` | Underlying type and values are emitted. Scoped and anonymous names can differ from source. |
@@ -75,7 +75,36 @@ declaration-order union group id. The cache schema version is bumped whenever a
 field that affects reconstruction semantics is added, so old `.pdbcache` files
 are ignored instead of silently loading an outdated layout.
 
+## Lazy Type Inventory
+
+The GUI publishes a symbol inventory before full layout reconstruction
+finishes. The inventory contains type names, sizes, and kinds plus function,
+enum, and global summaries. Selecting an inventory record materializes that
+record on demand through the live parser session, and the background loader
+still replaces the inventory with the complete module when it finishes.
+
+The CLI exposes the same inventory path through `--lazy-types` for diagnostics
+and batch probing. It is not a general export mode: targeted exports still
+materialize full records and retain base classes according to the existing
+`--type` compilability contract.
+
 ## Export Formats
+
+Every export reads the same structured `TypeLayoutModel`, so the formats differ
+only in how faithfully they can express a given layout. The table below states
+what each surface guarantees.
+
+| Format | Layout fidelity | Notes |
+| --- | --- | --- |
+| C++ header | Full model | Renders bases, nested types, anonymous-aggregate groups, bitfields, vtable slots, and offsets from the model. Grade banner and issues are emitted at the top. |
+| JSON | Full model, canonical | Schema `pdb-insight.layout/4`. Carries member offset, size, access, base/anonymous/static flags, union group, bit positions, template instance, nested types, display sections, issues, and compileability flags. |
+| CSV (classes) | Full model rows | One row per emitted member; expanded base members carry a `Base::member` name and `Is Base Class`. Includes grade, issues, size, offset, bit position, union group, and union-member flag. |
+| XML | Full model | Per-type grade, base classes with resolved offsets, member offsets/sizes, bit positions, union group, and issue codes. |
+| IDL | Layout-complete, layout-only semantics | Plain fields with `// offset N` comments. Preserves padded multiple-inheritance offsets. Not a COM/interface description. |
+| Rust | Layout-complete | `#[repr(C)]` structs; explicit field offsets preserved; flattened anonymous unions flagged because `repr(C)` cannot express overlap. |
+| C# | Layout-complete | `[StructLayout(LayoutKind.Explicit)]` with `[FieldOffset]` per member, so overlapping anonymous-union members and padded bases are preserved exactly. |
+| Template / scripted | Model variables | `{{type.template.*}}` exposes recovered template instance base name and arguments; issue and type filters select records. |
+| ABI diff JSON | Model diff | Added/removed types and members, offset/size changes, base changes, and vtable index changes, with a `breaking` flag. |
 
 | Format | Intended use |
 | --- | --- |
@@ -126,8 +155,12 @@ This avoids false reports with empty member details.
   claiming a known value.
 - Header text is a rendering of the layout model. The structured JSON export is
   the canonical machine-readable representation.
-- The UI uses a shared parse and export pipeline. Header highlighting is
-  classified from names carried by the parsed record (type and function hints in
-  the render plan), but it still computes character ranges by scanning the
-  rendered header text, so it is not yet a fully independent semantic render
-  graph.
+- The UI uses a shared parse and export pipeline. For class, struct, and union
+  records the header view renders through
+  `PDBHeaderGenerator::GenerateClassHeaderViewDocument`, which reports the token
+  range of every name, keyword, comment, and literal it emits (banner,
+  declaration body, virtual-function table, and additional-information block),
+  so those sections are coloured from parsed data rather than by re-lexing the
+  text. Enums, functions, and global variables still classify from names carried
+  by the parsed record plus a lexical pass over the rendered text, so those
+  views are not yet a fully independent semantic render graph.

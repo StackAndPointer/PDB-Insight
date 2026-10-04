@@ -2,6 +2,7 @@
 #include "FontManager.h"
 #include "HeaderViewManager.h"
 #include "PDBHeaderGenerator.h"
+#include <algorithm>
 #include <functional>
 #include <unordered_set>
 
@@ -41,6 +42,75 @@ void AddTypeRefHints(const TypeRef& type,
         AddTypeRefHints(parameter, typeNames, seenTypes);
     }
 }
+std::vector<std::wstring> ExpandTokenVariants(const std::wstring& token) {
+    std::vector<std::wstring> variants;
+    if (token.empty()) return variants;
+    variants.push_back(token);
+    const size_t templatePos = token.find(L'<');
+    if (templatePos != std::wstring::npos && templatePos > 0) {
+        variants.push_back(token.substr(0, templatePos));
+    }
+    const size_t scopePos = token.rfind(L"::");
+    if (scopePos != std::wstring::npos && scopePos + 2 < token.size()) {
+        variants.push_back(token.substr(scopePos + 2));
+    }
+    return variants;
+}
+
+// Classify every whole-word occurrence of a known name, respecting identifier
+// boundaries so "int" inside "pointer" never matches. Longest names win when
+// they overlap, which keeps qualified spellings intact.
+void MarkTokens(const std::wstring& text, const std::vector<std::wstring>& names,
+                SyntaxKind kind, std::vector<SyntaxSpan>& spans) {
+    if (text.empty()) return;
+    auto isIdent = [](wchar_t c) {
+        return (c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') ||
+               (c >= L'0' && c <= L'9') || c == L'_';
+    };
+    std::vector<std::wstring> ordered;
+    for (const auto& name : names) {
+        if (name.empty()) continue;
+        ordered.push_back(name);
+        for (const auto& variant : ExpandTokenVariants(name)) {
+            ordered.push_back(variant);
+        }
+    }
+    std::sort(ordered.begin(), ordered.end(),
+              [](const std::wstring& lhs, const std::wstring& rhs) {
+                  return lhs.size() > rhs.size();
+              });
+    ordered.erase(std::unique(ordered.begin(), ordered.end()), ordered.end());
+
+    for (const auto& name : ordered) {
+        size_t pos = text.find(name);
+        while (pos != std::wstring::npos) {
+            const size_t end = pos + name.size();
+            const bool leftBoundary = pos == 0 || !isIdent(text[pos - 1]);
+            const bool rightBoundary = end >= text.size() || !isIdent(text[end]);
+            if (leftBoundary && rightBoundary) {
+                spans.push_back({ pos, end, kind });
+            }
+            pos = text.find(name, pos + 1);
+        }
+    }
+}
+
+void AppendLexicalFiller(const std::wstring& sourceText,
+                         std::vector<SyntaxSpan>& spans) {
+    const std::vector<SyntaxSpan> lexical = BuildSyntaxSpans(sourceText);
+    for (const auto& span : lexical) {
+        if (span.kind == SyntaxKind::Comment || span.kind == SyntaxKind::Literal ||
+            span.kind == SyntaxKind::Keyword) {
+            spans.push_back(span);
+        }
+    }
+    std::sort(spans.begin(), spans.end(),
+              [](const SyntaxSpan& lhs, const SyntaxSpan& rhs) {
+                  if (lhs.begin != rhs.begin) return lhs.begin < rhs.begin;
+                  return lhs.end > rhs.end;
+              });
+}
+
 }  // namespace
 
 HeaderRenderPlan BuildHeaderRenderPlan(const std::wstring& sourceText) {
@@ -123,6 +193,111 @@ void CollectHeaderSyntaxHints(const ClassInfo& type,
             }
         }
     }
+}
+
+void CollectEnumSyntaxHints(const EnumInfo& type,
+                            std::vector<std::wstring>& typeNames,
+                            std::vector<std::wstring>& functionNames) {
+    std::unordered_set<std::wstring> seenTypes;
+    for (const auto& existing : typeNames) seenTypes.insert(existing);
+    std::unordered_set<std::wstring> seenFunctions;
+    for (const auto& existing : functionNames) seenFunctions.insert(existing);
+    // The enum name is the only type in the rendered declaration. Value names
+    // intentionally stay identifiers: coloring them as types would present
+    // enum constants as if they were type names.
+    AddHintName(typeNames, seenTypes, type.name);
+    if (!type.underlyingType.empty()) {
+        AddHintName(typeNames, seenTypes, type.underlyingType);
+    }
+    (void)seenFunctions;
+}
+
+void CollectFunctionSyntaxHints(const FunctionInfo& func,
+                                std::vector<std::wstring>& typeNames,
+                                std::vector<std::wstring>& functionNames) {
+    std::unordered_set<std::wstring> seenTypes;
+    for (const auto& existing : typeNames) seenTypes.insert(existing);
+    std::unordered_set<std::wstring> seenFunctions;
+    for (const auto& existing : functionNames) seenFunctions.insert(existing);
+
+    if (!func.undecoratedName.empty()) {
+        AddHintName(functionNames, seenFunctions, func.undecoratedName);
+    }
+    AddHintName(functionNames, seenFunctions, func.name);
+    AddTypeRefHints(func.returnTypeRef, typeNames, seenTypes);
+    for (const auto& parameter : func.parameters) {
+        AddTypeRefHints(parameter.typeRef, typeNames, seenTypes);
+    }
+    if (!func.className.empty()) {
+        AddHintName(typeNames, seenTypes, func.className);
+    }
+}
+
+void CollectGlobalSyntaxHints(const GlobalVariableInfo& var,
+                              std::vector<std::wstring>& typeNames,
+                              std::vector<std::wstring>& functionNames) {
+    std::unordered_set<std::wstring> seenTypes;
+    for (const auto& existing : typeNames) seenTypes.insert(existing);
+    AddTypeRefHints(var.typeRef, typeNames, seenTypes);
+    (void)functionNames;
+}
+
+std::vector<SyntaxSpan> BuildModelSyntaxSpans(
+    const std::wstring& sourceText, const ClassInfo& type,
+    const ModuleInfo* module) {
+    std::vector<std::wstring> typeNames;
+    std::vector<std::wstring> functionNames;
+    CollectHeaderSyntaxHints(type, module, typeNames, functionNames);
+    std::vector<SyntaxSpan> spans;
+    // Classify the model-known names first; the lexical pass then fills in
+    // keywords, comments, and literals that are not record-derived.
+    MarkTokens(sourceText, typeNames, SyntaxKind::Type, spans);
+    MarkTokens(sourceText, functionNames, SyntaxKind::Function, spans);
+    AppendLexicalFiller(sourceText, spans);
+    return spans;
+}
+
+std::vector<SyntaxSpan> BuildModelSyntaxSpans(
+    const std::wstring& sourceText, const EnumInfo& type) {
+    std::vector<std::wstring> typeNames{ type.name };
+    if (!type.underlyingType.empty()) typeNames.push_back(type.underlyingType);
+    std::vector<SyntaxSpan> spans;
+    MarkTokens(sourceText, typeNames, SyntaxKind::Type, spans);
+    AppendLexicalFiller(sourceText, spans);
+    return spans;
+}
+
+std::vector<SyntaxSpan> BuildModelSyntaxSpans(
+    const std::wstring& sourceText, const FunctionInfo& func) {
+    std::vector<std::wstring> typeNames;
+    std::vector<std::wstring> functionNames;
+    CollectFunctionSyntaxHints(func, typeNames, functionNames);
+    std::vector<SyntaxSpan> spans;
+    MarkTokens(sourceText, typeNames, SyntaxKind::Type, spans);
+    MarkTokens(sourceText, functionNames, SyntaxKind::Function, spans);
+    AppendLexicalFiller(sourceText, spans);
+    return spans;
+}
+
+std::vector<SyntaxSpan> BuildModelSyntaxSpans(
+    const std::wstring& sourceText, const GlobalVariableInfo& var) {
+    std::vector<std::wstring> typeNames;
+    std::vector<std::wstring> functionNames;
+    CollectGlobalSyntaxHints(var, typeNames, functionNames);
+    std::vector<SyntaxSpan> spans;
+    MarkTokens(sourceText, typeNames, SyntaxKind::Type, spans);
+    AppendLexicalFiller(sourceText, spans);
+    return spans;
+}
+
+HeaderRenderPlan BuildHeaderRenderPlanFromModel(
+    const std::wstring& sourceText, const ClassInfo& type,
+    const ModuleInfo* module) {
+    HeaderRenderPlan plan = BuildHeaderRenderPlan(sourceText);
+    plan.spans = BuildModelSyntaxSpans(sourceText, type, module);
+    CollectHeaderSyntaxHints(type, module, plan.knownTypeNames,
+                             plan.knownFunctionNames);
+    return plan;
 }
 
 bool ApplyHeaderRenderPlan(HWND hRichEdit, const HeaderRenderPlan& plan) {

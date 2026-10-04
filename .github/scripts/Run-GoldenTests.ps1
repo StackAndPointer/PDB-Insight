@@ -95,6 +95,42 @@ $configLines = @(
 )
 Set-Content -LiteralPath $configPath -Value $configLines -Encoding UTF8
 
+# Both language catalogs must stay valid, free of duplicate keys, and in parity
+# on key set. The header generator renders localized comments, so a missing
+# translation would silently fall back to the English default at runtime.
+$languageFiles = @(
+    (Join-Path $repoRoot 'i18n\en-US.json'),
+    (Join-Path $repoRoot 'i18n\zh-CN.json')
+)
+$languageKeys = @{}
+foreach ($languageFile in $languageFiles) {
+    if (-not (Test-Path -LiteralPath $languageFile -PathType Leaf)) {
+        throw "Language catalog is missing: $languageFile"
+    }
+    $languageRaw = Get-Content -LiteralPath $languageFile -Raw -Encoding UTF8
+    $parsed = $languageRaw | ConvertFrom-Json
+    $keys = @($parsed.PSObject.Properties.Name)
+    if ($keys.Count -eq 0) {
+        throw "Language catalog has no entries: $languageFile"
+    }
+    $allMatches = [regex]::Matches($languageRaw, '"([a-zA-Z0-9_]+)"\s*:')
+    $declaredKeys = @($allMatches | ForEach-Object { $_.Groups[1].Value })
+    $duplicates = @($declaredKeys | Group-Object | Where-Object { $_.Count -gt 1 })
+    if ($duplicates.Count -gt 0) {
+        $names = ($duplicates | ForEach-Object { $_.Name }) -join ', '
+        throw "Language catalog has duplicate keys ($languageFile): $names"
+    }
+    $languageKeys[$languageFile] = $keys
+}
+$keySets = @($languageKeys.Values)
+for ($i = 1; $i -lt $keySets.Count; ++$i) {
+    $missing = @($keySets[0] | Where-Object { $keySets[$i] -notcontains $_ })
+    if ($missing.Count -gt 0) {
+        throw ("Language catalogs are out of parity; keys missing in {0}: {1}" -f
+            $languageFiles[$i], ($missing -join ', '))
+    }
+}
+
 $staleArtifacts = @(
     (Join-Path $artifactRoot 'golden_types.dll'),
     (Join-Path $artifactRoot 'golden_types.exp'),
@@ -170,7 +206,7 @@ if (-not (Test-Path $syntaxFixturePdb)) {
 $syntaxContractSource = Join-Path $repoRoot 'tests\SyntaxContractTests.cpp'
 $syntaxContractShim = Join-Path $repoRoot 'tests\SyntaxContractShim.cpp'
 $syntaxContractExe = Join-Path $repoRoot 'SyntaxContractTests.exe'
-$syntaxContractCommand = "call `"$vcvars`" >nul && cl.exe /nologo /std:c++17 /EHsc /I`"$repoRoot\src\Managers`" /I`"$repoRoot\src\PDB`" /I`"$repoRoot`" /I`"$repoRoot\src`" `"$syntaxContractSource`" `"$syntaxContractShim`" `"$repoRoot\src\Managers\HeaderSyntaxSpans.cpp`" /link user32.lib gdi32.lib /Fe:`"$syntaxContractExe`""
+$syntaxContractCommand = "call `"$vcvars`" >nul && cl.exe /nologo /std:c++17 /EHsc /I`"$repoRoot\src\Managers`" /I`"$repoRoot\src\PDB`" /I`"$repoRoot`" /I`"$repoRoot\src`" `"$syntaxContractSource`" `"$syntaxContractShim`" `"$repoRoot\src\Managers\HeaderSyntaxSpans.cpp`" `"$repoRoot\src\Managers\HeaderRenderPlan.cpp`" `"$repoRoot\src\Managers\LayoutDetailRows.cpp`" `"$repoRoot\src\PDB\PDBHeaderGenerator.cpp`" `"$repoRoot\src\PDB\TypeLayoutModel.cpp`" /link user32.lib gdi32.lib /Fe:`"$syntaxContractExe`""
 cmd.exe /d /s /c $syntaxContractCommand
 if ($LASTEXITCODE -ne 0) {
     throw "Failed to build syntax contract tests (exit code $LASTEXITCODE)."
@@ -204,6 +240,7 @@ foreach ($typeName in @('GoldenDerived','GoldenAnonymous','GoldenFlattenedUnionT
     }
     if (-not (Test-Path -LiteralPath $headerPath -PathType Leaf)) {
         $matches = @(Get-ChildItem -Path $exportRoot -Recurse -Filter "$typeName.h" -ErrorAction SilentlyContinue)
+        $matches = @($matches | Where-Object { $_.Name -notlike '*.tmp*' })
         if ($matches.Count -eq 0) {
             throw "Header export failed for $typeName (expected $headerPath)"
         }
@@ -424,6 +461,35 @@ if ($derivedLayout.bases[1].name -ne 'GoldenBaseB' -or $derivedLayout.bases[1].o
     throw 'GoldenDerived second base must be GoldenBaseB at offset 4.'
 }
 
+# Padded multiple inheritance: the second base is 8-byte aligned, so it must
+# land at 8 rather than immediately after the 4-byte first base. A "sum of
+# base sizes" reconstruction would place it at 4 and get every later offset
+# wrong, which is the exact class of bug this fixture guards.
+$paddedLayout = $typesByName['GoldenPaddedDerived']
+if (-not $paddedLayout) { throw 'JSON layout is missing GoldenPaddedDerived.' }
+if ($paddedLayout.grade -ne 'exact') {
+    throw "GoldenPaddedDerived grade was '$($paddedLayout.grade)', expected 'exact'."
+}
+if ($paddedLayout.size -ne 24) {
+    throw "GoldenPaddedDerived size was $($paddedLayout.size), expected 24."
+}
+if (@($paddedLayout.bases).Count -ne 2) {
+    throw 'GoldenPaddedDerived must report two bases.'
+}
+if ($paddedLayout.bases[0].name -ne 'GoldenBaseA' -or $paddedLayout.bases[0].offset -ne 0) {
+    throw 'GoldenPaddedDerived first base must be GoldenBaseA at offset 0.'
+}
+if ($paddedLayout.bases[1].name -ne 'GoldenPaddedBase' -or $paddedLayout.bases[1].offset -ne 8) {
+    throw "GoldenPaddedDerived second base must be GoldenPaddedBase at padded offset 8, got '$($paddedLayout.bases[1].offset)'."
+}
+$paddedMembers = @{}
+foreach ($member in @($paddedLayout.members)) { $paddedMembers[$member.name] = $member }
+foreach ($pair in @{ baseA = 0; wide = 8; tail = 16 }.GetEnumerator()) {
+    if (-not $paddedMembers.ContainsKey($pair.Key) -or $paddedMembers[$pair.Key].offset -ne $pair.Value) {
+        throw "GoldenPaddedDerived member '$($pair.Key)' must sit at offset $($pair.Value)."
+    }
+}
+
 $anonymousLayout = $typesByName['GoldenAnonymous']
 if (-not $anonymousLayout) { throw 'JSON layout is missing GoldenAnonymous.' }
 if ($anonymousLayout.grade -ne 'exact') {
@@ -532,6 +598,9 @@ if ($deepNestedPayload.Count -ne 1) {
     throw "GoldenNestedWithAnonymous::Inner must report exactly one nested Payload record, got $($deepNestedPayload.Count)."
 }
 $deepNestedHeaderPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot 'GoldenNestedWithAnonymous.h'))
+if (Test-Path -LiteralPath $deepNestedHeaderPath) {
+    Remove-Item -LiteralPath $deepNestedHeaderPath -Force
+}
 Invoke-PdbInsight @('-q', '--no-cache', '-e', 'header', '-c', 'GoldenNestedWithAnonymous', '-o', $deepNestedHeaderPath, $fixturePdb) | Out-Null
 $deepNestedDeadline = (Get-Date).AddSeconds(20)
 while ((Get-Date) -lt $deepNestedDeadline) {
@@ -542,7 +611,10 @@ if (-not (Test-Path -LiteralPath $deepNestedHeaderPath -PathType Leaf)) {
     throw "Deep nested header export failed: $deepNestedHeaderPath"
 }
 $deepNestedHeaderText = Get-Content -LiteralPath $deepNestedHeaderPath -Raw -Encoding UTF8
-$payloadDeclarations = [regex]::Matches($deepNestedHeaderText, 'struct\s+Payload\s*\r?\n\s*\{').Count
+# Normalise line endings before an anchored match so the assertion is not
+# sensitive to CRLF vs LF handling across PowerShell hosted on Windows/Linux.
+$deepNestedHeaderText = $deepNestedHeaderText -replace "`r`n", "`n"
+$payloadDeclarations = [regex]::Matches($deepNestedHeaderText, "(?m)^[ \t]*struct[ \t]+Payload[ \t]*\n").Count
 if ($payloadDeclarations -ne 1) {
     throw "GoldenNestedWithAnonymous header must emit exactly one Payload declaration, got $payloadDeclarations."
 }
@@ -609,6 +681,49 @@ for ($i = 0; $i -lt $slots.Count; ++$i) {
     }
 }
 Assert-Contains $derivedHeader 'int derived; // 0x8' 'GoldenDerived must preserve the derived-member offset'
+
+# Virtual inheritance must not fabricate a second copy of a virtual base at
+# offset 0. DIA reports offset 0 for the shared virtual base even though its
+# subobject lives behind a vbptr, so expanded output has to skip it and record
+# the limitation instead of printing misleading offsets.
+$virtualDiamondLayout = $typesByName['GoldenVirtualDiamond']
+if (-not $virtualDiamondLayout) { throw 'JSON layout is missing GoldenVirtualDiamond.' }
+if ($virtualDiamondLayout.grade -ne 'layout-only') {
+    throw "GoldenVirtualDiamond grade was '$($virtualDiamondLayout.grade)', expected 'layout-only'."
+}
+$virtualDiamondBaseNames = @($virtualDiamondLayout.bases | ForEach-Object { $_.name })
+if ($virtualDiamondBaseNames -notcontains 'GoldenBaseA') {
+    throw 'GoldenVirtualDiamond must record its virtual GoldenBaseA base.'
+}
+$virtualDiamondVirtualMembers = @($virtualDiamondLayout.members | Where-Object {
+    $_.isBase -and $_.type -eq 'int' -and $_.offset -eq 0 })
+if ($virtualDiamondVirtualMembers.Count -gt 0) {
+    throw 'GoldenVirtualDiamond must not expand the shared virtual base at offset 0.'
+}
+$virtualDiamondIssues = @($virtualDiamondLayout.issues | ForEach-Object { $_.code })
+if ($virtualDiamondIssues -notcontains 'virtual_base') {
+    throw 'GoldenVirtualDiamond must record a virtual_base issue when the virtual base cannot be flattened.'
+}
+$virtualDiamondHeaderPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot 'GoldenVirtualDiamond.h'))
+if (Test-Path -LiteralPath $virtualDiamondHeaderPath) {
+    Remove-Item -LiteralPath $virtualDiamondHeaderPath -Force
+}
+Invoke-PdbInsight @('-q', '--no-cache', '-e', 'header', '-c', 'GoldenVirtualDiamond', '-o', $virtualDiamondHeaderPath, $fixturePdb) | Out-Null
+$virtualDiamondDeadline = (Get-Date).AddSeconds(20)
+while ((Get-Date) -lt $virtualDiamondDeadline -and
+       -not (Test-Path -LiteralPath $virtualDiamondHeaderPath -PathType Leaf)) {
+    Start-Sleep -Milliseconds 150
+}
+if (-not (Test-Path -LiteralPath $virtualDiamondHeaderPath -PathType Leaf)) {
+    throw "Virtual diamond header export failed: $virtualDiamondHeaderPath"
+}
+$virtualDiamondHeader = Get-Content -LiteralPath $virtualDiamondHeaderPath -Raw -Encoding UTF8
+if ($virtualDiamondHeader -notmatch 'virtual GoldenBaseA') {
+    throw 'GoldenVirtualDiamond header must keep the virtual base spelling in the declaration.'
+}
+if ($virtualDiamondHeader -match 'int baseA; // 0x0') {
+    throw 'GoldenVirtualDiamond header must not emit the virtual base member at offset 0.'
+}
 
 # Instantiated templates must survive with a readable specialization name and a
 # partial grade instead of a flattened synthetic identifier.
@@ -738,7 +853,8 @@ if ($layout.typesByName.GoldenDerived.grade -ne 'exact') {
 }
 
 # ABI diff must be part of the reconstruction contract, not a manual-only
-# feature. The v2 fixture adds one type and otherwise mirrors the baseline.
+# feature. The v2 fixture adds one type, grows GoldenDerived, and moves its
+# second base from 0x4 to 0x8.
 $abiDiffPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot 'abi-diff.json'))
 if (Test-Path -LiteralPath $abiDiffPath) { Remove-Item -LiteralPath $abiDiffPath -Force }
 Invoke-PdbInsight @('-q', '--no-cache', '--diff', $fixturePdb, '--diff-output', $abiDiffPath, $fixtureV2Pdb) | Out-Null
@@ -774,12 +890,24 @@ if ($emptyDetail.Count -ne 0) {
     throw "ABI diff must not report member changes with an empty detail; found $($emptyDetail.Count)."
 }
 $derivedSize = @($abiDiff.changes | Where-Object { $_.kind -eq 'type-size-changed' -and $_.type -eq 'GoldenDerived' })
-if ($derivedSize.Count -ne 1 -or $derivedSize[0].before -ne '0xc' -or $derivedSize[0].after -ne '0x10') {
-    throw 'ABI diff must report the GoldenDerived size change from 0xc to 0x10.'
+if ($derivedSize.Count -ne 1 -or $derivedSize[0].before -ne '0xc' -or $derivedSize[0].after -ne '0x18') {
+    throw 'ABI diff must report the GoldenDerived size change from 0xc to 0x18.'
 }
 $derivedMemberType = @($abiDiff.changes | Where-Object { $_.kind -eq 'member-type-changed' -and $_.type -eq 'GoldenDerived' -and $_.detail -eq 'derived' })
 if ($derivedMemberType.Count -ne 1 -or $derivedMemberType[0].after -ne 'long long') {
     throw 'ABI diff must report the GoldenDerived member type change to long long.'
+}
+$derivedBaseMove = @($abiDiff.changes | Where-Object {
+    $_.kind -eq 'base-changed' -and
+    $_.type -eq 'GoldenDerived' -and
+    $_.detail -eq 'base[1]' -and
+    $_.before -eq 'GoldenBaseB@0x4' -and
+    $_.after -eq 'GoldenBaseB@0x8' })
+if ($derivedBaseMove.Count -ne 1) {
+    throw 'ABI diff must report the GoldenBaseB base offset move from 0x4 to 0x8.'
+}
+if ($derivedBaseMove[0].breaking -ne $true) {
+    throw 'A moved base-class offset must be marked as an ABI-breaking change.'
 }
 $vtableAdded = @($abiDiff.changes | Where-Object { $_.kind -eq 'virtual-function-added' -and $_.type -eq 'GoldenWithVTable' -and $_.detail -eq 'extraSlot' })
 if ($vtableAdded.Count -ne 1) {
@@ -975,10 +1103,74 @@ $flattenedCsvLine = @($classesCsvText -split "`r?`n" | Where-Object { $_ -match 
 if ($flattenedCsvLine.Count -eq 0 -or $flattenedCsvLine[0] -notmatch ',1,true,') {
     throw 'CLI classes-csv export must preserve flattened anonymous-union group identity.'
 }
+
+# Expanded base-class rows must stay in offset order and retain their origin
+# base, because SDK regeneration consumes this file directly.
+$expandedCsv = Join-Path $exportRoot 'formats\expanded-derived.csv'
+if (Test-Path -LiteralPath $expandedCsv) { Remove-Item -LiteralPath $expandedCsv -Force }
+Invoke-PdbInsight @('-q', '--no-cache', '--type', 'GoldenDerived',
+    '--expand-base-classes', '-e', 'classes-csv', '-o', $expandedCsv, $fixturePdb) | Out-Null
+$expandedDeadline = (Get-Date).AddSeconds(20)
+while ((Get-Date) -lt $expandedDeadline) {
+    if (Test-Path -LiteralPath $expandedCsv -PathType Leaf) { break }
+    Start-Sleep -Milliseconds 100
+}
+if (-not (Test-Path -LiteralPath $expandedCsv -PathType Leaf)) {
+    throw 'Expanded base-class CSV export produced no file.'
+}
+$expandedRows = @(Get-Content -LiteralPath $expandedCsv -Encoding UTF8 |
+    Where-Object { $_ -match '^GoldenDerived,' })
+if ($expandedRows.Count -lt 3) {
+    throw "Expanded GoldenDerived CSV must expose base and derived members, saw $($expandedRows.Count) rows."
+}
+if ($expandedRows[0] -notmatch '^GoldenDerived,.*,GoldenBaseA::baseA,int,4,0,') {
+    throw 'Expanded CSV must start with GoldenBaseA::baseA at offset 0.'
+}
+if ($expandedRows[1] -notmatch '^GoldenDerived,.*,GoldenBaseB::baseB,int,4,4,') {
+    throw 'Expanded CSV must keep GoldenBaseB::baseB at offset 4.'
+}
+if ($expandedRows[2] -notmatch '^GoldenDerived,.*,derived,int,4,8,') {
+    throw 'Expanded CSV must keep the derived member at offset 8.'
+}
+if ($expandedRows[0] -notmatch ',GoldenBaseA$') {
+    throw 'Expanded CSV must record GoldenBaseA as the origin of inherited baseA.'
+}
+if ($expandedRows[1] -notmatch ',GoldenBaseB$') {
+    throw 'Expanded CSV must record GoldenBaseB as the origin of inherited baseB.'
+}
+if ($expandedRows[2] -match ',[^,]+$') {
+    throw 'Expanded CSV must leave the base-origin column empty for a direct member.'
+}
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['xml'] -Raw -Encoding UTF8) 'grade="' 'CLI xml export must include reconstruction grades'
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['xml'] -Raw -Encoding UTF8) 'isUnionMember="true"' 'CLI xml export must expose flattened anonymous-union member flags'
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['xml'] -Raw -Encoding UTF8) 'unionGroup="1"' 'CLI xml export must expose flattened anonymous-union group identity'
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['xml'] -Raw -Encoding UTF8) 'isAnonymous="' 'CLI xml export must expose anonymity flags'
+
+# The XML export must also carry expanded base-class members with their origin
+# base and resolved offsets, so structured consumers see the same layout the
+# classes-csv export does.
+$xmlFullText = Get-Content -LiteralPath $formatOutputs['xml'] -Raw -Encoding UTF8
+$xmlDerivedStruct = $xmlFullText.IndexOf('<Struct name="GoldenDerived"')
+if ($xmlDerivedStruct -lt 0) {
+    throw 'XML export must include the GoldenDerived struct.'
+}
+$xmlDerivedStructText = $xmlFullText.Substring($xmlDerivedStruct,
+    [Math]::Min(1200, $xmlFullText.Length - $xmlDerivedStruct))
+if ($xmlDerivedStructText -notmatch '<Member name="GoldenBaseA::baseA" type="int" offset="0"') {
+    throw 'XML export must emit GoldenBaseA::baseA at offset 0 when base expansion is on.'
+}
+if ($xmlDerivedStructText -notmatch '<Member name="GoldenBaseB::baseB" type="int" offset="4"') {
+    throw 'XML export must emit GoldenBaseB::baseB at offset 4 when base expansion is on.'
+}
+if ($xmlDerivedStructText -notmatch 'isBaseClass="true"') {
+    throw 'XML export must mark expanded base-class members with isBaseClass.'
+}
+if ($xmlDerivedStructText -notmatch 'name="GoldenBaseA::baseA"[^>]*baseName="GoldenBaseA"') {
+    throw 'XML export must record baseName=GoldenBaseA for an expanded base member.'
+}
+if ($xmlDerivedStructText -notmatch 'name="GoldenBaseB::baseB"[^>]*baseName="GoldenBaseB"') {
+    throw 'XML export must record baseName=GoldenBaseB for an expanded base member.'
+}
 $formatJsonText = Get-Content -LiteralPath $formatOutputs['json'] -Raw -Encoding UTF8
 Assert-Contains $formatJsonText '"schema": "pdb-insight.layout/4"' 'CLI json export must use the layout schema'
 Assert-Contains $formatJsonText '"schemaVersion": 4' 'CLI json export must expose the numeric layout schema version'
@@ -988,6 +1180,23 @@ Assert-Contains $formatJsonText '"templateInstance": ["isInstance", "baseName", 
 Assert-Contains $formatJsonText '"compileability": ["blocksCompile", "requiresExternalDeclarations"]' 'CLI json export schema must document compileability metadata'
 Assert-Contains $formatJsonText '"nestedType": ["name", "kind", "size", "grade", "nestedTypes"]' 'CLI json export schema must document nested-type metadata'
 Assert-Contains $formatJsonText '"displaySection": [' 'CLI json export schema must document display sections'
+Assert-Contains $formatJsonText '"member": ["name", "type", "offset", "size", "access", "isBase", "baseName",' 'CLI json export schema must document base-member origin'
+# Expanded members must retain origin metadata in JSON just like CSV and XML,
+# so scripted consumers can attribute inherited members without name parsing.
+$formatJson = $formatJsonText | ConvertFrom-Json
+$formatDerived = @($formatJson.types | Where-Object { $_.name -eq 'GoldenDerived' })[0]
+if (-not $formatDerived) { throw 'CLI json export must include GoldenDerived.' }
+$formatDerivedMembers = @{}
+foreach ($member in @($formatDerived.members)) { $formatDerivedMembers[[string]$member.name] = $member }
+if ($formatDerivedMembers['baseA'].baseName -ne 'GoldenBaseA') {
+    throw 'JSON export must record baseName=GoldenBaseA for an expanded base member.'
+}
+if ($formatDerivedMembers['baseB'].baseName -ne 'GoldenBaseB') {
+    throw 'JSON export must record baseName=GoldenBaseB for an expanded base member.'
+}
+if ($formatDerivedMembers['derived'].baseName) {
+    throw 'JSON export must leave baseName empty for a direct member.'
+}
 
 # Targeted export: --type must restrict bulk output to the requested records so
 # very large PDBs can be processed without materializing every layout.
@@ -1075,6 +1284,40 @@ foreach ($gradedFormat in @('idl','rust','csharp')) {
     }
 }
 
+# Object exports must preserve a padded multiple-inheritance layout, not just a
+# sum of base sizes. GoldenPaddedDerived places its second base at offset 8 and
+# its tail at 16; an exporter that ignores padding would emit 4 and 12.
+$paddedExportDir = Join-Path $exportRoot 'padded-mi'
+New-Item -ItemType Directory -Path $paddedExportDir -Force | Out-Null
+foreach ($paddedFormat in @('idl','rust','csharp')) {
+    $paddedPath = Join-Path $paddedExportDir "GoldenPaddedDerived.$paddedFormat"
+    if (Test-Path -LiteralPath $paddedPath) { Remove-Item -LiteralPath $paddedPath -Force }
+    Invoke-PdbInsight @('-q', '--no-cache', '--type', 'GoldenPaddedDerived',
+        '-e', $paddedFormat, '-o', $paddedPath, $fixturePdb) | Out-Null
+    $paddedDeadline = (Get-Date).AddSeconds(20)
+    while ((Get-Date) -lt $paddedDeadline) {
+        if (Test-Path -LiteralPath $paddedPath -PathType Leaf) { break }
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not (Test-Path -LiteralPath $paddedPath -PathType Leaf)) {
+        throw "Padded MI export '$paddedFormat' produced no file."
+    }
+}
+$paddedIdl = Get-Content -LiteralPath (Join-Path $paddedExportDir 'GoldenPaddedDerived.idl') -Raw -Encoding UTF8
+if ($paddedIdl -notmatch 'double wide; // offset 8') {
+    throw 'IDL export must place the padded second base member at offset 8.'
+}
+if ($paddedIdl -notmatch 'int tail; // offset 16') {
+    throw 'IDL export must place the padded tail member at offset 16.'
+}
+$paddedCsharp = Get-Content -LiteralPath (Join-Path $paddedExportDir 'GoldenPaddedDerived.csharp') -Raw -Encoding UTF8
+if ($paddedCsharp -notmatch '\[FieldOffset\(8\)\] public double wide;') {
+    throw 'C# export must place the padded second base member at FieldOffset(8).'
+}
+if ($paddedCsharp -notmatch '\[FieldOffset\(16\)\] public int tail;') {
+    throw 'C# export must place the padded tail member at FieldOffset(16).'
+}
+
 # Object exports must preserve the flattened anonymous-union semantics rather
 # than emitting overlapping members as if they were sequential fields.
 $idlText = Get-Content -LiteralPath $formatOutputs['idl'] -Raw -Encoding UTF8
@@ -1097,6 +1340,9 @@ $templateHeaders = @()
 $allHeadersDeadline = (Get-Date).AddSeconds(30)
 while ((Get-Date) -lt $allHeadersDeadline) {
     $templateHeaders = @(Get-ChildItem -LiteralPath $allHeadersRoot -Filter '*GoldenTemplate*' -ErrorAction SilentlyContinue)
+    # The exporter writes through a sibling temp file and renames it into place,
+    # so a scan can catch a *.tmp* file that disappears mid-read. Ignore those.
+    $templateHeaders = @($templateHeaders | Where-Object { $_.Name -notlike '*.tmp*' })
     if ($templateHeaders.Count -ge 2) { break }
     Start-Sleep -Milliseconds 250
 }
@@ -1194,4 +1440,27 @@ if (-not [string]::IsNullOrWhiteSpace($LargePdbPath)) {
 
     Write-Host ("Large PDB filter gate passed ({0}, filter '{1}', {2} rows, {3:N1}s)." -f `
         (Split-Path -Leaf $largePdb), $largeFilter, $largeRows.Count, $largeSeconds)
+
+    # The lazy inventory path exists to get names into the UI before full
+    # layout reconstruction finishes. Pin that it is a real path and that its
+    # output inventory is non-empty.
+    $lazyInventoryLog = Join-Path $exportRoot 'large-lazy-inventory.log'
+    if (Test-Path -LiteralPath $lazyInventoryLog) { Remove-Item -LiteralPath $lazyInventoryLog -Force }
+    $lazyInventoryStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+    $lazyInventoryProcess = Start-Process -FilePath $ExePath -ArgumentList @(
+        '-q', '--no-cache', '--lazy-types', '-l', $largePdb
+    ) -NoNewWindow -Wait -PassThru -RedirectStandardOutput $lazyInventoryLog
+    $lazyInventoryStopwatch.Stop()
+    if ($lazyInventoryProcess.ExitCode -ne 0) {
+        throw "Large-PDB --lazy-types inventory failed with exit code $($lazyInventoryProcess.ExitCode)."
+    }
+    $lazyInventoryText = Get-Content -LiteralPath $lazyInventoryLog -Raw -Encoding UTF8 -ErrorAction SilentlyContinue
+    if ([string]::IsNullOrWhiteSpace($lazyInventoryText) -or
+        $lazyInventoryText -notmatch '(?m)^Classes:' -or
+        $lazyInventoryText -notmatch '(?m)^Structs:' -or
+        $lazyInventoryText -notmatch '(?m)^Unions:') {
+        throw 'Large-PDB --lazy-types inventory produced no type list.'
+    }
+
+    Write-Host ("Large PDB lazy inventory gate passed ({0:N1}s)." -f $lazyInventoryStopwatch.Elapsed.TotalSeconds)
 }
