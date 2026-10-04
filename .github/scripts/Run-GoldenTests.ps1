@@ -485,6 +485,43 @@ if (-not $usesTemplateLayout) { throw 'JSON layout is missing GoldenUsesTemplate
 if ($usesTemplateLayout.grade -ne 'partial') {
     throw "GoldenUsesTemplate grade was '$($usesTemplateLayout.grade)', expected 'partial'."
 }
+
+# A type that combines a template instantiation with an external pointer target
+# must stay partial: the instantiation is readable, but the target UDT is not
+# defined here. This guards against either over-claiming exact or collapsing to
+# layout-only.
+$mixedLayout = $typesByName['GoldenTemplateWithExternal']
+if (-not $mixedLayout) { throw 'JSON layout is missing GoldenTemplateWithExternal.' }
+if ($mixedLayout.grade -ne 'partial') {
+    throw "GoldenTemplateWithExternal grade was '$($mixedLayout.grade)', expected 'partial'."
+}
+$mixedHeaderPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot 'GoldenTemplateWithExternal.h'))
+Invoke-PdbInsight @('--no-cache', '-e', 'header', '-c', 'GoldenTemplateWithExternal', '-o', $mixedHeaderPath, $fixturePdb) | Out-Null
+$mixedDeadline = (Get-Date).AddSeconds(20)
+while ((Get-Date) -lt $mixedDeadline) {
+    if (Test-Path -LiteralPath $mixedHeaderPath -PathType Leaf) { break }
+    Start-Sleep -Milliseconds 150
+}
+if (-not (Test-Path -LiteralPath $mixedHeaderPath -PathType Leaf)) {
+    throw "Mixed template/external header export failed: $mixedHeaderPath"
+}
+$mixedHeader = Get-Content -LiteralPath $mixedHeaderPath -Raw -Encoding UTF8
+Assert-Contains $mixedHeader 'struct GoldenTemplateWithExternal' 'Mixed type must keep its readable name'
+Assert-Contains $mixedHeader 'GoldenTemplate<int>' 'Mixed type must keep the readable template instantiation'
+if ($mixedHeader -notmatch 'partial') {
+    throw 'A type with a readable template instantiation and an external pointer target must be graded partial.'
+}
+
+# Grade precedence: a type carrying any unresolved/external issue must never be
+# downgraded to partial, regardless of issue order or additional template data.
+foreach ($type in @($layout.types)) {
+    $codes = @($type.issues | ForEach-Object { $_.code })
+    $hasUnresolved = $codes -contains 'unresolved_type' -or $codes -contains 'external_type' -or $codes -contains 'anonymous_type' -or $codes -contains 'external_base'
+    if ($hasUnresolved -and $type.grade -ne 'unresolved') {
+        throw "Type '$($type.name)' has unresolved issues but was graded '$($type.grade)'."
+    }
+}
+
 $templatePath = Join-Path $repoRoot 'tests\golden\templates\inventory.tpl'
 $templateOutput = Join-Path $exportRoot 'template-inventory.txt'
 Invoke-PdbInsight @('--no-cache', '-e', 'template', '--template', $templatePath, '-o', $templateOutput, $fixturePdb) | Out-Null
