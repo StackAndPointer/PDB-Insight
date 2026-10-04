@@ -731,12 +731,20 @@ std::wstring PDBHeaderGenerator::GenerateUnionDeclaration(
     const ClassInfo& unionInfo, const ExportSettings& settings,
     NumberDisplayMode numberMode, bool expandBaseClasses, const ModuleInfo* moduleInfo) {
     UNREFERENCED_PARAMETER(expandBaseClasses);
-    UNREFERENCED_PARAMETER(moduleInfo);
     std::wostringstream ss;
     const std::wstring unionName = ProcessDeclarationName(unionInfo.name, settings);
     ss << L"union " << unionName << L"\r\n{\r\n";
-    AppendMemberCollection(ss, unionInfo.members, numberMode, 0, true,
-                           PDB_ACCESS_PUBLIC, false, settings);
+    if (moduleInfo) {
+        // Render from the same structured model the class and struct paths use
+        // so nested anonymous aggregates and resolved offsets stay consistent.
+        const TypeLayoutModel layout = TypeLayoutModel::Build(
+            unionInfo, moduleInfo, false, settings.idaCompatible);
+        AppendLayoutMembers(ss, layout.members, numberMode, 0, true,
+                            PDB_ACCESS_PUBLIC, settings, false, 0);
+    } else {
+        AppendMemberCollection(ss, unionInfo.members, numberMode, 0, true,
+                               PDB_ACCESS_PUBLIC, false, settings);
+    }
     ss << L"};\r\n";
     return ss.str();
 }
