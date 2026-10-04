@@ -1132,6 +1132,15 @@ if ($expandedRows[1] -notmatch '^GoldenDerived,.*,GoldenBaseB::baseB,int,4,4,') 
 if ($expandedRows[2] -notmatch '^GoldenDerived,.*,derived,int,4,8,') {
     throw 'Expanded CSV must keep the derived member at offset 8.'
 }
+if ($expandedRows[0] -notmatch ',GoldenBaseA$') {
+    throw 'Expanded CSV must record GoldenBaseA as the origin of inherited baseA.'
+}
+if ($expandedRows[1] -notmatch ',GoldenBaseB$') {
+    throw 'Expanded CSV must record GoldenBaseB as the origin of inherited baseB.'
+}
+if ($expandedRows[2] -match ',[^,]+$') {
+    throw 'Expanded CSV must leave the base-origin column empty for a direct member.'
+}
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['xml'] -Raw -Encoding UTF8) 'grade="' 'CLI xml export must include reconstruction grades'
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['xml'] -Raw -Encoding UTF8) 'isUnionMember="true"' 'CLI xml export must expose flattened anonymous-union member flags'
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['xml'] -Raw -Encoding UTF8) 'unionGroup="1"' 'CLI xml export must expose flattened anonymous-union group identity'
@@ -1155,6 +1164,12 @@ if ($xmlDerivedStructText -notmatch '<Member name="GoldenBaseB::baseB" type="int
 }
 if ($xmlDerivedStructText -notmatch 'isBaseClass="true"') {
     throw 'XML export must mark expanded base-class members with isBaseClass.'
+}
+if ($xmlDerivedStructText -notmatch 'name="GoldenBaseA::baseA"[^>]*baseName="GoldenBaseA"') {
+    throw 'XML export must record baseName=GoldenBaseA for an expanded base member.'
+}
+if ($xmlDerivedStructText -notmatch 'name="GoldenBaseB::baseB"[^>]*baseName="GoldenBaseB"') {
+    throw 'XML export must record baseName=GoldenBaseB for an expanded base member.'
 }
 $formatJsonText = Get-Content -LiteralPath $formatOutputs['json'] -Raw -Encoding UTF8
 Assert-Contains $formatJsonText '"schema": "pdb-insight.layout/4"' 'CLI json export must use the layout schema'
