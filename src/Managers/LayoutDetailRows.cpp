@@ -153,3 +153,44 @@ std::vector<LayoutDetailRow> BuildClassDetailRows(
     }
     return rows;
 }
+
+std::vector<LayoutDetailRow> BuildEnumDetailRows(
+    const EnumInfo& type, const EnumLayoutModel& layout,
+    NumberDisplayMode numberMode) {
+    auto& lang = LanguageManager::GetInstance();
+    std::vector<LayoutDetailRow> rows;
+    auto addItem = [&rows](const std::wstring& name, const std::wstring& value) {
+        rows.push_back({ name, value });
+    };
+
+    addItem(lang.GetString(L"prop_name", L"Name"), type.name);
+    addItem(lang.GetString(L"col_type", L"Underlying Type"),
+            type.underlyingType.empty()
+                ? lang.GetString(L"comment_na", L"N/A")
+                : type.underlyingType);
+    addItem(lang.GetString(L"prop_reconstruction", L"Reconstruction"),
+            TypeLayoutModel::GradeName(layout.grade));
+    std::wstring issueDescription;
+    for (const auto& issue : layout.issues) {
+        if (!issueDescription.empty()) issueDescription += L"; ";
+        issueDescription += lang.GetString(
+            std::wstring(L"comment_issue_") + issue.code, issue.code);
+        if (!issue.detail.empty()) issueDescription += L": " + issue.detail;
+    }
+    if (issueDescription.empty()) {
+        issueDescription = lang.GetString(L"prop_no_issues", L"(none)");
+    }
+    addItem(lang.GetString(L"prop_reconstruction_issues", L"Issues"),
+            issueDescription);
+    addItem(lang.GetString(L"col_member_count", L"Value Count"),
+            std::to_wstring(type.values.size()));
+    addItem(L"", L"");
+
+    addItem(lang.GetString(L"prop_members_list", L"--- Member List ---"), L"");
+    for (const auto& value : type.values) {
+        addItem(value.name,
+                PDBHeaderGenerator::FormatNumber(
+                    static_cast<ULONGLONG>(value.value), numberMode));
+    }
+    return rows;
+}

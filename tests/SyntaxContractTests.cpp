@@ -529,6 +529,32 @@ int main() {
         return 32;
     }
 
+    // Enum details must be built from the shared enum layout as well, so the
+    // GUI issue list cannot drift from the header/JSON grade contract.
+    EnumInfo detailEnum;
+    detailEnum.name = L"Mode2D";
+    detailEnum.underlyingType = L"std::uint8_t";
+    detailEnum.values.push_back({ L"Mode0", 0 });
+    detailEnum.values.push_back({ L"Mode2D", 2 });
+    const EnumLayoutModel detailEnumLayout =
+        TypeLayoutModel::BuildEnum(detailEnum);
+    const std::vector<LayoutDetailRow> enumDetailRows =
+        BuildEnumDetailRows(detailEnum, detailEnumLayout, NUMBER_HEX);
+    bool enumDetailSawGrade = false;
+    bool enumDetailSawValues = false;
+    for (const auto& row : enumDetailRows) {
+        if (row.name == L"Reconstruction" && row.value == L"exact") {
+            enumDetailSawGrade = true;
+        }
+        if (row.name == L"Mode0" && row.value == L"0x0") {
+            enumDetailSawValues = true;
+        }
+    }
+    if (!enumDetailSawGrade || !enumDetailSawValues) {
+        std::wcerr << L"Enum details must come from the shared enum layout model.\n";
+        return 33;
+    }
+
     std::wcout << L"Syntax contract checks passed.\n";
     return 0;
 }
