@@ -236,6 +236,11 @@ const ClassInfo* FindCommandLineType(const ModuleInfo& module, const std::wstrin
 bool CommandLineTypeMatches(const ClassInfo& type, const std::wstring& filter) {
     if (filter.empty()) return false;
     if (_wcsicmp(type.name.c_str(), filter.c_str()) == 0) return true;
+    // Filters are also accepted as plain substrings, because real PDBs spell
+    // types with namespace and template qualifiers that users rarely type in
+    // full. Keep the exact and flattened comparisons first so a precise filter
+    // cannot accidentally pull in unrelated records.
+    if (type.name.find(filter) != std::wstring::npos) return true;
     const std::wstring flattenedFilter = PDBHeaderGenerator::FlattenName(filter);
     return _wcsicmp(PDBHeaderGenerator::FlattenName(type.name).c_str(),
                     flattenedFilter.c_str()) == 0;
