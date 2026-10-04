@@ -41,7 +41,7 @@ public:
                      bool expandBaseClasses) {
         if (index >= classes.size()) return L"";
         const auto& cls = classes[index];
-        const std::wstring key = GradeKey(cls.name, expandBaseClasses);
+        const std::wstring key = GradeKey(cls, expandBaseClasses);
         std::lock_guard<std::mutex> lock(m_mutex);
         auto it = m_entries.find(key);
         if (it != m_entries.end()) {
@@ -53,7 +53,7 @@ public:
 
     // Called from a worker thread: computing a layout never touches the UI.
     std::wstring ComputeAndStore(const ClassInfo& cls, bool expandBaseClasses) {
-        const std::wstring key = GradeKey(cls.name, expandBaseClasses);
+        const std::wstring key = GradeKey(cls, expandBaseClasses);
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             auto it = m_entries.find(key);
@@ -80,17 +80,29 @@ public:
         m_order.clear();
     }
 
-    bool Contains(const std::wstring& name, bool expandBaseClasses) const {
-        const std::wstring key = GradeKey(name, expandBaseClasses);
+    bool Contains(const ClassInfo& cls, bool expandBaseClasses) const {
+        const std::wstring key = GradeKey(cls, expandBaseClasses);
         std::lock_guard<std::mutex> lock(m_mutex);
         return m_entries.find(key) != m_entries.end();
     }
+
+    static bool IsInventoryOnly(const ClassInfo& cls) {
+        return cls.members.empty() && cls.baseClasses.empty() &&
+            cls.nestedTypes.empty() && cls.size == 0;
+    }
+
+    static std::wstring GradeKey(const ClassInfo& cls, bool expandBaseClasses) {
+        std::wstring key = cls.name +
+            (expandBaseClasses ? L"\x1fbase" : L"\x1fflat");
+        // Inventory records only know a name and a size. Keep them in a
+        // separate cache namespace from fully materialized records so a
+        // background prefetch cannot poison the grade shown after selection.
+        key += IsInventoryOnly(cls) ? L"\x1finventory" : L"\x1fdetail";
+        return key;
+    }
+
 private:
     static constexpr size_t kMaxEntries = 4096;
-
-    static std::wstring GradeKey(const std::wstring& name, bool expandBaseClasses) {
-        return name + (expandBaseClasses ? L"\x1fbase" : L"\x1fflat");
-    }
 
     std::list<std::pair<std::wstring, std::wstring>> m_order;
     std::unordered_map<std::wstring,
@@ -124,6 +136,11 @@ public:
 
     void Enqueue(const ClassInfo* type, bool expandBaseClasses) {
         if (!type) return;
+        // Inventory-only records have no member/base/nested detail yet. Letting
+        // the prefetch worker compute a grade for them would publish a
+        // layout-only answer that is wrong the moment the record is
+        // materialized on demand.
+        if (ClassGradeCache::IsInventoryOnly(*type)) return;
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             if (m_stop || m_queued.size() > 512) return;
@@ -141,9 +158,9 @@ private:
     };
 
     static std::wstring GradeKeyFor(const ClassInfo& type, bool expandBaseClasses) {
-        return type.name +
-            (expandBaseClasses ? L"\x1fbase" : L"\x1fflat") +
-            (type.members.empty() && type.baseClasses.empty() && type.size == 0 ? L"\x1finventory" : L"\x1fdetail");
+        // Must match ClassGradeCache::GradeKey so the queued-set entries line
+        // up with the cache namespace the worker writes into.
+        return ClassGradeCache::GradeKey(type, expandBaseClasses);
     }
 
 
@@ -159,7 +176,7 @@ private:
                 m_queued.erase(GradeKeyFor(*item.type, item.expandBaseClasses));
             }
             if (!item.type) continue;
-            if (!g_classGradeCache.Contains(item.type->name, item.expandBaseClasses)) {
+            if (!g_classGradeCache.Contains(*item.type, item.expandBaseClasses)) {
                 g_classGradeCache.ComputeAndStore(*item.type, item.expandBaseClasses);
             }
             HWND listView = hListView;

@@ -7,6 +7,7 @@
 #include <map>
 #include <functional>
 #include <fstream>
+#include <windows.h>
 
 namespace {
 std::wstring RenderTypeQualifiers(const TypeRef& type) {
@@ -685,10 +686,29 @@ bool PDBHeaderGenerator::WriteTextFileUtf8(const std::wstring& filePath,
     WideCharToMultiByte(CP_UTF8, 0, content.c_str(),
                         static_cast<int>(content.size()),
                         bytes.data(), required, nullptr, nullptr);
-    std::ofstream out(filePath, std::ios::binary | std::ios::trunc);
-    if (!out.is_open()) return false;
-    out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-    return out.good();
+
+    // Write to a sibling temp file and swap it into place so concurrent
+    // readers (including CLI-driven golden tests and a GUI that refreshes on a
+    // worker thread) never observe a half-written header.
+    const std::wstring tempPath = filePath + L".tmp" +
+        std::to_wstring(GetCurrentProcessId()) + L"-" +
+        std::to_wstring(GetTickCount64());
+    {
+        std::ofstream out(tempPath, std::ios::binary | std::ios::trunc);
+        if (!out.is_open()) return false;
+        out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        if (!out.good()) {
+            out.close();
+            DeleteFileW(tempPath.c_str());
+            return false;
+        }
+    }
+    if (!MoveFileExW(tempPath.c_str(), filePath.c_str(),
+                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        DeleteFileW(tempPath.c_str());
+        return false;
+    }
+    return true;
 }
 
 std::wstring PDBHeaderGenerator::FormatNumber(ULONGLONG value, NumberDisplayMode mode) {

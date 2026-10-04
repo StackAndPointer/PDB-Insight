@@ -542,7 +542,10 @@ if (-not (Test-Path -LiteralPath $deepNestedHeaderPath -PathType Leaf)) {
     throw "Deep nested header export failed: $deepNestedHeaderPath"
 }
 $deepNestedHeaderText = Get-Content -LiteralPath $deepNestedHeaderPath -Raw -Encoding UTF8
-$payloadDeclarations = [regex]::Matches($deepNestedHeaderText, '(?m)^\s*struct\s+Payload\s*$').Count
+# Normalise line endings before an anchored match so the assertion is not
+# sensitive to CRLF vs LF handling across PowerShell hosted on Windows/Linux.
+$deepNestedHeaderText = $deepNestedHeaderText -replace "`r`n", "`n"
+$payloadDeclarations = [regex]::Matches($deepNestedHeaderText, "(?m)^[ \t]*struct[ \t]+Payload[ \t]*\n").Count
 if ($payloadDeclarations -ne 1) {
     throw "GoldenNestedWithAnonymous header must emit exactly one Payload declaration, got $payloadDeclarations."
 }
