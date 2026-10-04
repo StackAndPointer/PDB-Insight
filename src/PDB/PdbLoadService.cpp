@@ -67,7 +67,10 @@ PdbLoadResult PdbLoadService::Load(
     // would silently turn a lazy load into a detailed load.
     if (lazyTypeInventory) {
         const auto parseStart = std::chrono::steady_clock::now();
-        result.module = parser->ParseModuleInventory();
+        // The GUI consumes the inventory buckets directly, so classify the
+        // same way ParseModule does; the CLI list path keeps its flat classes
+        // bucket through the default argument.
+        result.module = parser->ParseModuleInventory(!requestedCachePath.empty());
         result.parseMs = ElapsedMs(parseStart);
         result.cancelled = parser->WasCancelled();
         if (!result.cancelled && (!result.module.classes.empty() ||

@@ -46,14 +46,18 @@ public:
     // Build the UDT inventory only. Records are named, sized, and classified,
     // but members, bases, vtables, and nested types are resolved later through
     // MaterializeType. This is the fast path used for large-PDB UI startup.
-    ModuleInfo ParseModuleInventory();
+    // When classifyByUdtKind is false the global classes bucket keeps every
+    // UDT (the historical --lazy-types listing); when true records are split
+    // into classes/structs/unions exactly as the full parse does, which is
+    // what the GUI tree needs so a row index maps to one inventory occurrence.
+    ModuleInfo ParseModuleInventory(bool classifyByUdtKind = false);
 
     // Resolve the full record details for one inventory entry. DIA can expose
     // duplicate UDT records for templates and injected class names, so callers
     // address the record by name plus its 0-based occurrence in that inventory
     // group. Returns false when that occurrence does not exist.
     bool MaterializeType(const std::wstring& qualifiedName, ClassInfo& classInfo,
-                         size_t occurrence = 0);
+                         size_t occurrence = 0, bool byUdtKind = false);
 
     bool HasMaterializationIndex() const { return m_inventorySymbolsLoaded; }
 
@@ -74,7 +78,8 @@ private:
     void ParseFunctions(IDiaSymbol* pGlobal, ModuleInfo& moduleInfo);
     void RenderFunctionSignatures(ModuleInfo& moduleInfo);
     void ParseUdtSymbols(IDiaSymbol* pGlobal, ModuleInfo& moduleInfo);
-    void ParseUdtInventory(IDiaSymbol* pGlobal, ModuleInfo& moduleInfo);
+    void ParseUdtInventory(IDiaSymbol* pGlobal, ModuleInfo& moduleInfo,
+                           bool classifyByUdtKind);
     void ParseUdtSymbolsSingleSession(IDiaSymbol* pGlobal, ModuleInfo& moduleInfo);
     void ParseEnums(IDiaSymbol* pGlobal, ModuleInfo& moduleInfo);
     void ParseGlobalVariables(IDiaSymbol* pGlobal, ModuleInfo& moduleInfo);

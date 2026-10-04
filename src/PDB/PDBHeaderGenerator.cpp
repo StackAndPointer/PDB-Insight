@@ -678,6 +678,10 @@ bool PDBHeaderGenerator::GenerateExplicitEnumsHeader(
 bool PDBHeaderGenerator::WriteTextFileUtf8(const std::wstring& filePath,
                                            const std::wstring& content) {
     if (filePath.empty()) return false;
+    std::wstring logicalPath = filePath;
+    for (auto& ch : logicalPath) {
+        if (ch == L'/') ch = L'\\';
+    }
     const int required = WideCharToMultiByte(CP_UTF8, 0, content.c_str(),
                                              static_cast<int>(content.size()),
                                              nullptr, 0, nullptr, nullptr);
@@ -690,7 +694,7 @@ bool PDBHeaderGenerator::WriteTextFileUtf8(const std::wstring& filePath,
     // Write to a sibling temp file and swap it into place so concurrent
     // readers (including CLI-driven golden tests and a GUI that refreshes on a
     // worker thread) never observe a half-written header.
-    const std::wstring tempPath = filePath + L".tmp" +
+    const std::wstring tempPath = logicalPath + L".tmp" +
         std::to_wstring(GetCurrentProcessId()) + L"-" +
         std::to_wstring(GetTickCount64());
     {
@@ -703,7 +707,7 @@ bool PDBHeaderGenerator::WriteTextFileUtf8(const std::wstring& filePath,
             return false;
         }
     }
-    if (!MoveFileExW(tempPath.c_str(), filePath.c_str(),
+    if (!MoveFileExW(tempPath.c_str(), logicalPath.c_str(),
                      MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
         DeleteFileW(tempPath.c_str());
         return false;

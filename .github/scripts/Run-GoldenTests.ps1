@@ -532,6 +532,9 @@ if ($deepNestedPayload.Count -ne 1) {
     throw "GoldenNestedWithAnonymous::Inner must report exactly one nested Payload record, got $($deepNestedPayload.Count)."
 }
 $deepNestedHeaderPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot 'GoldenNestedWithAnonymous.h'))
+if (Test-Path -LiteralPath $deepNestedHeaderPath) {
+    Remove-Item -LiteralPath $deepNestedHeaderPath -Force
+}
 Invoke-PdbInsight @('-q', '--no-cache', '-e', 'header', '-c', 'GoldenNestedWithAnonymous', '-o', $deepNestedHeaderPath, $fixturePdb) | Out-Null
 $deepNestedDeadline = (Get-Date).AddSeconds(20)
 while ((Get-Date) -lt $deepNestedDeadline) {

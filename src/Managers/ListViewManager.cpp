@@ -290,7 +290,8 @@ private:
             result->index = item.request.index;
             result->name = item.request.name;
             result->success = item.session->MaterializeType(
-                item.request.name, result->classInfo, item.request.occurrence);
+                item.request.name, result->classInfo, item.request.occurrence,
+                true);
 
             MaterializeResult* raw = result.release();
             HWND owner = raw->owner;
@@ -717,6 +718,19 @@ void PopulateListView(HTREEITEM hItem)
                     request.group = materializeGroup;
                     request.index = idx;
                     request.name = pClass->name;
+                    // DIA can expose several UDTs with the same name. The
+                    // inventory lists them in enumeration order, so the row's
+                    // position among earlier same-kind records is exactly the
+                    // occurrence MaterializeType expects.
+                    const std::vector<ClassInfo>* groupTypes =
+                        materializeGroup == 0 ? &g_moduleInfo.classes
+                        : (materializeGroup == 1 ? &g_moduleInfo.structs
+                                                 : &g_moduleInfo.unions);
+                    for (size_t i = 0; i < idx; ++i) {
+                        if ((*groupTypes)[i].name == request.name) {
+                            ++request.occurrence;
+                        }
+                    }
                     g_classMaterializer.Enqueue(std::move(parserSession),
                                                 std::move(request));
                 }

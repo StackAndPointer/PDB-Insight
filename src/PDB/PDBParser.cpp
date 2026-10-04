@@ -721,7 +721,7 @@ void PDBParser::ParseFunctions(IDiaSymbol* pGlobal, ModuleInfo& moduleInfo) {
     }
 }
 
-ModuleInfo PDBParser::ParseModuleInventory() {
+ModuleInfo PDBParser::ParseModuleInventory(bool classifyByUdtKind) {
     ModuleInfo moduleInfo;
     if (!m_pGlobal) return moduleInfo;
 
@@ -733,7 +733,7 @@ ModuleInfo PDBParser::ParseModuleInventory() {
     }
 
     if (!ReportProgress(5, L"Enumerating types...")) return ModuleInfo();
-    ParseUdtInventory(m_pGlobal, moduleInfo);
+    ParseUdtInventory(m_pGlobal, moduleInfo, classifyByUdtKind);
     if (!ReportProgress(35, L"Parsing functions...")) return ModuleInfo();
     ParseFunctions(m_pGlobal, moduleInfo);
     if (!ReportProgress(70, L"Parsing global variables...")) return ModuleInfo();
@@ -746,13 +746,15 @@ ModuleInfo PDBParser::ParseModuleInventory() {
 }
 
 bool PDBParser::MaterializeType(const std::wstring& qualifiedName, ClassInfo& classInfo,
-                                size_t occurrence) {
+                                size_t occurrence, bool byUdtKind) {
     if (!m_pGlobal || qualifiedName.empty()) return false;
     if (!m_inventorySymbolsLoaded) {
         ModuleInfo ignored;
-        ParseUdtInventory(m_pGlobal, ignored);
+        ParseUdtInventory(m_pGlobal, ignored, byUdtKind);
     }
-    auto entry = m_inventorySymbols.find(qualifiedName);
+    const std::wstring key = byUdtKind
+        ? qualifiedName + L"\x1fkind" : qualifiedName;
+    auto entry = m_inventorySymbols.find(key);
     if (entry == m_inventorySymbols.end() || entry->second.empty() ||
         occurrence >= entry->second.size()) {
         return false;
@@ -768,7 +770,8 @@ bool PDBParser::MaterializeType(const std::wstring& qualifiedName, ClassInfo& cl
     return !classInfo.name.empty();
 }
 
-void PDBParser::ParseUdtInventory(IDiaSymbol* pGlobal, ModuleInfo& moduleInfo) {
+void PDBParser::ParseUdtInventory(IDiaSymbol* pGlobal, ModuleInfo& moduleInfo,
+                                  bool classifyByUdtKind) {
     m_inventorySymbolsLoaded = true;
     IDiaEnumSymbols* enumSymbols = nullptr;
     if (FAILED(pGlobal->findChildren(SymTagUDT, nullptr, nsNone, &enumSymbols)) || !enumSymbols) {
@@ -784,7 +787,12 @@ void PDBParser::ParseUdtInventory(IDiaSymbol* pGlobal, ModuleInfo& moduleInfo) {
         if (!IsAnonymousTypeName(name) &&
             (udtKind == UdtClass || udtKind == UdtStruct || udtKind == UdtUnion)) {
             symbol->AddRef();
-            m_inventorySymbols[name].push_back(symbol);
+            // The GUI addresses a record by (name, index inside its kind
+            // bucket) so it must share the full parse's classification. The
+            // CLI keeps the historical flat name-keyed listing.
+            const std::wstring key = classifyByUdtKind
+                ? name + L"\x1fkind" : name;
+            m_inventorySymbols[key].push_back(symbol);
             ClassInfo classInfo{};
             classInfo.name = name;
             classInfo.isStruct = udtKind == UdtStruct;
@@ -792,9 +800,15 @@ void PDBParser::ParseUdtInventory(IDiaSymbol* pGlobal, ModuleInfo& moduleInfo) {
             symbol->get_length(&classInfo.size);
             classInfo.alignment = 0;
             classInfo.alignmentKnown = false;
-            if (classInfo.isUnion) moduleInfo.unions.push_back(std::move(classInfo));
-            else if (classInfo.isStruct) moduleInfo.structs.push_back(std::move(classInfo));
-            else moduleInfo.classes.push_back(std::move(classInfo));
+            if (!classifyByUdtKind) {
+                moduleInfo.classes.push_back(std::move(classInfo));
+            } else if (classInfo.isUnion) {
+                moduleInfo.unions.push_back(std::move(classInfo));
+            } else if (classInfo.isStruct) {
+                moduleInfo.structs.push_back(std::move(classInfo));
+            } else {
+                moduleInfo.classes.push_back(std::move(classInfo));
+            }
         }
         symbol->Release();
     }
