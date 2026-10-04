@@ -129,6 +129,7 @@ bool LoadingManager::StartTask(HWND owner, const std::wstring& path, bool downlo
             result->pdbPath = pdbPath;
         }
         result->backgroundMs = ElapsedMs(backgroundStart);
+        task->fullResultPosted.store(true);
         PostResult(std::move(result));
     }).detach();
 
@@ -150,6 +151,7 @@ void LoadingManager::Shutdown() {
     if (s_task) {
         s_task->cancelled.store(true);
         s_task->owner.store(nullptr);
+        s_task->fullResultPosted.store(true);
     }
     s_active.store(false);
     s_task.reset();
@@ -201,7 +203,7 @@ void LoadingManager::HandleMessage(HWND hWnd, UINT message, WPARAM wParam, LPARA
         }
         // Do not clobber a real load that already completed while this
         // inventory message was queued.
-        if (g_pdbLoaded) return;
+        if (g_pdbLoaded || quick->result.task->fullResultPosted.load()) return;
         g_moduleInfo = std::move(quick->result.module);
         g_pdbLoaded = true;
         ClearSearchBox();

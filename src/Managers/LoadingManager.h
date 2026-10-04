@@ -11,6 +11,7 @@ constexpr UINT WM_APP_LOADING_QUICK = WM_APP + 42;
 struct LoadingTaskState {
     std::atomic<HWND> owner{nullptr};
     std::atomic_bool cancelled{false};
+    std::atomic_bool fullResultPosted{false};
 };
 
 struct LoadingProgress {

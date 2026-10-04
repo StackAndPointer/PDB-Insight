@@ -328,7 +328,7 @@ std::wstring ResolveCommandLineFile(const std::wstring& requested,
 bool CommandLineManager::ShouldRunCommandLine() const {
     return m_options.showHelp || m_options.quietMode ||
         ShouldExport() || ShouldListClasses() || !m_options.diffPdbPath.empty() ||
-        (m_options.lazyTypeInventory && HasValidPdbPath());
+        (m_options.lazyTypeInventory && m_options.listClasses && HasValidPdbPath());
 }
 
 int CommandLineManager::RunCommandLine() const {
@@ -369,6 +369,11 @@ int CommandLineManager::RunCommandLine() const {
 
     int lastReportedProgress = -1;
     std::vector<std::wstring> stageTimings;
+    if (m_options.lazyTypeInventory && !m_options.listClasses && m_options.exportFormat.empty()) {
+        WriteCommandLineLine(errorOutput, L"--lazy-types currently requires --list; targeted exports always materialize full records.");
+        if (SUCCEEDED(comResult)) CoUninitialize();
+        return 2;
+    }
     PdbLoadResult loadResult = PdbLoadService::Load(
         pdbPath,
         m_options.cachePath,
@@ -382,7 +387,7 @@ int CommandLineManager::RunCommandLine() const {
         },
         nullptr,
         ConfigManager::GetInstance().GetExportSettings().reconstructNestedTypes,
-        m_options.lazyTypeInventory);
+        m_options.lazyTypeInventory && m_options.listClasses);
     if (!loadResult.success) {
         WriteCommandLineLine(errorOutput, L"Failed to open PDB: " + loadResult.errorMessage);
         return 3;

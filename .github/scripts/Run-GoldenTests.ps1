@@ -1194,4 +1194,27 @@ if (-not [string]::IsNullOrWhiteSpace($LargePdbPath)) {
 
     Write-Host ("Large PDB filter gate passed ({0}, filter '{1}', {2} rows, {3:N1}s)." -f `
         (Split-Path -Leaf $largePdb), $largeFilter, $largeRows.Count, $largeSeconds)
+
+    # The lazy inventory path exists to get names into the UI before full
+    # layout reconstruction finishes. Pin that it is a real path and that its
+    # output inventory is non-empty.
+    $lazyInventoryLog = Join-Path $exportRoot 'large-lazy-inventory.log'
+    if (Test-Path -LiteralPath $lazyInventoryLog) { Remove-Item -LiteralPath $lazyInventoryLog -Force }
+    $lazyInventoryStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+    $lazyInventoryProcess = Start-Process -FilePath $ExePath -ArgumentList @(
+        '-q', '--no-cache', '--lazy-types', '-l', $largePdb
+    ) -NoNewWindow -Wait -PassThru -RedirectStandardOutput $lazyInventoryLog
+    $lazyInventoryStopwatch.Stop()
+    if ($lazyInventoryProcess.ExitCode -ne 0) {
+        throw "Large-PDB --lazy-types inventory failed with exit code $($lazyInventoryProcess.ExitCode)."
+    }
+    $lazyInventoryText = Get-Content -LiteralPath $lazyInventoryLog -Raw -Encoding UTF8 -ErrorAction SilentlyContinue
+    if ([string]::IsNullOrWhiteSpace($lazyInventoryText) -or
+        $lazyInventoryText -notmatch '(?m)^Classes:' -or
+        $lazyInventoryText -notmatch '(?m)^Structs:' -or
+        $lazyInventoryText -notmatch '(?m)^Unions:') {
+        throw 'Large-PDB --lazy-types inventory produced no type list.'
+    }
+
+    Write-Host ("Large PDB lazy inventory gate passed ({0:N1}s)." -f $lazyInventoryStopwatch.Elapsed.TotalSeconds)
 }
