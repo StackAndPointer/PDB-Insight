@@ -206,7 +206,7 @@ if (-not (Test-Path $syntaxFixturePdb)) {
 $syntaxContractSource = Join-Path $repoRoot 'tests\SyntaxContractTests.cpp'
 $syntaxContractShim = Join-Path $repoRoot 'tests\SyntaxContractShim.cpp'
 $syntaxContractExe = Join-Path $repoRoot 'SyntaxContractTests.exe'
-$syntaxContractCommand = "call `"$vcvars`" >nul && cl.exe /nologo /std:c++17 /EHsc /I`"$repoRoot\src\Managers`" /I`"$repoRoot\src\PDB`" /I`"$repoRoot`" /I`"$repoRoot\src`" `"$syntaxContractSource`" `"$syntaxContractShim`" `"$repoRoot\src\Managers\HeaderSyntaxSpans.cpp`" `"$repoRoot\src\Managers\HeaderRenderPlan.cpp`" `"$repoRoot\src\Managers\LayoutDetailRows.cpp`" `"$repoRoot\src\PDB\PDBHeaderGenerator.cpp`" `"$repoRoot\src\PDB\TypeLayoutModel.cpp`" /link user32.lib gdi32.lib /Fe:`"$syntaxContractExe`""
+$syntaxContractCommand = "call `"$vcvars`" >nul && cl.exe /nologo /std:c++17 /EHsc /I`"$repoRoot\src\Managers`" /I`"$repoRoot\src\PDB`" /I`"$repoRoot`" /I`"$repoRoot\src`" `"$syntaxContractSource`" `"$syntaxContractShim`" `"$repoRoot\src\Managers\HeaderSyntaxSpans.cpp`" `"$repoRoot\src\Managers\HeaderRenderPlan.cpp`" `"$repoRoot\src\Managers\LayoutDetailRows.cpp`" `"$repoRoot\src\PDB\PDBHeaderGenerator.cpp`" `"$repoRoot\src\PDB\TypeLayoutModel.cpp`" `"$repoRoot\src\PDB\TypeOverrideStore.cpp`" /link user32.lib gdi32.lib /Fe:`"$syntaxContractExe`""
 cmd.exe /d /s /c $syntaxContractCommand
 if ($LASTEXITCODE -ne 0) {
     throw "Failed to build syntax contract tests (exit code $LASTEXITCODE)."
@@ -409,6 +409,20 @@ if ($xmlEnum -notmatch 'grade="exact"') {
 $derivedHeader = Get-Content -LiteralPath (Join-Path $exportRoot 'GoldenDerived.h') -Raw -Encoding UTF8
 Assert-Contains $derivedHeader 'int derived; // 0x8' 'GoldenDerived must preserve the derived-member offset'
 Assert-Contains $derivedHeader 'struct GoldenDerived : GoldenBaseA, GoldenBaseB' 'GoldenDerived must preserve base classes'
+# Type-recovery override: --rename must flow through the shared header pipeline
+# so a corrected base-class spelling appears in emitted headers.
+$overrideHeaderPath = Join-Path $exportRoot 'GoldenDerived_overridden.h'
+Invoke-PdbInsight @('-q', '--no-cache', '--rename', 'GoldenBaseA=RenamedBaseA',
+    '-e', 'header', '-c', 'GoldenDerived', '-o', $overrideHeaderPath, $fixturePdb) | Out-Null
+$overrideDeadline = (Get-Date).AddSeconds(20)
+while ((Get-Date) -lt $overrideDeadline) {
+    if (Test-Path -LiteralPath $overrideHeaderPath -PathType Leaf) { break }
+    Start-Sleep -Milliseconds 100
+}
+if (-not (Test-Path -LiteralPath $overrideHeaderPath -PathType Leaf)) {
+    throw '--rename header export produced no file.'
+}
+Assert-Contains (Get-Content -LiteralPath $overrideHeaderPath -Raw -Encoding UTF8) 'RenamedBaseA' '--rename must apply the corrected base-class spelling'
 
 # Structured layout contract. The JSON export is the canonical machine-readable
 # representation; assert offsets, sizes, bases, grades and vtable slots against

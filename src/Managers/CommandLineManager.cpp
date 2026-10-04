@@ -8,6 +8,7 @@
 #include "PdbLoadService.h"
 #include "AbiDiffer.h"
 #include "TemplateExporter.h"
+#include "TypeOverrideStore.h"
 #include "LanguageManager.h"
 #include <sstream>
 #include <algorithm>
@@ -98,6 +99,14 @@ bool CommandLineManager::ParseCommandLine(LPWSTR lpCmdLine) {
             std::wstring value;
             if (takeValue(value)) m_options.templatePath = ExtractFilePath(value);
         }
+        else if (lowerArg == L"--overrides") {
+            std::wstring value;
+            if (takeValue(value)) m_options.overrideProfilePath = ExtractFilePath(value);
+        }
+        else if (lowerArg == L"--rename") {
+            std::wstring value;
+            if (takeValue(value) && !value.empty()) m_options.renameSpecs.push_back(value);
+        }
         else if (lowerArg == L"--type" || lowerArg == L"--type-filter") {
             std::wstring value;
             if (takeValue(value) && !value.empty()) {
@@ -138,6 +147,8 @@ std::wstring CommandLineManager::GetHelpText() const {
     help += L"  -d, --download     Auto-download PDB for DLL/EXE files\n";
     help += L"  -e, --export <format> Export format: csv, classes-csv, xml, json, enums, idl, rust, csharp, header, allheaders, template\n";
     help += L"      --template <path>  Template file for -e template\n";
+    help += L"      --overrides <path> Type override profile (Original=Renamed per line)\n";
+    help += L"      --rename <old=new>  Rename a recovered type (repeatable)\n";
     help += L"  -o, --output <path> Output file/directory path\n";
     help += L"  -c, --class <name> Export specific class/struct\n";
     help += L"      --type <name>  Restrict bulk exports to a type (repeatable)\n";
@@ -345,6 +356,22 @@ int CommandLineManager::RunCommandLine() const {
     const std::wstring configuredLanguage = ConfigManager::GetInstance().GetLanguage();
     if (!LanguageManager::GetInstance().LoadLanguageByCode(configuredLanguage)) {
         LanguageManager::GetInstance().DetectAndLoadSystemLanguage();
+    }
+    // Type-recovery overrides (--overrides profile plus repeatable --rename
+    // old=new specs) feed the shared header/export pipeline, so a corrected
+    // name appears in headers, JSON, CSV, XML, and cross-language output.
+    TypeOverrideStore::GetInstance().Clear();
+    if (!m_options.overrideProfilePath.empty()) {
+        if (!TypeOverrideStore::GetInstance().Load(m_options.overrideProfilePath)) {
+            WriteCommandLineLine(errorOutput, L"Failed to load override profile: " + m_options.overrideProfilePath);
+            return 2;
+        }
+    }
+    for (const auto& spec : m_options.renameSpecs) {
+        if (!TypeOverrideStore::GetInstance().ApplyRenameSpec(spec)) {
+            WriteCommandLineLine(errorOutput, L"Invalid --rename spec (expected old=new): " + spec);
+            return 2;
+        }
     }
     HRESULT comResult = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     if (FAILED(comResult) && comResult != RPC_E_CHANGED_MODE) {

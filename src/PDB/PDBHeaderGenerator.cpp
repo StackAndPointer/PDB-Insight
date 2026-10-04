@@ -2,6 +2,7 @@
 #include "PDBParser.h"
 #include "TypeLayoutModel.h"
 #include "LanguageManager.h"
+#include "TypeOverrideStore.h"
 #include <algorithm>
 #include <set>
 #include <map>
@@ -63,7 +64,7 @@ std::wstring RenderDeclarationImpl(const TypeRef& type, const std::wstring& name
     }
     case TypeRefKind::Named:
     default: {
-        std::wstring renderedName = type.name;
+        std::wstring renderedName = TypeOverrideStore::GetInstance().ResolveName(type.name);
         if (annotateUnresolved &&
             (type.isUnresolved || renderedName.empty() ||
              renderedName == L"anonymous" ||
@@ -494,8 +495,9 @@ std::wstring BuildBaseList(const ClassInfo& classInfo, const ExportSettings& set
     for (size_t i = 0; i < classInfo.baseClasses.size(); ++i) {
         if (i > 0) result += L", ";
         const auto& base = classInfo.baseClasses[i];
+        const std::wstring resolvedBaseName = TypeOverrideStore::GetInstance().ResolveName(base.name);
         const std::wstring baseName = settings.flattenNamespaces
-            ? PDBHeaderGenerator::FlattenName(base.name) : base.name;
+            ? PDBHeaderGenerator::FlattenName(resolvedBaseName) : resolvedBaseName;
         if (includeAccess) {
             const std::wstring access = PDBHeaderGenerator::AccessTypeToString(base.access);
             if (!access.empty()) result += access + L" ";
@@ -1268,7 +1270,8 @@ std::wstring PDBHeaderGenerator::RenderDeclaration(const TypeRef& type, const st
 
 std::wstring PDBHeaderGenerator::ProcessTypeName(const std::wstring& name,
                                                  const ExportSettings& settings) {
-    std::wstring result = settings.flattenNamespaces ? FlattenName(name) : name;
+    std::wstring result = TypeOverrideStore::GetInstance().ResolveName(name);
+    result = settings.flattenNamespaces ? FlattenName(result) : result;
     return settings.removeVoidParams ? RemoveVoidParams(result) : result;
 }
 
@@ -1278,12 +1281,13 @@ std::wstring PDBHeaderGenerator::ProcessDeclarationName(
     // their original spelling. Only flatten when the caller explicitly asked
     // for flattened namespaces, and even then keep a leading comment that
     // records the true PDB identity.
-    if (!settings.flattenNamespaces) return name;
+    const std::wstring resolved = TypeOverrideStore::GetInstance().ResolveName(name);
+    if (!settings.flattenNamespaces) return resolved;
     const bool templateName =
         name.find(L'<') != std::wstring::npos && name.find(L'>') != std::wstring::npos;
-    std::wstring flattened = FlattenName(name);
+    std::wstring flattened = FlattenName(resolved);
     if (templateName) {
-        return name;
+        return resolved;
     }
     return flattened;
 }

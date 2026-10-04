@@ -23,6 +23,8 @@ struct CommandLineOptions {
     std::wstring diffPdbPath;
     std::wstring diffOutputPath;
     std::wstring templatePath;
+    std::wstring overrideProfilePath;
+    std::vector<std::wstring> renameSpecs;
     // Restrict bulk exports to the named types (repeatable). Matching types,
     // their nested types, and optionally their base classes are kept; everything
     // else is dropped before layout generation.
