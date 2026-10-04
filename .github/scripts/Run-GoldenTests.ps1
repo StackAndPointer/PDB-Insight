@@ -386,9 +386,11 @@ if ($anonymousLayout.grade -ne 'exact') {
 }
 $anonymousOffsets = @{}
 $anonymousUnionFlags = @{}
+$anonymousUnionGroups = @{}
 foreach ($member in @($anonymousLayout.members)) {
     $anonymousOffsets[[string]$member.name] = $member.offset
     $anonymousUnionFlags[[string]$member.name] = [bool]$member.isUnionMember
+    $anonymousUnionGroups[[string]$member.name] = [int]$member.unionGroup
 }
 foreach ($pair in @{ asInt = 0; asFloat = 0; nestedX = 4; nestedY = 8 }.GetEnumerator()) {
     if (-not $anonymousOffsets.ContainsKey($pair.Key) -or $anonymousOffsets[$pair.Key] -ne $pair.Value) {
@@ -398,6 +400,9 @@ foreach ($pair in @{ asInt = 0; asFloat = 0; nestedX = 4; nestedY = 8 }.GetEnume
 foreach ($memberName in @('asInt', 'asFloat')) {
     if (-not $anonymousUnionFlags[$memberName]) {
         throw "GoldenAnonymous member '$memberName' must be marked as a flattened union member."
+    }
+    if ($anonymousUnionGroups[$memberName] -ne 1) {
+        throw "GoldenAnonymous member '$memberName' must report unionGroup 1."
     }
 }
 foreach ($memberName in @('nestedX', 'nestedY')) {
@@ -414,9 +419,11 @@ if ($flattenedTailLayout.grade -ne 'exact') {
 }
 $flattenedTailOffsets = @{}
 $flattenedTailFlags = @{}
+$flattenedTailGroups = @{}
 foreach ($member in @($flattenedTailLayout.members)) {
     $flattenedTailOffsets[[string]$member.name] = $member.offset
     $flattenedTailFlags[[string]$member.name] = [bool]$member.isUnionMember
+    $flattenedTailGroups[[string]$member.name] = [int]$member.unionGroup
 }
 foreach ($pair in @{ leading = 0; second = 4; asGameObject = 8; asPlant = 8; asZombie = 8; asCoin = 8; asGridY = 8 }.GetEnumerator()) {
     if (-not $flattenedTailOffsets.ContainsKey($pair.Key) -or $flattenedTailOffsets[$pair.Key] -ne $pair.Value) {
@@ -426,6 +433,9 @@ foreach ($pair in @{ leading = 0; second = 4; asGameObject = 8; asPlant = 8; asZ
 foreach ($memberName in @('asGameObject', 'asPlant', 'asZombie', 'asCoin', 'asGridY')) {
     if (-not $flattenedTailFlags[$memberName]) {
         throw "GoldenFlattenedUnionTail member '$memberName' must be marked as a flattened union member."
+    }
+    if ($flattenedTailGroups[$memberName] -ne 1) {
+        throw "GoldenFlattenedUnionTail member '$memberName' must report unionGroup 1."
     }
 }
 foreach ($memberName in @('leading', 'second')) {
@@ -729,15 +739,16 @@ Assert-Contains $cacheRoundTripText 'float asFloat; // 0x0' 'Cached layout must 
 # CLI and GUI share the same exporters, but the CLI has its own format
 # routing. Exercise every non-scripted export surface here so format
 # regressions fail in CI even when the graphical paths are not touched.
+$formatRunStamp = [DateTime]::UtcNow.Ticks
 $formatOutputs = [ordered]@{
-    csv = Join-Path $exportRoot 'formats\export.csv'
-    'classes-csv' = Join-Path $exportRoot 'formats\classes.csv'
-    xml = Join-Path $exportRoot 'formats\export.xml'
-    json = Join-Path $exportRoot 'formats\layout.json'
-    enums = Join-Path $exportRoot 'formats\enums.h'
-    idl = Join-Path $exportRoot 'formats\export.idl'
-    rust = Join-Path $exportRoot 'formats\layout.rs'
-    csharp = Join-Path $exportRoot 'formats\layout.cs'
+    csv = Join-Path $exportRoot "formats\export-$formatRunStamp.csv"
+    'classes-csv' = Join-Path $exportRoot "formats\classes-$formatRunStamp.csv"
+    xml = Join-Path $exportRoot "formats\export-$formatRunStamp.xml"
+    json = Join-Path $exportRoot "formats\layout-$formatRunStamp.json"
+    enums = Join-Path $exportRoot "formats\enums-$formatRunStamp.h"
+    idl = Join-Path $exportRoot "formats\export-$formatRunStamp.idl"
+    rust = Join-Path $exportRoot "formats\layout-$formatRunStamp.rs"
+    csharp = Join-Path $exportRoot "formats\layout-$formatRunStamp.cs"
 }
 foreach ($format in $formatOutputs.Keys) {
     $formatPath = $formatOutputs[$format]
@@ -760,8 +771,8 @@ $classesCsvText = Get-Content -LiteralPath $formatOutputs['classes-csv'] -Raw -E
 if ($classesCsvText -notmatch 'Member Type,Size,Offset') {
     throw 'CLI classes-csv export must expose member size in the member inventory.'
 }
-if ($classesCsvText -notmatch 'Is Union Member') {
-    throw 'CLI classes-csv export must expose the union-member flag.'
+if ($classesCsvText -notmatch 'Union Group' -or $classesCsvText -notmatch 'Is Union Member') {
+    throw 'CLI classes-csv export must expose the union-group and union-member flags.'
 }
 $anonymousCsvLine = @($classesCsvText -split "`r?`n" | Where-Object { $_ -match '^GoldenAnonymous,' -and $_ -match 'asFloat' })
 if ($anonymousCsvLine.Count -eq 0) {
@@ -770,8 +781,13 @@ if ($anonymousCsvLine.Count -eq 0) {
 if ($anonymousCsvLine[0] -notmatch ',true\s*$' -and $anonymousCsvLine[0] -notmatch ',true,') {
     throw 'CLI classes-csv export must mark flattened anonymous-union members as union members.'
 }
+$flattenedCsvLine = @($classesCsvText -split "`r?`n" | Where-Object { $_ -match '^GoldenFlattenedUnionTail,' -and $_ -match 'asGridY' })
+if ($flattenedCsvLine.Count -eq 0 -or $flattenedCsvLine[0] -notmatch ',1,true,') {
+    throw 'CLI classes-csv export must preserve flattened anonymous-union group identity.'
+}
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['xml'] -Raw -Encoding UTF8) 'grade="' 'CLI xml export must include reconstruction grades'
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['xml'] -Raw -Encoding UTF8) 'isUnionMember="true"' 'CLI xml export must expose flattened anonymous-union member flags'
+Assert-Contains (Get-Content -LiteralPath $formatOutputs['xml'] -Raw -Encoding UTF8) 'unionGroup="1"' 'CLI xml export must expose flattened anonymous-union group identity'
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['xml'] -Raw -Encoding UTF8) 'isAnonymous="' 'CLI xml export must expose anonymity flags'
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['json'] -Raw -Encoding UTF8) '"schema": "pdb-insight.layout/2"' 'CLI json export must use the layout schema'
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['json'] -Raw -Encoding UTF8) '"enums"' 'CLI json export must include enum entries'

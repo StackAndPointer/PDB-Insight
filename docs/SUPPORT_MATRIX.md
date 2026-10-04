@@ -65,10 +65,10 @@ the PDB signature derived from its GUID and Age, so a regenerated PDB with a
 different identity will not reuse stale type data. The default cache path is
 the PDB path with a `.pdbcache` suffix.
 
-Cache records include the flattened anonymous-union member flag. The cache
-schema version is bumped whenever a field that affects reconstruction semantics
-is added, so old `.pdbcache` files are ignored instead of silently loading an
-outdated layout.
+Cache records include the flattened anonymous-union member flag and its
+declaration-order union group id. The cache schema version is bumped whenever a
+field that affects reconstruction semantics is added, so old `.pdbcache` files
+are ignored instead of silently loading an outdated layout.
 
 ## Export Formats
 
@@ -77,7 +77,7 @@ outdated layout.
 | C++ header | Human-readable reconstruction and SDK bootstrapping. |
 | JSON | Automation, regression checks, and custom tooling. Emits both an ordered `types` array and a strict `typesByName` dictionary. |
 | Template / scripted | Sandboxed text templates with type filters, base/vtable/issue expansion, and custom naming rules. |
-| CSV / XML | Spreadsheet and symbol inventory workflows. |
+| CSV / XML | Spreadsheet and symbol inventory workflows. CSV emits a `Union Group` column and XML emits `unionGroup`; both retain `isUnionMember` for flattened anonymous-union rows. |
 | IDL | COM-oriented interop stubs. |
 | Rust | `#[repr(C)]` layout inspection. |
 | C# | `[StructLayout]` layout inspection. |

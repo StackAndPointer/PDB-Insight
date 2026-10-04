@@ -191,7 +191,7 @@ bool PDBExporter::ExportClassesToCSV(const std::vector<ClassInfo>& classes, cons
     std::wostringstream file;
 
     UNREFERENCED_PARAMETER(language);
-    file << L"Class Name,Grade,Issues,Member Name,Member Type,Size,Offset,Access,Bit Position,Bit Size,Is Static,Is Anonymous,Is Union Member,Is Base Class\n";
+    file << L"Class Name,Grade,Issues,Member Name,Member Type,Size,Offset,Access,Bit Position,Bit Size,Is Static,Is Anonymous,Union Group,Is Union Member,Is Base Class\n";
     for (const auto& cls : classes) {
         const TypeLayoutModel layout = TypeLayoutModel::Build(
             cls, moduleInfo, expandBaseClasses, false);
@@ -217,6 +217,7 @@ bool PDBExporter::ExportClassesToCSV(const std::vector<ClassInfo>& classes, cons
                  << member.bitSize << L","
                  << (member.isStatic ? L"true" : L"false") << L","
                  << (member.isAnonymous ? L"true" : L"false") << L","
+                 << member.unionGroup << L","
                  << (member.isUnionMember ? L"true" : L"false") << L","
                  << (member.fromBaseClass ? L"true" : L"false") << L"\n";
         }
@@ -326,6 +327,7 @@ bool PDBExporter::ExportToXML(const ModuleInfo& moduleInfo, const std::wstring& 
                  << L"\" isStatic=\"" << (member.isStatic ? L"true" : L"false")
                  << L"\" isBaseClass=\"" << (member.fromBaseClass ? L"true" : L"false")
                  << L"\" isAnonymous=\"" << (member.isAnonymous ? L"true" : L"false")
+                 << L"\" unionGroup=\"" << member.unionGroup
                  << L"\" isUnionMember=\"" << (member.isUnionMember ? L"true" : L"false")
                  << L"\" comment=\"\"/>\n";
         }

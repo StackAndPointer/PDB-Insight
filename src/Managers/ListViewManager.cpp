@@ -390,7 +390,9 @@ void PopulateListView(HTREEITEM hItem)
                     {
                         ssMember << LanguageManager::GetInstance().GetString(
                                         L"prop_flattened_union_member", L"[anonymous union] ")
-                                 << L" ";
+                                 << LanguageManager::GetInstance().GetString(
+                                        L"prop_union_group_prefix", L"group ")
+                                 << member.unionGroup << L" ";
                     }
                     ssMember << PDBParser::AccessTypeToString(member.access) << L" "
                              << (member.isStatic ? L"static " : L"")
@@ -419,7 +421,9 @@ void PopulateListView(HTREEITEM hItem)
                     {
                         ssMember << LanguageManager::GetInstance().GetString(
                                         L"prop_flattened_union_member", L"[anonymous union] ")
-                                 << L" ";
+                                 << LanguageManager::GetInstance().GetString(
+                                        L"prop_union_group_prefix", L"group ")
+                                 << member.unionGroup << L" ";
                     }
                     ssMember << PDBParser::AccessTypeToString(member.access) << L" "
                              << (member.isStatic ? L"static " : L"")
