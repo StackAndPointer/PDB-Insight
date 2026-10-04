@@ -45,6 +45,12 @@ struct TypeLayoutIssue {
     std::wstring detail;
 };
 
+struct TemplateInstanceInfo {
+    bool isInstance = false;
+    std::wstring baseName;
+    std::vector<std::wstring> arguments;
+};
+
 // An enum does not have member layout, but it still needs the same
 // "can this be compiled as-is" grading as a class: names and values can be
 // complete, or the underlying type or a value name can be unknown.
@@ -61,6 +67,7 @@ struct TypeLayoutModel {
     ULONGLONG size = 0;
     ULONGLONG alignment = 0;
     bool alignmentKnown = false;
+    TemplateInstanceInfo templateInfo;
     std::vector<BaseClassInfo> bases;
     std::vector<TypeLayoutMember> members;
     std::vector<VirtualFunctionInfo> virtualFunctions;

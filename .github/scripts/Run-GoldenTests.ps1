@@ -352,7 +352,7 @@ for ($exportAttempt = 0; $exportAttempt -lt 3 -and -not $layout; ++$exportAttemp
 if (-not $layout) {
     throw "JSON layout export failed or produced no types: $layoutJsonPath"
 }
-if ($layout.schema -ne 'pdb-insight.layout/3' -or $layout.schemaVersion -ne 3) {
+if ($layout.schema -ne 'pdb-insight.layout/4' -or $layout.schemaVersion -ne 4) {
     throw "Unexpected layout schema: $($layout.schema)"
 }
 $typesByName = @{}
@@ -530,6 +530,14 @@ $usesTemplateLayout = $typesByName['GoldenUsesTemplate']
 if (-not $usesTemplateLayout) { throw 'JSON layout is missing GoldenUsesTemplate.' }
 if ($usesTemplateLayout.grade -ne 'partial') {
     throw "GoldenUsesTemplate grade was '$($usesTemplateLayout.grade)', expected 'partial'."
+}
+$templateInstanceLayout = $typesByName['GoldenTemplate<int>']
+if (-not $templateInstanceLayout) { throw 'JSON layout is missing GoldenTemplate<int>.' }
+if (-not $templateInstanceLayout.templateInstance.isInstance -or
+    $templateInstanceLayout.templateInstance.baseName -ne 'GoldenTemplate' -or
+    @($templateInstanceLayout.templateInstance.arguments).Count -ne 1 -or
+    $templateInstanceLayout.templateInstance.arguments[0] -ne 'int') {
+    throw 'GoldenTemplate<int> JSON must expose structured template identity baseName=GoldenTemplate arguments=[int].'
 }
 
 # A type that combines a template instantiation with an external pointer target
@@ -790,10 +798,11 @@ Assert-Contains (Get-Content -LiteralPath $formatOutputs['xml'] -Raw -Encoding U
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['xml'] -Raw -Encoding UTF8) 'unionGroup="1"' 'CLI xml export must expose flattened anonymous-union group identity'
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['xml'] -Raw -Encoding UTF8) 'isAnonymous="' 'CLI xml export must expose anonymity flags'
 $formatJsonText = Get-Content -LiteralPath $formatOutputs['json'] -Raw -Encoding UTF8
-Assert-Contains $formatJsonText '"schema": "pdb-insight.layout/3"' 'CLI json export must use the layout schema'
-Assert-Contains $formatJsonText '"schemaVersion": 3' 'CLI json export must expose the numeric layout schema version'
+Assert-Contains $formatJsonText '"schema": "pdb-insight.layout/4"' 'CLI json export must use the layout schema'
+Assert-Contains $formatJsonText '"schemaVersion": 4' 'CLI json export must expose the numeric layout schema version'
 Assert-Contains $formatJsonText '"unionGroup"' 'CLI json export schema must document union-group member metadata'
 Assert-Contains $formatJsonText '"bitPosition", "bitSize"' 'CLI json export schema must document bitfield member metadata'
+Assert-Contains $formatJsonText '"templateInstance": ["isInstance", "baseName", "arguments"]' 'CLI json export schema must document template instance metadata'
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['json'] -Raw -Encoding UTF8) '"enums"' 'CLI json export must include enum entries'
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['enums'] -Raw -Encoding UTF8) 'enum GoldenEnum' 'CLI enums export must include explicit enum declarations'
 $enumsFormatText = Get-Content -LiteralPath $formatOutputs['enums'] -Raw -Encoding UTF8

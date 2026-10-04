@@ -468,11 +468,12 @@ bool PDBExporter::ExportToXML(const ModuleInfo& moduleInfo, const std::wstring& 
 bool PDBExporter::ExportToJson(const ModuleInfo& moduleInfo, const std::wstring& filePath, bool expandBaseClasses) {
     std::wostringstream json;
     json << L"{\n";
-    json << L"  \"schema\": \"pdb-insight.layout/3\",\n";
-    json << L"  \"schemaVersion\": 3,\n";
+    json << L"  \"schema\": \"pdb-insight.layout/4\",\n";
+    json << L"  \"schemaVersion\": 4,\n";
     json << L"  \"schemaFields\": {\n";
     json << L"    \"member\": [\"name\", \"type\", \"offset\", \"size\", \"access\", \"isBase\", \"isAnonymous\", \"unionGroup\", \"isUnionMember\", \"isStatic\", \"bitPosition\", \"bitSize\"],\n";
     json << L"    \"base\": [\"name\", \"offset\", \"access\", \"virtual\"],\n";
+    json << L"    \"templateInstance\": [\"isInstance\", \"baseName\", \"arguments\"],\n";
     json << L"    \"virtualFunction\": [\"name\", \"returnType\", \"vtableIndex\", \"rva\", \"virtualAddress\", \"access\", \"pure\"]\n";
     json << L"  },\n";
     json << L"  \"module\": \"" << EscapeJson(moduleInfo.name) << L"\",\n";
@@ -496,6 +497,15 @@ bool PDBExporter::ExportToJson(const ModuleInfo& moduleInfo, const std::wstring&
             json << L"      \"size\": " << type.size << L",\n";
             json << L"      \"alignment\": " << type.alignment << L",\n";
             json << L"      \"grade\": \"" << TypeLayoutModel::GradeName(layout.grade) << L"\",\n";
+            json << L"      \"templateInstance\": { \"isInstance\": "
+                 << (layout.templateInfo.isInstance ? L"true" : L"false")
+                 << L", \"baseName\": \"" << EscapeJson(layout.templateInfo.baseName)
+                 << L"\", \"arguments\": [";
+            for (size_t i = 0; i < layout.templateInfo.arguments.size(); ++i) {
+                if (i > 0) json << L", ";
+                json << L"\"" << EscapeJson(layout.templateInfo.arguments[i]) << L"\"";
+            }
+            json << L"] },\n";
             json << L"      \"bases\": [";
             for (size_t i = 0; i < type.baseClasses.size(); ++i) {
                 if (i > 0) json << L", ";
@@ -556,6 +566,15 @@ bool PDBExporter::ExportToJson(const ModuleInfo& moduleInfo, const std::wstring&
                 typesByName << L"      \"size\": " << type.size << L",\n";
                 typesByName << L"      \"alignment\": " << type.alignment << L",\n";
                 typesByName << L"      \"grade\": \"" << TypeLayoutModel::GradeName(layout.grade) << L"\",\n";
+                typesByName << L"      \"templateInstance\": { \"isInstance\": "
+                            << (layout.templateInfo.isInstance ? L"true" : L"false")
+                            << L", \"baseName\": \"" << EscapeJson(layout.templateInfo.baseName)
+                            << L"\", \"arguments\": [";
+                for (size_t i = 0; i < layout.templateInfo.arguments.size(); ++i) {
+                    if (i > 0) typesByName << L", ";
+                    typesByName << L"\"" << EscapeJson(layout.templateInfo.arguments[i]) << L"\"";
+                }
+                typesByName << L"] },\n";
                 typesByName << L"      \"bases\": [";
                 for (size_t i = 0; i < type.baseClasses.size(); ++i) {
                     if (i > 0) typesByName << L", ";

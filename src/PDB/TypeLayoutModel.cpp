@@ -29,6 +29,63 @@ bool ContainsTemplateSyntax(const std::wstring& name) {
            name.find(L'>') != std::wstring::npos;
 }
 
+std::vector<std::wstring> SplitTemplateArguments(const std::wstring& source) {
+    std::vector<std::wstring> arguments;
+    std::wstring current;
+    int depth = 0;
+    for (wchar_t ch : source) {
+        if (ch == L'<' || ch == L'(' || ch == L'[') {
+            ++depth;
+        } else if (ch == L'>' || ch == L')' || ch == L']') {
+            if (depth > 0) --depth;
+        }
+        if (ch == L',' && depth == 0) {
+            const size_t begin = current.find_first_not_of(L" \t\r\n");
+            const size_t end = current.find_last_not_of(L" \t\r\n");
+            arguments.push_back(begin == std::wstring::npos
+                ? L"" : current.substr(begin, end - begin + 1));
+            current.clear();
+            continue;
+        }
+        current.push_back(ch);
+    }
+    const size_t begin = current.find_first_not_of(L" \t\r\n");
+    const size_t end = current.find_last_not_of(L" \t\r\n");
+    if (begin != std::wstring::npos) {
+        arguments.push_back(current.substr(begin, end - begin + 1));
+    }
+    return arguments;
+}
+
+TemplateInstanceInfo ParseTemplateInstance(const std::wstring& name) {
+    TemplateInstanceInfo info;
+    const size_t open = name.find(L'<');
+    if (open == std::wstring::npos) return info;
+
+    int depth = 0;
+    size_t close = std::wstring::npos;
+    for (size_t i = open; i < name.size(); ++i) {
+        if (name[i] == L'<') {
+            ++depth;
+        } else if (name[i] == L'>') {
+            if (depth > 0) --depth;
+            if (depth == 0) close = i;
+        }
+    }
+    if (close == std::wstring::npos) {
+        const size_t fallbackClose = name.rfind(L'>');
+        if (fallbackClose == std::wstring::npos || fallbackClose < open) {
+            return info;
+        }
+        close = fallbackClose;
+    }
+    info.isInstance = true;
+    info.baseName = name.substr(0, open);
+    info.arguments = SplitTemplateArguments(name.substr(open + 1, close - open - 1));
+    return info;
+}
+
+
 bool IsAnonymousName(const std::wstring& name) {
     return name.empty() || name == L"anonymous" ||
            name.find(L"<anonymous") != std::wstring::npos ||
@@ -183,13 +240,14 @@ TypeLayoutModel TypeLayoutModel::Build(const ClassInfo& type,
     model.size = type.size;
     model.alignment = type.alignment;
     model.alignmentKnown = type.alignmentKnown;
+    model.templateInfo = ParseTemplateInstance(type.name);
     model.bases = type.baseClasses;
     model.virtualFunctions = type.virtualFunctions;
     model.expandBaseClasses = expandBaseClasses;
     model.flattenForC = flattenForC;
     model.grade = ReconstructionGrade::Exact;
 
-    if (ContainsTemplateSyntax(type.name)) {
+    if (model.templateInfo.isInstance) {
         AddIssue(model.issues, L"template_instance", type.name);
     }
     if (IsAnonymousName(type.name)) {
