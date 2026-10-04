@@ -25,6 +25,47 @@ const ClassInfo* PDBExporter::FindClassInfo(const std::wstring& className, const
     return nullptr;
 }
 
+namespace {
+void AppendLayoutMemberForObjectExport(std::wostringstream& out,
+                                       const TypeLayoutMember& member,
+                                       int indent,
+                                       const ExportSettings& settings) {
+    const std::wstring pad(static_cast<size_t>(indent) * 4, L' ');
+    if (member.anonymousLayout && settings.expandAnonymousAggregates) {
+        const ClassInfo& aggregate = *member.anonymousLayout;
+        out << pad << (aggregate.isUnion ? L"union" : L"struct") << L"\r\n";
+        out << pad << L"{\r\n";
+        for (const auto& child : aggregate.members) {
+            TypeLayoutMember childLayout;
+            childLayout.name = child.name;
+            childLayout.type = child.type;
+            childLayout.typeRef = child.typeRef;
+            childLayout.offset = child.offset;
+            childLayout.offsetKnown = !child.isStatic && child.offset >= 0;
+            childLayout.size = child.typeSize;
+            childLayout.sizeKnown = child.typeSizeKnown;
+            childLayout.access = child.access;
+            childLayout.isStatic = child.isStatic;
+            childLayout.isBitfield = child.isBitfield;
+            childLayout.bitSize = child.bitSize;
+            childLayout.anonymousLayout = child.anonymousType;
+            AppendLayoutMemberForObjectExport(out, childLayout, indent + 1, settings);
+        }
+        out << pad << L"};\r\n";
+        return;
+    }
+    if (member.anonymousLayout) {
+        out << pad << L"// anonymous struct/union member (expansion disabled)\r\n";
+        return;
+    }
+    out << pad
+        << PDBHeaderGenerator::RenderDeclaration(member.typeRef, member.name, true)
+        << L";";
+    if (member.offsetKnown) out << L" // offset " << member.offset;
+    out << L"\r\n";
+}
+}  // namespace
+
 bool PDBExporter::ExportToCSV(const ModuleInfo& moduleInfo, const std::wstring& filePath, bool expandBaseClasses, const std::wstring& language) {
     std::wofstream file(filePath);
     if (!file.is_open()) {
@@ -601,13 +642,10 @@ bool PDBExporter::ExportToIdl(const ModuleInfo& moduleInfo, const std::wstring& 
             const TypeLayoutModel layout = TypeLayoutModel::Build(type, &moduleInfo, expandBaseClasses, false);
             out << L"// grade: " << TypeLayoutModel::GradeName(layout.grade) << L"\r\n";
             out << keyword << L" " << identifier << L"\r\n{\r\n";
+            ExportSettings idlSettings;
             for (const auto& member : layout.members) {
                 if (member.isStatic) continue;
-                out << L"    "
-                    << PDBHeaderGenerator::RenderDeclaration(member.typeRef, member.name, true)
-                    << L";";
-                if (member.offsetKnown) out << L" // offset " << member.offset;
-                out << L"\r\n";
+                AppendLayoutMemberForObjectExport(out, member, 1, idlSettings);
             }
             out << L"};\r\n\r\n";
         }
@@ -630,8 +668,20 @@ bool PDBExporter::ExportToRust(const ModuleInfo& moduleInfo, const std::wstring&
             out << L"// grade: " << TypeLayoutModel::GradeName(layout.grade) << L"\r\n";
             out << L"#[repr(C)]\r\n";
             out << L"pub struct " << identifier << L" {\r\n";
+            bool inUnionGroup = false;
             for (const auto& member : layout.members) {
                 if (member.isStatic) continue;
+                if (member.isUnionMember && !inUnionGroup) {
+                    out << L"    // Flattened anonymous union: the following fields overlap at the same offset.\r\n";
+                    out << L"    // Rust #[repr(C)] cannot express this; use a union or raw byte access.\r\n";
+                    inUnionGroup = true;
+                } else if (!member.isUnionMember && inUnionGroup) {
+                    inUnionGroup = false;
+                }
+                if (member.anonymousLayout) {
+                    out << L"    // anonymous struct/union member (expansion disabled)\r\n";
+                    continue;
+                }
                 out << L"    pub " << SanitizeIdentifier(member.name) << L": "
                     << MapTypeForRust(PDBHeaderGenerator::RenderDeclaration(
                            member.typeRef, L"", true)) << L",\r\n";
@@ -659,6 +709,13 @@ bool PDBExporter::ExportToCSharp(const ModuleInfo& moduleInfo, const std::wstrin
             out << L"public struct " << identifier << L"\r\n{\r\n";
             for (const auto& member : layout.members) {
                 if (member.isStatic || !member.offsetKnown) continue;
+                if (member.isUnionMember) {
+                    out << L"    // Flattened anonymous union member; explicit overlap is preserved by FieldOffset.\r\n";
+                }
+                if (member.anonymousLayout) {
+                    out << L"    // anonymous struct/union member (expansion disabled)\r\n";
+                    continue;
+                }
                 out << L"    [FieldOffset(" << member.offset << L")] public "
                     << MapTypeForCSharp(PDBHeaderGenerator::RenderDeclaration(
                            member.typeRef, L"", true)) << L" "
