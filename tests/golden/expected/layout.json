@@ -35,6 +35,69 @@
       ]
     },
     {
+      "name": "GoldenFlattenedUnionTail",
+      "kind": "struct",
+      "size": 12,
+      "members": [
+        {
+          "name": "leading",
+          "type": "int",
+          "offset": 0
+        },
+        {
+          "name": "second",
+          "type": "int",
+          "offset": 4
+        },
+        {
+          "name": "asGameObject",
+          "type": "void *",
+          "offset": 8,
+          "isUnionMember": true,
+          "unionGroup": 1
+        },
+        {
+          "name": "asSource",
+          "type": "void *",
+          "offset": 8,
+          "isUnionMember": true,
+          "unionGroup": 1
+        },
+        {
+          "name": "asTarget",
+          "type": "void *",
+          "offset": 8,
+          "isUnionMember": true,
+          "unionGroup": 1
+        },
+        {
+          "name": "asValue",
+          "type": "void *",
+          "offset": 8,
+          "isUnionMember": true,
+          "unionGroup": 1
+        },
+        {
+          "name": "asGridY",
+          "type": "int",
+          "offset": 8,
+          "isUnionMember": true,
+          "unionGroup": 1
+        }
+      ]
+    },
+    {
+      "name": "GoldenNestedAnonymous",
+      "kind": "struct",
+      "size": 12,
+      "members": [
+        { "name": "nestedInt", "type": "int", "offset": 0, "isUnionMember": true },
+        { "name": "nestedFloat", "type": "float", "offset": 0, "isUnionMember": true },
+        { "name": "nestedTail", "type": "int", "offset": 4 },
+        { "name": "trailing", "type": "int", "offset": 8 }
+      ]
+    },
+    {
       "name": "GoldenBitfield",
       "kind": "struct",
       "size": 4,

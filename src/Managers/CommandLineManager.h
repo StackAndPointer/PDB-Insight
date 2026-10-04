@@ -16,11 +16,17 @@ struct CommandLineOptions {
     bool exportAll = false;
     bool listClasses = false;
     bool measureTiming = false;
+    bool showCacheStatus = false;
     std::wstring cachePath;
     bool useCache = true;
     std::wstring diffPdbPath;
     std::wstring diffOutputPath;
     std::wstring templatePath;
+    // Restrict bulk exports to the named types (repeatable). Matching types,
+    // their nested types, and optionally their base classes are kept; everything
+    // else is dropped before layout generation.
+    std::vector<std::wstring> typeFilters;
+    bool includeBaseTypes = true;
 };
 
 class CommandLineManager {

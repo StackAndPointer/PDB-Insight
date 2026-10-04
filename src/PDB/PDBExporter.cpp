@@ -8,6 +8,7 @@
 #include <iomanip>
 #include <ctime>
 #include <algorithm>
+#include <functional>
 #include <set>
 
 const ClassInfo* PDBExporter::FindClassInfo(const std::wstring& className, const ModuleInfo* moduleInfo) {
@@ -55,7 +56,9 @@ void AppendLayoutMemberForObjectExport(std::wostringstream& out,
         return;
     }
     if (member.anonymousLayout) {
-        out << pad << L"// anonymous struct/union member (expansion disabled)\r\n";
+        out << pad << LanguageManager::GetInstance().GetString(
+            L"comment_anonymous_aggregate_disabled",
+            L"// Anonymous struct/union member (expansion disabled)") << L"\r\n";
         return;
     }
     out << pad
@@ -191,7 +194,7 @@ bool PDBExporter::ExportClassesToCSV(const std::vector<ClassInfo>& classes, cons
     std::wostringstream file;
 
     UNREFERENCED_PARAMETER(language);
-    file << L"Class Name,Grade,Issues,Member Name,Member Type,Size,Offset,Access,Bit Position,Bit Size,Is Static,Is Anonymous,Is Union Member,Is Base Class\n";
+    file << L"Class Name,Grade,Issues,Member Name,Member Type,Size,Offset,Access,Bit Position,Bit Size,Is Static,Is Anonymous,Union Group,Is Union Member,Is Base Class\n";
     for (const auto& cls : classes) {
         const TypeLayoutModel layout = TypeLayoutModel::Build(
             cls, moduleInfo, expandBaseClasses, false);
@@ -217,6 +220,7 @@ bool PDBExporter::ExportClassesToCSV(const std::vector<ClassInfo>& classes, cons
                  << member.bitSize << L","
                  << (member.isStatic ? L"true" : L"false") << L","
                  << (member.isAnonymous ? L"true" : L"false") << L","
+                 << member.unionGroup << L","
                  << (member.isUnionMember ? L"true" : L"false") << L","
                  << (member.fromBaseClass ? L"true" : L"false") << L"\n";
         }
@@ -326,6 +330,7 @@ bool PDBExporter::ExportToXML(const ModuleInfo& moduleInfo, const std::wstring& 
                  << L"\" isStatic=\"" << (member.isStatic ? L"true" : L"false")
                  << L"\" isBaseClass=\"" << (member.fromBaseClass ? L"true" : L"false")
                  << L"\" isAnonymous=\"" << (member.isAnonymous ? L"true" : L"false")
+                 << L"\" unionGroup=\"" << member.unionGroup
                  << L"\" isUnionMember=\"" << (member.isUnionMember ? L"true" : L"false")
                  << L"\" comment=\"\"/>\n";
         }
@@ -464,9 +469,39 @@ bool PDBExporter::ExportToXML(const ModuleInfo& moduleInfo, const std::wstring& 
 }
 
 bool PDBExporter::ExportToJson(const ModuleInfo& moduleInfo, const std::wstring& filePath, bool expandBaseClasses) {
+    std::function<void(std::wostringstream&, const std::vector<ClassInfo>&)> writeNestedTypes;
+    writeNestedTypes = [&](std::wostringstream& out, const std::vector<ClassInfo>& nestedTypes) {
+        out << L"[";
+        for (size_t i = 0; i < nestedTypes.size(); ++i) {
+            if (i > 0) out << L", ";
+            const ClassInfo& nested = nestedTypes[i];
+            const TypeLayoutModel nestedLayout = TypeLayoutModel::Build(
+                nested, nullptr, false, false);
+            out << L"{ \"name\": \"" << EscapeJson(nested.name)
+                << L"\", \"kind\": \""
+                << (nested.isUnion ? L"union" : (nested.isStruct ? L"struct" : L"class"))
+                << L"\", \"size\": " << nested.size
+                << L", \"grade\": \"" << TypeLayoutModel::GradeName(nestedLayout.grade)
+                << L"\", \"nestedTypes\": ";
+            writeNestedTypes(out, nested.nestedTypes);
+            out << L" }";
+        }
+        out << L"]";
+    };
+
     std::wostringstream json;
     json << L"{\n";
-    json << L"  \"schema\": \"pdb-insight.layout/2\",\n";
+    json << L"  \"schema\": \"pdb-insight.layout/4\",\n";
+    json << L"  \"schemaVersion\": 4,\n";
+    json << L"  \"schemaFields\": {\n";
+    json << L"    \"member\": [\"name\", \"type\", \"offset\", \"size\", \"access\", \"isBase\", \"isAnonymous\", \"unionGroup\", \"isUnionMember\", \"isStatic\", \"bitPosition\", \"bitSize\"],\n";
+    json << L"    \"base\": [\"name\", \"offset\", \"access\", \"virtual\"],\n";
+    json << L"    \"templateInstance\": [\"isInstance\", \"baseName\", \"arguments\"],\n";
+    json << L"    \"virtualFunction\": [\"name\", \"returnType\", \"vtableIndex\", \"rva\", \"virtualAddress\", \"access\", \"pure\"],\n";
+    json << L"    \"compileability\": [\"blocksCompile\", \"requiresExternalDeclarations\"],\n";
+    json << L"    \"nestedType\": [\"name\", \"kind\", \"size\", \"grade\", \"nestedTypes\"],\n";
+    json << L"    \"displaySection\": [\"base-classes\", \"nested-types\", \"virtual-functions\", \"members\"]\n";
+    json << L"  },\n";
     json << L"  \"module\": \"" << EscapeJson(moduleInfo.name) << L"\",\n";
     // "types" is the ordered array that preserves duplicate UDT records.
     // "typesByName" is a strict JSON object so languages with a
@@ -488,6 +523,32 @@ bool PDBExporter::ExportToJson(const ModuleInfo& moduleInfo, const std::wstring&
             json << L"      \"size\": " << type.size << L",\n";
             json << L"      \"alignment\": " << type.alignment << L",\n";
             json << L"      \"grade\": \"" << TypeLayoutModel::GradeName(layout.grade) << L"\",\n";
+            bool blocksCompile = false;
+            for (const auto& issue : layout.issues) {
+                if (issue.blocksCompile) { blocksCompile = true; break; }
+            }
+            json << L"      \"compileability\": { \"blocksCompile\": "
+                 << (blocksCompile ? L"true" : L"false")
+                 << L", \"requiresExternalDeclarations\": "
+                 << (blocksCompile ? L"true" : L"false") << L" },\n";
+            json << L"      \"nestedTypes\": ";
+            writeNestedTypes(json, layout.nestedTypes);
+            json << L",\n";
+            json << L"      \"displaySections\": [";
+            for (size_t i = 0; i < layout.displaySections.size(); ++i) {
+                if (i > 0) json << L", ";
+                json << L"\"" << EscapeJson(layout.displaySections[i]) << L"\"";
+            }
+            json << L"],\n";
+            json << L"      \"templateInstance\": { \"isInstance\": "
+                 << (layout.templateInfo.isInstance ? L"true" : L"false")
+                 << L", \"baseName\": \"" << EscapeJson(layout.templateInfo.baseName)
+                 << L"\", \"arguments\": [";
+            for (size_t i = 0; i < layout.templateInfo.arguments.size(); ++i) {
+                if (i > 0) json << L", ";
+                json << L"\"" << EscapeJson(layout.templateInfo.arguments[i]) << L"\"";
+            }
+            json << L"] },\n";
             json << L"      \"bases\": [";
             for (size_t i = 0; i < type.baseClasses.size(); ++i) {
                 if (i > 0) json << L", ";
@@ -513,6 +574,7 @@ bool PDBExporter::ExportToJson(const ModuleInfo& moduleInfo, const std::wstring&
                 json << L", \"access\": \"" << PDBParser::AccessTypeToString(member.access)
                      << L"\", \"isBase\": " << (member.fromBaseClass ? L"true" : L"false")
                      << L", \"isAnonymous\": " << (member.isAnonymous ? L"true" : L"false")
+                     << L", \"unionGroup\": " << member.unionGroup
                      << L", \"isUnionMember\": " << (member.isUnionMember ? L"true" : L"false")
                      << L", \"isStatic\": " << (member.isStatic ? L"true" : L"false")
                      << L", \"bitPosition\": " << member.bitPosition
@@ -547,6 +609,32 @@ bool PDBExporter::ExportToJson(const ModuleInfo& moduleInfo, const std::wstring&
                 typesByName << L"      \"size\": " << type.size << L",\n";
                 typesByName << L"      \"alignment\": " << type.alignment << L",\n";
                 typesByName << L"      \"grade\": \"" << TypeLayoutModel::GradeName(layout.grade) << L"\",\n";
+                bool blocksCompile = false;
+                for (const auto& issue : layout.issues) {
+                    if (issue.blocksCompile) { blocksCompile = true; break; }
+                }
+                typesByName << L"      \"compileability\": { \"blocksCompile\": "
+                            << (blocksCompile ? L"true" : L"false")
+                            << L", \"requiresExternalDeclarations\": "
+                            << (blocksCompile ? L"true" : L"false") << L" },\n";
+                typesByName << L"      \"nestedTypes\": ";
+                writeNestedTypes(typesByName, layout.nestedTypes);
+                typesByName << L",\n";
+                typesByName << L"      \"displaySections\": [";
+                for (size_t i = 0; i < layout.displaySections.size(); ++i) {
+                    if (i > 0) typesByName << L", ";
+                    typesByName << L"\"" << EscapeJson(layout.displaySections[i]) << L"\"";
+                }
+                typesByName << L"],\n";
+                typesByName << L"      \"templateInstance\": { \"isInstance\": "
+                            << (layout.templateInfo.isInstance ? L"true" : L"false")
+                            << L", \"baseName\": \"" << EscapeJson(layout.templateInfo.baseName)
+                            << L"\", \"arguments\": [";
+                for (size_t i = 0; i < layout.templateInfo.arguments.size(); ++i) {
+                    if (i > 0) typesByName << L", ";
+                    typesByName << L"\"" << EscapeJson(layout.templateInfo.arguments[i]) << L"\"";
+                }
+                typesByName << L"] },\n";
                 typesByName << L"      \"bases\": [";
                 for (size_t i = 0; i < type.baseClasses.size(); ++i) {
                     if (i > 0) typesByName << L", ";
@@ -572,6 +660,7 @@ bool PDBExporter::ExportToJson(const ModuleInfo& moduleInfo, const std::wstring&
                     typesByName << L", \"access\": \"" << PDBParser::AccessTypeToString(member.access)
                                 << L"\", \"isBase\": " << (member.fromBaseClass ? L"true" : L"false")
                                 << L", \"isAnonymous\": " << (member.isAnonymous ? L"true" : L"false")
+                                << L", \"unionGroup\": " << member.unionGroup
                                 << L", \"isUnionMember\": " << (member.isUnionMember ? L"true" : L"false")
                                 << L", \"isStatic\": " << (member.isStatic ? L"true" : L"false")
                                 << L", \"bitPosition\": " << member.bitPosition
@@ -640,14 +729,19 @@ bool PDBExporter::ExportToJson(const ModuleInfo& moduleInfo, const std::wstring&
 
 bool PDBExporter::ExportToIdl(const ModuleInfo& moduleInfo, const std::wstring& filePath, bool expandBaseClasses) {
     std::wostringstream out;
-    out << L"// Generated by PDB Insight. Layout-only IDL/cpp-like stub.\r\n";
+    auto& lang = LanguageManager::GetInstance();
+    out << lang.GetString(L"comment_export_idl_header",
+                          L"// Generated by PDB Insight. Layout-only IDL/cpp-like stub.") << L"\r\n";
     std::set<std::wstring> emitted;
     auto exportTypes = [&](const std::vector<ClassInfo>& types, const wchar_t* keyword) {
         for (const auto& type : types) {
             const std::wstring identifier = SanitizeIdentifier(type.name);
             if (!emitted.insert(identifier).second) continue;
             const TypeLayoutModel layout = TypeLayoutModel::Build(type, &moduleInfo, expandBaseClasses, false);
-            out << L"// grade: " << TypeLayoutModel::GradeName(layout.grade) << L"\r\n";
+            out << lang.GetString(L"comment_export_grade_prefix", L"// grade: ")
+                << TypeLayoutModel::GradeName(layout.grade) << L"\r\n";
+            out << L"// layout: size=" << type.size
+                << L" members=" << layout.members.size() << L"\r\n";
             out << keyword << L" " << identifier << L"\r\n{\r\n";
             ExportSettings idlSettings;
             for (const auto& member : layout.members) {
@@ -665,28 +759,39 @@ bool PDBExporter::ExportToIdl(const ModuleInfo& moduleInfo, const std::wstring& 
 
 bool PDBExporter::ExportToRust(const ModuleInfo& moduleInfo, const std::wstring& filePath, bool expandBaseClasses) {
     std::wostringstream out;
-    out << L"// Generated by PDB Insight. Best-effort #[repr(C)] layout export.\r\n\r\n";
+    auto& lang = LanguageManager::GetInstance();
+    out << lang.GetString(L"comment_export_rust_header",
+                          L"// Generated by PDB Insight. Best-effort #[repr(C)] layout export.") << L"\r\n\r\n";
     std::set<std::wstring> emitted;
     auto exportTypes = [&](const std::vector<ClassInfo>& types) {
         for (const auto& type : types) {
             const std::wstring identifier = SanitizeIdentifier(type.name);
             if (!emitted.insert(identifier).second) continue;
             const TypeLayoutModel layout = TypeLayoutModel::Build(type, &moduleInfo, expandBaseClasses, false);
-            out << L"// grade: " << TypeLayoutModel::GradeName(layout.grade) << L"\r\n";
+            out << lang.GetString(L"comment_export_grade_prefix", L"// grade: ")
+                << TypeLayoutModel::GradeName(layout.grade) << L"\r\n";
+            out << L"// layout: size=" << type.size
+                << L" members=" << layout.members.size() << L"\r\n";
             out << L"#[repr(C)]\r\n";
             out << L"pub struct " << identifier << L" {\r\n";
             bool inUnionGroup = false;
             for (const auto& member : layout.members) {
                 if (member.isStatic) continue;
                 if (member.isUnionMember && !inUnionGroup) {
-                    out << L"    // Flattened anonymous union: the following fields overlap at the same offset.\r\n";
-                    out << L"    // Rust #[repr(C)] cannot express this; use a union or raw byte access.\r\n";
+                    out << L"    " << lang.GetString(
+                        L"comment_export_rust_union_overlap",
+                        L"// Flattened anonymous union: the following fields overlap at the same offset.") << L"\r\n";
+                    out << L"    " << lang.GetString(
+                        L"comment_export_rust_union_limitation",
+                        L"// Rust #[repr(C)] cannot express this; use a union or raw byte access.") << L"\r\n";
                     inUnionGroup = true;
                 } else if (!member.isUnionMember && inUnionGroup) {
                     inUnionGroup = false;
                 }
                 if (member.anonymousLayout) {
-                    out << L"    // anonymous struct/union member (expansion disabled)\r\n";
+                    out << L"    " << lang.GetString(
+                        L"comment_anonymous_aggregate_disabled",
+                        L"// Anonymous struct/union member (expansion disabled)") << L"\r\n";
                     continue;
                 }
                 out << L"    pub " << SanitizeIdentifier(member.name) << L": "
@@ -703,7 +808,9 @@ bool PDBExporter::ExportToRust(const ModuleInfo& moduleInfo, const std::wstring&
 
 bool PDBExporter::ExportToCSharp(const ModuleInfo& moduleInfo, const std::wstring& filePath, bool expandBaseClasses) {
     std::wostringstream out;
-    out << L"// Generated by PDB Insight. Best-effort StructLayout export.\r\n";
+    auto& lang = LanguageManager::GetInstance();
+    out << lang.GetString(L"comment_export_csharp_header",
+                          L"// Generated by PDB Insight. Best-effort StructLayout export.") << L"\r\n";
     out << L"using System.Runtime.InteropServices;\r\n\r\n";
     std::set<std::wstring> emitted;
     auto exportTypes = [&](const std::vector<ClassInfo>& types) {
@@ -711,16 +818,23 @@ bool PDBExporter::ExportToCSharp(const ModuleInfo& moduleInfo, const std::wstrin
             const std::wstring identifier = SanitizeIdentifier(type.name);
             if (!emitted.insert(identifier).second) continue;
             const TypeLayoutModel layout = TypeLayoutModel::Build(type, &moduleInfo, expandBaseClasses, false);
-            out << L"// grade: " << TypeLayoutModel::GradeName(layout.grade) << L"\r\n";
+            out << lang.GetString(L"comment_export_grade_prefix", L"// grade: ")
+                << TypeLayoutModel::GradeName(layout.grade) << L"\r\n";
+            out << L"// layout: size=" << type.size
+                << L" members=" << layout.members.size() << L"\r\n";
             out << L"[StructLayout(LayoutKind.Explicit, Size = " << type.size << L")]\r\n";
             out << L"public struct " << identifier << L"\r\n{\r\n";
             for (const auto& member : layout.members) {
                 if (member.isStatic || !member.offsetKnown) continue;
                 if (member.isUnionMember) {
-                    out << L"    // Flattened anonymous union member; explicit overlap is preserved by FieldOffset.\r\n";
+                    out << L"    " << lang.GetString(
+                        L"comment_export_csharp_union_overlap",
+                        L"// Flattened anonymous union member; explicit overlap is preserved by FieldOffset.") << L"\r\n";
                 }
                 if (member.anonymousLayout) {
-                    out << L"    // anonymous struct/union member (expansion disabled)\r\n";
+                    out << L"    " << lang.GetString(
+                        L"comment_anonymous_aggregate_disabled",
+                        L"// Anonymous struct/union member (expansion disabled)") << L"\r\n";
                     continue;
                 }
                 out << L"    [FieldOffset(" << member.offset << L")] public "

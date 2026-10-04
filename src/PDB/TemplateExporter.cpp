@@ -75,7 +75,7 @@ std::wstring ExtractDirective(const std::wstring& block, const wchar_t* name) {
 
 
 std::wstring StripDirectiveLines(std::wstring block) {
-    for (const wchar_t* name : {L"typeFilter", L"issueFilter", L"sortByName"}) {
+    for (const wchar_t* name : {L"typeFilter", L"issueFilter", L"sortByName", L"nameStyle"}) {
         const std::wstring needle = std::wstring(L"{{") + name + L"}}";
         size_t pos = 0;
         while ((pos = block.find(needle, pos)) != std::wstring::npos) {
@@ -123,6 +123,8 @@ bool TemplateExporter::BuildContext(const ModuleInfo& moduleInfo,
             output.alignment = layout.alignment;
             output.members = layout.members;
             output.bases = type.baseClasses;
+            output.nestedTypes = layout.nestedTypes;
+            output.displaySections = layout.displaySections;
             output.virtualFunctions = type.virtualFunctions;
             for (const auto& issue : layout.issues) {
                 output.issues.push_back({issue.code, issue.detail});
@@ -161,6 +163,20 @@ bool TemplateExporter::Export(const TemplateExportContext& context,
     const std::wstring nameFilter = ExtractDirective(typeBlockTemplate, L"typeFilter");
     const std::wstring issueFilter = ExtractDirective(typeBlockTemplate, L"issueFilter");
     const bool sortByName = ExtractDirective(typeBlockTemplate, L"sortByName") == L"true";
+    // Optional naming rule: {{nameStyle}}flat renders Outer::Inner as Outer_Inner,
+    // while the default keeps the source spelling. This is the hook that lets
+    // community templates apply project-specific identifier rules.
+    const bool flattenNameStyle =
+        ExtractDirective(typeBlockTemplate, L"nameStyle") == L"flat";
+    auto applyNameStyle = [flattenNameStyle](std::wstring name) {
+        if (!flattenNameStyle) return name;
+        std::wstring flattened;
+        flattened.reserve(name.size());
+        for (wchar_t c : name) {
+            flattened.push_back(c == L':' ? L'_' : c);
+        }
+        return flattened;
+    };
 
     auto globMatch = [](const std::wstring& value, const std::wstring& pattern) {
         if (pattern.empty()) return true;
@@ -210,6 +226,19 @@ bool TemplateExporter::Export(const TemplateExportContext& context,
     std::wostringstream types;
     for (size_t typeIndex = 0; typeIndex < selectedCount; ++typeIndex) {
         const TemplateExportType& type = *selected[typeIndex];
+        std::wostringstream nestedTypes;
+        for (const auto& nested : type.nestedTypes) {
+            std::wstring line = L"{{nested.name}} kind={{nested.kind}} size={{nested.size}}";
+            line = ReplaceAll(line, L"{{nested.name}}", nested.name);
+            line = ReplaceAll(line, L"{{nested.kind}}",
+                              nested.isUnion ? L"union" : (nested.isStruct ? L"struct" : L"class"));
+            line = ReplaceAll(line, L"{{nested.size}}", Number(nested.size));
+            nestedTypes << line << L"\n";
+        }
+        std::wostringstream displaySections;
+        for (const auto& section : type.displaySections) {
+            displaySections << section << L"\n";
+        }
         std::wostringstream members;
         for (const auto& member : type.members) {
             members << ExpandMember(member) << L"\n";
@@ -246,7 +275,7 @@ bool TemplateExporter::Export(const TemplateExportContext& context,
         }
 
         std::wstring block = StripDirectiveLines(typeBlockTemplate);
-        block = ReplaceAll(block, L"{{type.name}}", type.name);
+        block = ReplaceAll(block, L"{{type.name}}", applyNameStyle(type.name));
         block = ReplaceAll(block, L"{{type.kind}}", type.kind);
         block = ReplaceAll(block, L"{{type.grade}}", type.grade);
         block = ReplaceAll(block, L"{{type.size}}", Number(type.size));
@@ -258,6 +287,10 @@ bool TemplateExporter::Export(const TemplateExportContext& context,
                            std::to_wstring(type.bases.size()));
         block = ReplaceAll(block, L"{{type.vtableCount}}",
                            std::to_wstring(type.virtualFunctions.size()));
+        block = ReplaceAll(block, L"{{type.nestedTypes}}", nestedTypes.str());
+        block = ReplaceAll(block, L"{{type.displaySections}}", displaySections.str());
+        block = ReplaceAll(block, L"{{type.nestedCount}}",
+                           std::to_wstring(type.nestedTypes.size()));
         block = ReplaceAll(block, L"{{type.members}}", members.str());
         block = ReplaceAll(block, L"{{type.bases}}", bases.str());
         block = ReplaceAll(block, L"{{type.vtable}}", virtualFunctions.str());

@@ -322,7 +322,34 @@ void ShowHeaderView(HTREEITEM hItem)
     const std::wstring currentText = ReadRichEditText(hRichEdit);
     if (currentText != content) {
         SetWindowTextW(hRichEdit, content.c_str());
-        ApplyHeaderRenderPlan(hRichEdit, BuildHeaderRenderPlan(content));
+
+        std::vector<std::wstring> knownTypeNames;
+        std::vector<std::wstring> knownFunctionNames;
+        if (TreeNodeParamHelper::IsClassNode(param) ||
+            TreeNodeParamHelper::IsStructNode(param) ||
+            TreeNodeParamHelper::IsUnionNode(param)) {
+            // Rebuild the same record pointer used to render the text, then let
+            // the render plan classify names from parsed data instead of
+            // re-deriving them from the rendered characters.
+            const ClassInfo* pClass = nullptr;
+            if (TreeNodeParamHelper::IsClassNode(param)) {
+                const size_t idx = TreeNodeParamHelper::GetIndex(param);
+                if (idx < g_moduleInfo.classes.size()) pClass = &g_moduleInfo.classes[idx];
+            } else if (TreeNodeParamHelper::IsStructNode(param)) {
+                const size_t idx = TreeNodeParamHelper::GetIndex(param);
+                if (idx < g_moduleInfo.structs.size()) pClass = &g_moduleInfo.structs[idx];
+            } else {
+                const size_t idx = TreeNodeParamHelper::GetIndex(param);
+                if (idx < g_moduleInfo.unions.size()) pClass = &g_moduleInfo.unions[idx];
+            }
+            if (pClass) {
+                CollectHeaderSyntaxHints(*pClass, &g_moduleInfo, knownTypeNames,
+                                         knownFunctionNames);
+            }
+        }
+        ApplyHeaderRenderPlan(hRichEdit,
+                              BuildHeaderRenderPlan(content, knownTypeNames,
+                                                    knownFunctionNames));
     }
 }
 

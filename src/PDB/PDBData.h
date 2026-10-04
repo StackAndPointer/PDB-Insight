@@ -121,6 +121,9 @@ struct MemberVariableInfo {
     bool typeAlignmentKnown = false;
     bool isBitfield = false;
     bool isAnonymous = false;
+    // DIA-flattened anonymous aggregate group. 0 means "not in a group";
+    // groups are numbered from 1 in declaration order.
+    unsigned int unionGroup = 0;
     // True when this member belongs to a repeating-offset group that DIA
     // flattened out of an anonymous union in the enclosing record.
     bool isUnionMember = false;
@@ -153,7 +156,12 @@ struct ClassInfo {
     bool alignmentKnown = false;
     std::vector<BaseClassInfo> baseClasses;
     std::vector<MemberVariableInfo> members;
-    std::vector<std::wstring> memberFunctions;
+    // Nested UDTs declared inside this record (for example `Outer::Inner`).
+    // DIA exposes these only through the enclosing symbol's children, not via
+    // the global UDT enumeration, so they are captured explicitly. They are
+    // rendered inline inside the enclosing declaration so members that use the
+    // qualified name compile.
+    std::vector<ClassInfo> nestedTypes;
     std::vector<VirtualFunctionInfo> virtualFunctions;
     bool isStruct = false;
     bool isUnion = false;

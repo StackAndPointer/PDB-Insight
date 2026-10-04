@@ -40,6 +40,55 @@ struct GoldenAnonymous
     };
 };
 
+// Regression from a real PDB:
+// two ordinary fields occupy 0x0 and 0x4, then a long flattened union tail
+// shares one offset. The overlap must not be rebuilt as a sequential layout.
+struct GoldenFlattenedUnionTail
+{
+    int leading;
+    int second;
+    union
+    {
+        void *asGameObject;
+        void *asSource;
+        void *asTarget;
+        void *asValue;
+        int asGridY;
+    };
+};
+
+struct GoldenNestedAnonymous
+{
+    struct
+    {
+        union
+        {
+            int nestedInt;
+            float nestedFloat;
+        };
+        int nestedTail;
+    };
+    int trailing;
+};
+
+// A named nested UDT nested two levels deep must keep each level's body
+// indentation and must not push the enclosing member list one level deeper
+// after the nested block closes.
+struct GoldenNestedWithAnonymous
+{
+    struct Inner
+    {
+        struct Payload
+        {
+            int asInt;
+        };
+        Payload payload;
+        int innerTail;
+    };
+    Inner value;
+    int trailing;
+};
+
 struct GoldenBitfield
 {
     unsigned int low : 3;
@@ -93,6 +142,9 @@ struct GoldenWithVTable : GoldenVirtualBase
 
 extern "C" __declspec(dllexport) int GoldenFixtureAnchor(GoldenDerived *d,
                                                          GoldenAnonymous *a,
+                                                         GoldenFlattenedUnionTail *ft,
+                                                         GoldenNestedAnonymous *na,
+                                                         GoldenNestedWithAnonymous *nwa,
                                                          GoldenBitfield *b,
                                                          GoldenNested *n,
                                                          GoldenWithVTable *v,
@@ -102,7 +154,7 @@ extern "C" __declspec(dllexport) int GoldenFixtureAnchor(GoldenDerived *d,
                                                          GoldenTemplate<float> *tf,
                                                          GoldenEnum *e)
 {
-    return d->derived + a->asInt + static_cast<int>(b->low) + n->inner.value +
+    return d->derived + a->asInt + ft->leading + ft->second + na->trailing + nwa->value.payload.asInt + static_cast<int>(b->low) + n->inner.value +
            v->payload + static_cast<int>(t->concrete.value) +
            static_cast<int>(te->concrete.value) + ti->value +
            static_cast<int>(tf->value) + static_cast<int>(*e);

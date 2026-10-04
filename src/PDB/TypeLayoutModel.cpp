@@ -29,6 +29,63 @@ bool ContainsTemplateSyntax(const std::wstring& name) {
            name.find(L'>') != std::wstring::npos;
 }
 
+std::vector<std::wstring> SplitTemplateArguments(const std::wstring& source) {
+    std::vector<std::wstring> arguments;
+    std::wstring current;
+    int depth = 0;
+    for (wchar_t ch : source) {
+        if (ch == L'<' || ch == L'(' || ch == L'[') {
+            ++depth;
+        } else if (ch == L'>' || ch == L')' || ch == L']') {
+            if (depth > 0) --depth;
+        }
+        if (ch == L',' && depth == 0) {
+            const size_t begin = current.find_first_not_of(L" \t\r\n");
+            const size_t end = current.find_last_not_of(L" \t\r\n");
+            arguments.push_back(begin == std::wstring::npos
+                ? L"" : current.substr(begin, end - begin + 1));
+            current.clear();
+            continue;
+        }
+        current.push_back(ch);
+    }
+    const size_t begin = current.find_first_not_of(L" \t\r\n");
+    const size_t end = current.find_last_not_of(L" \t\r\n");
+    if (begin != std::wstring::npos) {
+        arguments.push_back(current.substr(begin, end - begin + 1));
+    }
+    return arguments;
+}
+
+TemplateInstanceInfo ParseTemplateInstance(const std::wstring& name) {
+    TemplateInstanceInfo info;
+    const size_t open = name.find(L'<');
+    if (open == std::wstring::npos) return info;
+
+    int depth = 0;
+    size_t close = std::wstring::npos;
+    for (size_t i = open; i < name.size(); ++i) {
+        if (name[i] == L'<') {
+            ++depth;
+        } else if (name[i] == L'>') {
+            if (depth > 0) --depth;
+            if (depth == 0) close = i;
+        }
+    }
+    if (close == std::wstring::npos) {
+        const size_t fallbackClose = name.rfind(L'>');
+        if (fallbackClose == std::wstring::npos || fallbackClose < open) {
+            return info;
+        }
+        close = fallbackClose;
+    }
+    info.isInstance = true;
+    info.baseName = name.substr(0, open);
+    info.arguments = SplitTemplateArguments(name.substr(open + 1, close - open - 1));
+    return info;
+}
+
+
 bool IsAnonymousName(const std::wstring& name) {
     return name.empty() || name == L"anonymous" ||
            name.find(L"<anonymous") != std::wstring::npos ||
@@ -48,11 +105,12 @@ bool IsBuiltInType(const std::wstring& name) {
 }
 
 void AddIssue(std::vector<TypeLayoutIssue>& issues,
-              const wchar_t* code, const std::wstring& detail) {
+              const wchar_t* code, const std::wstring& detail,
+              bool blocksCompile = false) {
     for (const auto& issue : issues) {
         if (issue.code == code && issue.detail == detail) return;
     }
-    issues.push_back({code, detail});
+    issues.push_back({code, detail, blocksCompile});
 }
 
 void InspectTypeRef(const TypeRef& type, const ModuleInfo* module,
@@ -60,7 +118,7 @@ void InspectTypeRef(const TypeRef& type, const ModuleInfo* module,
     if (type.isUnresolved) {
         // The renderer will emit a /* template-param */ placeholder for this
         // position. Any declaration containing it cannot be treated as exact.
-        AddIssue(issues, L"unresolved_type", type.name);
+        AddIssue(issues, L"unresolved_type", type.name, true);
         return;
     }
     switch (type.kind) {
@@ -68,7 +126,7 @@ void InspectTypeRef(const TypeRef& type, const ModuleInfo* module,
         if (ContainsTemplateSyntax(type.name)) {
             AddIssue(issues, L"template_instance", type.name);
         } else if (IsAnonymousName(type.name)) {
-            AddIssue(issues, L"anonymous_type", type.name);
+            AddIssue(issues, L"anonymous_type", type.name, true);
         } else if (!type.name.empty() && !IsBuiltInType(type.name) &&
                    !FindClass(type.name, module) &&
                    type.name.find(L"<") == std::wstring::npos) {
@@ -76,7 +134,7 @@ void InspectTypeRef(const TypeRef& type, const ModuleInfo* module,
             // or an external UDT. Every unresolved named type lowers trust in
             // the declaration, so surface it explicitly instead of emitting a
             // header that merely looks complete.
-            AddIssue(issues, L"external_type", type.name);
+            AddIssue(issues, L"external_type", type.name, true);
         }
         break;
     case TypeRefKind::Pointer:
@@ -104,9 +162,7 @@ void ClassifyGrade(std::vector<TypeLayoutIssue>& issues,
     bool partial = false;
     bool layoutOnly = false;
     for (const auto& issue : issues) {
-        if (issue.code == L"external_type" || issue.code == L"external_base" ||
-            issue.code == L"anonymous_type" ||
-            issue.code == L"unresolved_type") {
+        if (issue.blocksCompile) {
             unresolved = true;
         }
         if (issue.code == L"template_instance") {
@@ -146,7 +202,7 @@ EnumLayoutModel TypeLayoutModel::BuildEnum(const EnumInfo& type) {
     model.size = 0;
     model.grade = ReconstructionGrade::Exact;
     if (type.name.empty()) {
-        AddIssue(model.issues, L"anonymous_type", type.name);
+        AddIssue(model.issues, L"anonymous_type", type.name, true);
     }
     if (type.underlyingType.empty()) {
         AddIssue(model.issues, L"enum_underlying_unknown", type.name);
@@ -183,17 +239,30 @@ TypeLayoutModel TypeLayoutModel::Build(const ClassInfo& type,
     model.size = type.size;
     model.alignment = type.alignment;
     model.alignmentKnown = type.alignmentKnown;
+    model.templateInfo = ParseTemplateInstance(type.name);
     model.bases = type.baseClasses;
+    model.nestedTypes = type.nestedTypes;
     model.virtualFunctions = type.virtualFunctions;
     model.expandBaseClasses = expandBaseClasses;
     model.flattenForC = flattenForC;
     model.grade = ReconstructionGrade::Exact;
 
-    if (ContainsTemplateSyntax(type.name)) {
+    // Canonical section list for text renderers and GUI tables. Kept in one
+    // place so header output, JSON consumers, and display surfaces cannot drift
+    // apart on which sections exist for a fully reconstructed record.
+    auto appendSection = [&model](const wchar_t* section) {
+        model.displaySections.push_back(section);
+    };
+    if (!type.baseClasses.empty()) appendSection(L"base-classes");
+    if (!type.nestedTypes.empty()) appendSection(L"nested-types");
+    if (!type.virtualFunctions.empty()) appendSection(L"virtual-functions");
+    appendSection(L"members");
+
+    if (model.templateInfo.isInstance) {
         AddIssue(model.issues, L"template_instance", type.name);
     }
     if (IsAnonymousName(type.name)) {
-        AddIssue(model.issues, L"anonymous_type", type.name);
+        AddIssue(model.issues, L"anonymous_type", type.name, true);
     }
     if (!type.alignmentKnown) {
         // DIA does not expose record alignment. When we could not derive it
@@ -220,6 +289,14 @@ TypeLayoutModel TypeLayoutModel::Build(const ClassInfo& type,
             return;
         }
 
+        if (!flattenForC && !fromBase) {
+            for (const auto& base : current.baseClasses) {
+                if (!FindClass(base.name, module)) {
+                    AddIssue(model.issues, L"external_base", base.name, true);
+                }
+            }
+        }
+
         if (flattenForC) {
             for (const auto& base : current.baseClasses) {
                 if (base.inheritanceType == PDB_INHERITANCE_VIRTUAL) {
@@ -228,7 +305,7 @@ TypeLayoutModel TypeLayoutModel::Build(const ClassInfo& type,
                 }
                 const ClassInfo* baseType = FindClass(base.name, module);
                 if (!baseType) {
-                    AddIssue(model.issues, L"external_base", base.name);
+                    AddIssue(model.issues, L"external_base", base.name, true);
                     continue;
                 }
                 const LONG baseOrigin = offsetKnown
@@ -241,7 +318,7 @@ TypeLayoutModel TypeLayoutModel::Build(const ClassInfo& type,
             for (const auto& base : current.baseClasses) {
                 const ClassInfo* baseType = FindClass(base.name, module);
                 if (!baseType) {
-                    AddIssue(model.issues, L"external_base", base.name);
+                    AddIssue(model.issues, L"external_base", base.name, true);
                     continue;
                 }
                 const LONG baseOrigin = offsetKnown
@@ -270,6 +347,7 @@ TypeLayoutModel TypeLayoutModel::Build(const ClassInfo& type,
             layout.isStatic = member.isStatic;
             layout.isBitfield = member.isBitfield;
             layout.isAnonymous = member.isAnonymous;
+            layout.unionGroup = member.unionGroup;
             layout.isUnionMember = member.isUnionMember;
             layout.fromBaseClass = fromBase || member.fromBaseClass;
             layout.fromExpandedBase = fromBase;
@@ -289,7 +367,7 @@ TypeLayoutModel TypeLayoutModel::Build(const ClassInfo& type,
                 AddIssue(model.issues, L"bitfield", member.name);
             }
             if (member.isAnonymous) {
-                AddIssue(model.issues, L"anonymous_type", member.name);
+                AddIssue(model.issues, L"anonymous_type", member.name, true);
             }
             InspectTypeRef(member.typeRef, module, model.issues);
         }

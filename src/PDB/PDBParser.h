@@ -38,6 +38,10 @@ public:
 
     bool WasCancelled() const { return m_cancelled; }
 
+    // Controls whether nested UDTs are reconstructed inline. Disable it for
+    // PDBs whose nested-type graph is too large or unreliable.
+    void SetReconstructNestedTypes(bool enabled) { m_reconstructNestedTypes = enabled; }
+
     static std::wstring AccessTypeToString(AccessType access);
     static std::wstring CallingConventionToString(CallingConvention cc);
     static std::wstring GenerateFunctionSignature(const FunctionInfo& funcInfo);
@@ -59,6 +63,7 @@ private:
     void ParseEnums(IDiaSymbol* pGlobal, ModuleInfo& moduleInfo);
     void ParseGlobalVariables(IDiaSymbol* pGlobal, ModuleInfo& moduleInfo);
     void ParseClassDetails(IDiaSymbol* pClass, ClassInfo& classInfo);
+    void ParseNestedTypes(IDiaSymbol* pClass, ClassInfo& classInfo, int depth = 0);
     void ParseMemberVariables(IDiaSymbol* owner, std::vector<MemberVariableInfo>& members,
                               int depth = 0, bool ownerIsUnion = false);
     void ReconstructMemberOffsetsIfNeeded(std::vector<MemberVariableInfo>& members,
@@ -87,5 +92,6 @@ private:
     std::function<bool()> m_cancellationCallback;
     std::function<void(const std::wstring&)> m_stageTimingCallback;
     bool m_cancelled = false;
+    bool m_reconstructNestedTypes = true;
     bool m_comInitialized = false;
 };

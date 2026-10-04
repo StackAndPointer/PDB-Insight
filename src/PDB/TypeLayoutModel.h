@@ -29,6 +29,7 @@ struct TypeLayoutMember {
     bool isStatic = false;
     bool isBitfield = false;
     bool isAnonymous = false;
+    unsigned int unionGroup = 0;
     // Member came from a DIA-flattened anonymous union.
     bool isUnionMember = false;
     bool fromBaseClass = false;
@@ -42,6 +43,15 @@ struct TypeLayoutMember {
 struct TypeLayoutIssue {
     std::wstring code;
     std::wstring detail;
+    // True when this issue prevents the emitted declaration from compiling
+    // without an external declaration or include.
+    bool blocksCompile = false;
+};
+
+struct TemplateInstanceInfo {
+    bool isInstance = false;
+    std::wstring baseName;
+    std::vector<std::wstring> arguments;
 };
 
 // An enum does not have member layout, but it still needs the same
@@ -60,9 +70,14 @@ struct TypeLayoutModel {
     ULONGLONG size = 0;
     ULONGLONG alignment = 0;
     bool alignmentKnown = false;
+    TemplateInstanceInfo templateInfo;
     std::vector<BaseClassInfo> bases;
+    std::vector<ClassInfo> nestedTypes;
     std::vector<TypeLayoutMember> members;
     std::vector<VirtualFunctionInfo> virtualFunctions;
+    // Machine-readable presentation blocks. Text renderers can consume these
+    // without re-deriving sections from ad-hoc string concatenation.
+    std::vector<std::wstring> displaySections;
     ReconstructionGrade grade = ReconstructionGrade::Unresolved;
     std::vector<TypeLayoutIssue> issues;
     bool expandBaseClasses = false;

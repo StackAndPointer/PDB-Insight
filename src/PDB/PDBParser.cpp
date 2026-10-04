@@ -1103,6 +1103,13 @@ void PDBParser::ParseClassDetails(IDiaSymbol* pClass, ClassInfo& classInfo) {
         pEnumBase->Release();
     }
     ParseMemberVariables(pClass, classInfo.members);
+    // Nested UDTs (for example `struct Outer { struct Inner {}; };`) are not
+    // reachable from the global UDT enumeration, yet members refer to them via
+    // the qualified spelling `Outer::Inner`. Parse them so generated headers can
+    // define the nested aggregate before the member that uses it.
+    if (m_reconstructNestedTypes) {
+        ParseNestedTypes(pClass, classInfo);
+    }
     IDiaEnumSymbols* pEnumFunc = nullptr;
     if (SUCCEEDED(pClass->findChildren(SymTagFunction, nullptr, nsNone, &pEnumFunc)) && pEnumFunc) {
         IDiaSymbol* pFunc = nullptr;
@@ -1110,7 +1117,6 @@ void PDBParser::ParseClassDetails(IDiaSymbol* pClass, ClassInfo& classInfo) {
         int vtableIndex = 0;
         while (!IsCancelled() && SUCCEEDED(pEnumFunc->Next(1, &pFunc, &celt)) && celt == 1) {
             std::wstring memberName = GetSymbolName(pFunc);
-            classInfo.memberFunctions.push_back(memberName);
             BOOL isVirtual = FALSE;
             pFunc->get_virtual(&isVirtual);
             if (!isVirtual) {
@@ -1143,6 +1149,67 @@ void PDBParser::ParseClassDetails(IDiaSymbol* pClass, ClassInfo& classInfo) {
         pEnumFunc->Release();
     }
     DeriveClassAlignment(classInfo);
+}
+
+void PDBParser::ParseNestedTypes(IDiaSymbol* pClass, ClassInfo& classInfo, int depth) {
+    if (!pClass || depth > 8) return;
+    IDiaEnumSymbols* enumNested = nullptr;
+    if (FAILED(pClass->findChildren(SymTagUDT, nullptr, nsNone, &enumNested)) || !enumNested) {
+        return;
+    }
+
+    IDiaSymbol* nested = nullptr;
+    ULONG count = 0;
+    while (!IsCancelled() && SUCCEEDED(enumNested->Next(1, &nested, &count)) && count == 1) {
+        // findChildren can hand back the owner itself for some PDBs. Recurse
+        // only into genuine child records, otherwise the walk never terminates.
+        if (nested == pClass) {
+            nested->Release();
+            continue;
+        }
+        const std::wstring name = GetSymbolName(nested);
+        if (name == GetSymbolName(pClass)) {
+            nested->Release();
+            continue;
+        }
+        // Skip anonymous aggregates: those are handled as anonymous member
+        // layouts, and an anonymous nested UDT has no name to reference.
+        if (!IsAnonymousTypeName(name)) {
+            DWORD udtKind = 0;
+            nested->get_udtKind(&udtKind);
+            if (udtKind == UdtClass || udtKind == UdtStruct || udtKind == UdtUnion) {
+                // Some PDBs expose the same nested UDT more than once through
+                // findChildren when that UDT itself owns nested records. The
+                // duplicates are indistinguishable by name and kind, and
+                // emitting them twice breaks the reconstructed declaration.
+                bool alreadyCaptured = false;
+                for (const auto& existing : classInfo.nestedTypes) {
+                    if (existing.name == name) {
+                        alreadyCaptured = true;
+                        break;
+                    }
+                }
+                if (alreadyCaptured) {
+                    nested->Release();
+                    continue;
+                }
+                ClassInfo nestedInfo{};
+                nestedInfo.isStruct = udtKind == UdtStruct;
+                nestedInfo.isUnion = udtKind == UdtUnion;
+                ParseClassDetails(nested, nestedInfo);
+                ParseNestedTypes(nested, nestedInfo, depth + 1);
+                // Keep only the terminal name; the renderer emits it inside the
+                // enclosing record, where C++ resolves it unqualified.
+                const size_t scopePos = nestedInfo.name.rfind(L"::");
+                if (scopePos != std::wstring::npos) {
+                    nestedInfo.name = nestedInfo.name.substr(scopePos + 2);
+                }
+                classInfo.nestedTypes.push_back(std::move(nestedInfo));
+            }
+        }
+        nested->Release();
+    }
+    enumNested->Release();
 }
 
 void PDBParser::ParseMemberVariables(IDiaSymbol* owner, std::vector<MemberVariableInfo>& members,
@@ -1233,6 +1300,7 @@ void PDBParser::DetectFlattenedAnonymousUnionMembers(
     std::vector<MemberVariableInfo>& members) {
     // DIA can flatten an anonymous union into its enclosing record: the union's
     // members all keep the union offset and appear as consecutive siblings.
+    unsigned int nextGroup = 1;
     size_t groupBegin = 0;
     while (groupBegin < members.size()) {
         if (members[groupBegin].isStatic || members[groupBegin].offset < 0) {
@@ -1248,57 +1316,49 @@ void PDBParser::DetectFlattenedAnonymousUnionMembers(
         if (groupEnd - groupBegin >= 2) {
             for (size_t i = groupBegin; i < groupEnd; ++i) {
                 members[i].isUnionMember = true;
+                members[i].unionGroup = nextGroup;
                 members[i].offsetReconstructed = false;
             }
+            ++nextGroup;
         }
         groupBegin = groupEnd;
     }
 }
 void PDBParser::ReconstructMemberOffsetsIfNeeded(std::vector<MemberVariableInfo>& members,
                                                  bool ownerIsUnion) {
-    // Some PDBs report 0 for every non-static member of a class (for example
-    // a layout encountered in a real PDB). Detect both
-    // conflicts and the all-zero signature, then rebuild offsets in declaration
-    // order using the type's size and alignment.
-    bool hasLayoutConflict = false;
-    bool allZeroOffsets = true;
-    size_t instanceMemberCount = 0;
-    LONG nextOffset = -1;
-    for (size_t index = 0; index < members.size(); ++index) {
-        MemberVariableInfo& member = members[index];
-        if (member.isStatic || member.offset < 0) continue;
-        ++instanceMemberCount;
-        if (member.offset != 0) allZeroOffsets = false;
-        if (nextOffset >= 0 && member.offset < nextOffset) {
-            hasLayoutConflict = true;
-        }
-        if (member.typeSizeKnown && member.typeSize > 0) {
-            const ULONGLONG end = static_cast<ULONGLONG>(member.offset) + member.typeSize;
-            nextOffset = end <= static_cast<ULONGLONG>(LONG_MAX)
-                ? static_cast<LONG>(end) : -1;
-        } else {
-            nextOffset = -1;
-        }
-    }
-
-    // Repeated offsets are the norm for union members, including the members
-    // an anonymous union contributes to its enclosing class. Treating those as
-    // a layout conflict invents offsets that do not exist in the PDB.
+    // Some PDBs report 0 for every non-static member of a class. Other broken
+    // layouts report 0 for a leading run of ordinary members before real
+    // offsets appear.
+    // Repeated offsets are also the norm for flattened anonymous unions, so
+    // only rebuild the unambiguous all-zero prefix and stop before any member
+    // that already has a real offset or belongs to a detected union group.
     if (ownerIsUnion) {
         return;
     }
-    // Repeated offsets inside a non-union record identify a flattened
-    // anonymous union. Reconstructing them in declaration order would invent
-    // offsets the PDB never contained.
-    for (const auto& member : members) {
-        if (member.isUnionMember) return;
+
+    size_t zeroPrefixEnd = 0;
+    while (zeroPrefixEnd < members.size()) {
+        const MemberVariableInfo& member = members[zeroPrefixEnd];
+        if (member.isStatic || member.offset < 0) break;
+        if (member.isUnionMember) break;
+        if (member.offset != 0 || !member.typeSizeKnown || member.typeSize == 0) {
+            break;
+        }
+        ++zeroPrefixEnd;
     }
-    if (!hasLayoutConflict && !(instanceMemberCount > 1 && allZeroOffsets)) {
+    if (zeroPrefixEnd < 2) {
         return;
     }
 
+    // If the zero run is the entire record, it is the classic all-zero PDB
+    // signature and can still be rebuilt. If real offsets follow, only rebuild
+    // the broken prefix and leave the rest of the PDB layout untouched.
+    bool rebuildWholeRecord = zeroPrefixEnd == members.size();
+
     LONG runningOffset = 0;
-    for (auto& member : members) {
+    for (size_t index = 0; index < (rebuildWholeRecord ? members.size() : zeroPrefixEnd);
+         ++index) {
+        MemberVariableInfo& member = members[index];
         if (member.isStatic || member.offset < 0) continue;
 
         if (!member.typeSizeKnown || member.typeSize == 0) {

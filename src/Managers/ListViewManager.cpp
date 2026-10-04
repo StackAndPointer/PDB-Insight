@@ -5,6 +5,14 @@
 #include "TreeNodeHelper.h"
 #include "TreeViewManager.h"
 #include "TypeLayoutModel.h"
+#include <atomic>
+#include <condition_variable>
+#include <deque>
+#include <list>
+#include <mutex>
+#include <set>
+#include <thread>
+#include <unordered_map>
 namespace {
 enum class ListViewContentMode {
     Empty,
@@ -21,6 +29,150 @@ struct ListViewRow {
     std::wstring name;
     std::wstring value;
 };
+
+// Small LRU for the per-row reconstruction grade. The class list is virtualized
+// and repaints continuously, so recomputing TypeLayoutModel::Build for every
+// visible cell is the dominant UI cost on large PDBs. Grades are keyed by type
+// identity plus the base-expansion flag, bounded so memory stays flat.
+class ClassGradeCache {
+public:
+    std::wstring Get(const std::vector<ClassInfo>& classes, size_t index,
+                     bool expandBaseClasses) {
+        if (index >= classes.size()) return L"";
+        const auto& cls = classes[index];
+        const std::wstring key = GradeKey(cls.name, expandBaseClasses);
+        std::lock_guard<std::mutex> lock(m_mutex);
+        auto it = m_entries.find(key);
+        if (it != m_entries.end()) {
+            m_order.splice(m_order.begin(), m_order, it->second);
+            return it->second->second;
+        }
+        return L"";
+    }
+
+    // Called from a worker thread: computing a layout never touches the UI.
+    std::wstring ComputeAndStore(const ClassInfo& cls, bool expandBaseClasses) {
+        const std::wstring key = GradeKey(cls.name, expandBaseClasses);
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            auto it = m_entries.find(key);
+            if (it != m_entries.end()) return it->second->second;
+        }
+        const TypeLayoutModel layout = TypeLayoutModel::Build(
+            cls, &g_moduleInfo, expandBaseClasses, false);
+        const std::wstring grade = TypeLayoutModel::GradeName(layout.grade);
+        std::lock_guard<std::mutex> lock(m_mutex);
+        auto existing = m_entries.find(key);
+        if (existing != m_entries.end()) return existing->second->second;
+        m_order.push_front({key, grade});
+        m_entries[key] = m_order.begin();
+        if (m_order.size() > kMaxEntries) {
+            m_entries.erase(m_order.back().first);
+            m_order.pop_back();
+        }
+        return m_entries[key]->second;
+    }
+
+    void Clear() {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_entries.clear();
+        m_order.clear();
+    }
+
+    bool Contains(const std::wstring& name, bool expandBaseClasses) const {
+        const std::wstring key = GradeKey(name, expandBaseClasses);
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_entries.find(key) != m_entries.end();
+    }
+private:
+    static constexpr size_t kMaxEntries = 4096;
+
+    static std::wstring GradeKey(const std::wstring& name, bool expandBaseClasses) {
+        return name + (expandBaseClasses ? L"\x1fbase" : L"\x1fflat");
+    }
+
+    std::list<std::pair<std::wstring, std::wstring>> m_order;
+    std::unordered_map<std::wstring,
+        std::list<std::pair<std::wstring, std::wstring>>::iterator> m_entries;
+    mutable std::mutex m_mutex;
+};
+
+ClassGradeCache g_classGradeCache;
+
+// Background prefetch keeps the virtualized class list ahead of the scrollbar.
+// A miss returns an empty grade so the cell renders immediately; the worker
+// fills the cache and posts a coalesced repaint.
+class GradePrefetchQueue {
+public:
+    void Start() {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_worker.joinable()) return;
+        m_stop = false;
+        m_worker = std::thread([this]() { Worker(); });
+    }
+
+    void Stop() {
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_stop = true;
+            m_queue.clear();
+        }
+        m_condition.notify_all();
+        if (m_worker.joinable()) m_worker.join();
+    }
+
+    void Enqueue(const ClassInfo* type, bool expandBaseClasses) {
+        if (!type) return;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            if (m_stop || m_queued.size() > 512) return;
+            const std::wstring key = GradeKeyFor(*type, expandBaseClasses);
+            if (!m_queued.insert(key).second) return;
+            m_queue.push_back({type, expandBaseClasses});
+        }
+        m_condition.notify_one();
+    }
+
+private:
+    struct WorkItem {
+        const ClassInfo* type = nullptr;
+        bool expandBaseClasses = false;
+    };
+
+    static std::wstring GradeKeyFor(const ClassInfo& type, bool expandBaseClasses) {
+        return type.name + (expandBaseClasses ? L"\x1fbase" : L"\x1fflat");
+    }
+
+
+    void Worker() {
+        for (;;) {
+            WorkItem item;
+            {
+                std::unique_lock<std::mutex> lock(m_mutex);
+                m_condition.wait(lock, [this]() { return m_stop || !m_queue.empty(); });
+                if (m_stop) return;
+                item = m_queue.front();
+                m_queue.pop_front();
+                m_queued.erase(GradeKeyFor(*item.type, item.expandBaseClasses));
+            }
+            if (!item.type) continue;
+            if (!g_classGradeCache.Contains(item.type->name, item.expandBaseClasses)) {
+                g_classGradeCache.ComputeAndStore(*item.type, item.expandBaseClasses);
+            }
+            HWND listView = hListView;
+            if (listView) InvalidateRect(listView, nullptr, FALSE);
+        }
+    }
+
+    std::mutex m_mutex;
+    std::condition_variable m_condition;
+    std::deque<WorkItem> m_queue;
+    std::set<std::wstring> m_queued;
+    std::thread m_worker;
+    bool m_stop = true;
+};
+
+GradePrefetchQueue g_gradePrefetch;
 
 ListViewContentMode g_listViewContentMode = ListViewContentMode::Empty;
 std::vector<ListViewRow> g_detailRows;
@@ -48,9 +200,12 @@ void GetVirtualClassText(const std::vector<ClassInfo>& classes, size_t index,
         case 2: text = std::to_wstring(cls.members.size()); break;
         case 3: text = std::to_wstring(cls.baseClasses.size()); break;
         case 4: {
-            const TypeLayoutModel layout = TypeLayoutModel::Build(
-                cls, &g_moduleInfo, g_expandBaseClasses, false);
-            text = TypeLayoutModel::GradeName(layout.grade);
+            text = g_classGradeCache.Get(classes, index, g_expandBaseClasses);
+            if (text.empty()) {
+                // Keep the cell responsive and let the worker fill the grade.
+                g_gradePrefetch.Start();
+                g_gradePrefetch.Enqueue(&cls, g_expandBaseClasses);
+            }
             break;
         }
     }
@@ -69,6 +224,53 @@ std::wstring DescribeLayoutIssues(const TypeLayoutModel& layout) {
         description = lang.GetString(L"prop_no_issues", L"(none)");
     }
     return description;
+}
+
+// Single formatter for a member row in the details list. Both the plain and
+// the base-expanded branch use it so the two views cannot drift apart, and
+// anonymous aggregates keep their nested members instead of collapsing to a
+// bare type name.
+std::wstring DescribeMemberDeclaration(const TypeLayoutMember& member,
+                                       std::wstring* offsetText) {
+    auto& lang = LanguageManager::GetInstance();
+    std::wstringstream declaration;
+    if (member.isUnionMember) {
+        declaration << lang.GetString(L"prop_flattened_union_member",
+                                      L"[anonymous union] ")
+                    << lang.GetString(L"prop_union_group_prefix", L"group ")
+                    << member.unionGroup << L" ";
+    }
+    const std::wstring access = PDBParser::AccessTypeToString(member.access);
+    if (!access.empty()) declaration << access << L" ";
+    if (member.isStatic) declaration << L"static ";
+    if (member.isBitfield && member.bitSize > 0) {
+        declaration << PDBHeaderGenerator::RenderDeclaration(
+                           member.typeRef, member.name, true)
+                    << L" : " << member.bitSize;
+    } else if (member.anonymousLayout) {
+        const ClassInfo& aggregate = *member.anonymousLayout;
+        declaration << (aggregate.isUnion ? L"union" : L"struct")
+                    << (member.name.empty() ? L"" : L" " + member.name);
+    } else {
+        declaration << PDBHeaderGenerator::RenderDeclaration(
+            member.typeRef, member.name, true);
+    }
+
+    if (offsetText) {
+        std::wstringstream offset;
+        offset << lang.GetString(L"col_offset", L"Offset: ")
+               << PDBHeaderGenerator::FormatOffset(
+                      member.offsetKnown ? member.offset : -1,
+                      g_numberMode, member.offsetReconstructed);
+        if (member.isBitfield && member.bitSize > 0) {
+            offset << L", " << lang.GetString(L"col_bit_position", L"Bit Position: ")
+                   << member.bitPosition
+                   << L", " << lang.GetString(L"col_bit_size", L"Bit Size: ")
+                   << member.bitSize;
+        }
+        *offsetText = offset.str();
+    }
+    return declaration.str();
 }
 
 void GetVirtualEnumText(size_t index, size_t subItem, std::wstring& text) {
@@ -98,6 +300,11 @@ void GetDetailText(size_t index, size_t subItem, std::wstring& text) {
     const auto& row = g_detailRows[index];
     text = subItem == 0 ? row.name : row.value;
 }
+}  // namespace
+
+void ShutdownListViewManager() {
+    g_gradePrefetch.Stop();
+    g_classGradeCache.Clear();
 }
 
 void HandleListViewGetDispInfo(NMLVDISPINFOW* info) {
@@ -155,6 +362,8 @@ void PopulateListView(HTREEITEM hItem)
     SendMessageW(hListView, WM_SETREDRAW, FALSE, 0);
     g_listViewContentMode = ListViewContentMode::Empty;
     g_detailRows.clear();
+    // Base-class expansion changes the derived grade, but the cache key already
+    // distinguishes both modes, so cached entries stay valid across toggles.
     ListView_SetItemCountEx(hListView, 0, LVSICF_NOINVALIDATEALL | LVSICF_NOSCROLL);
 
     for (int i = Header_GetItemCount(ListView_GetHeader(hListView)) - 1; i >= 0; --i)
@@ -385,27 +594,8 @@ void PopulateListView(HTREEITEM hItem)
                                     L"prop_expanded_from_base", L"--- Expanded from base class: ") +
                                 activeBaseClass + L" ---", L"");
                     }
-                    std::wstringstream ssMember;
-                    if (member.isUnionMember)
-                    {
-                        ssMember << LanguageManager::GetInstance().GetString(
-                                        L"prop_flattened_union_member", L"[anonymous union] ")
-                                 << L" ";
-                    }
-                    ssMember << PDBParser::AccessTypeToString(member.access) << L" "
-                             << (member.isStatic ? L"static " : L"")
-                             << PDBHeaderGenerator::RenderDeclaration(member.typeRef, member.name, true);
-                    std::wstringstream ssOffset;
-                    ssOffset << LanguageManager::GetInstance().GetString(L"col_offset", L"偏移: ")
-                             << PDBHeaderGenerator::FormatOffset(
-                                    member.offsetKnown ? member.offset : -1,
-                                    g_numberMode, member.offsetReconstructed);
-                    if (member.isBitfield && member.bitSize > 0)
-                    {
-                        ssOffset << L", " << LanguageManager::GetInstance().GetString(L"col_bit_position", L"位位置: ") << member.bitPosition
-                                 << L", " << LanguageManager::GetInstance().GetString(L"col_bit_size", L"位大小: ") << member.bitSize;
-                    }
-                    addItem(ssMember.str(), ssOffset.str());
+                    std::wstring offsetText;
+                    addItem(DescribeMemberDeclaration(member, &offsetText), offsetText);
                 }
                 if (!activeBaseClass.empty()) addItem(L"", L"");
             }
@@ -414,27 +604,8 @@ void PopulateListView(HTREEITEM hItem)
                 addItem(LanguageManager::GetInstance().GetString(L"prop_members_list", L"--- 成员列表 ---"), L"");
                 for (const auto& member : classLayout.members)
                 {
-                    std::wstringstream ssMember;
-                    if (member.isUnionMember)
-                    {
-                        ssMember << LanguageManager::GetInstance().GetString(
-                                        L"prop_flattened_union_member", L"[anonymous union] ")
-                                 << L" ";
-                    }
-                    ssMember << PDBParser::AccessTypeToString(member.access) << L" "
-                             << (member.isStatic ? L"static " : L"")
-                             << PDBHeaderGenerator::RenderDeclaration(member.typeRef, member.name, true);
-                    std::wstringstream ssOffset;
-                    ssOffset << LanguageManager::GetInstance().GetString(L"col_offset", L"偏移: ")
-                             << PDBHeaderGenerator::FormatOffset(
-                                    member.offsetKnown ? member.offset : -1,
-                                    g_numberMode, member.offsetReconstructed);
-                    if (member.isBitfield && member.bitSize > 0)
-                    {
-                        ssOffset << L", " << LanguageManager::GetInstance().GetString(L"col_bit_position", L"位位置: ") << member.bitPosition
-                                 << L", " << LanguageManager::GetInstance().GetString(L"col_bit_size", L"位大小: ") << member.bitSize;
-                    }
-                    addItem(ssMember.str(), ssOffset.str());
+                    std::wstring offsetText;
+                    addItem(DescribeMemberDeclaration(member, &offsetText), offsetText);
                 }
             }
         }

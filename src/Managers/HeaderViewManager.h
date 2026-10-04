@@ -8,6 +8,14 @@ std::vector<SyntaxSpan> BuildSyntaxSpans(const std::wstring& sourceText);
 std::vector<SyntaxSpan> BuildSyntaxSpans(
     const std::wstring& sourceText,
     const std::vector<std::wstring>& knownTypeNames);
+// Build spans with semantic hints supplied by the caller. `knownFunctionNames`
+// overrides the text-only "identifier followed by (" heuristic, which
+// misclassifies nested type names and control-flow keywords in generated
+// headers.
+std::vector<SyntaxSpan> BuildSyntaxSpans(
+    const std::wstring& sourceText,
+    const std::vector<std::wstring>& knownTypeNames,
+    const std::vector<std::wstring>& knownFunctionNames);
 void ApplySyntaxHighlighting(HWND hRichEdit);
 void ApplySyntaxHighlighting(HWND hRichEdit, const std::wstring& text);
 void ApplySyntaxHighlighting(HWND hRichEdit, const std::wstring& text,

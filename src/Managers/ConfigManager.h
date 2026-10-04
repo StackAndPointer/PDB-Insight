@@ -12,6 +12,10 @@ struct ExportSettings {
     bool idaCompatible = true;
     bool includeEnumsInEnumsH = false;
     bool annotateTemplateParameters = true;
+    // When enabled, nested UDTs exposed by DIA are reconstructed inline so
+    // `Outer::Inner` references compile. This can be turned off for PDBs whose
+    // nested-type graph is unreliable.
+    bool reconstructNestedTypes = true;
 };
 
 class ConfigManager {

@@ -13,10 +13,15 @@ semantic reconstruction, not source-level restoration.
 | `unresolved` | The PDB does not contain enough information to reconstruct the type reliably. |
 
 Every generated header starts with the grade and a list of known issues. JSON
-exports expose the same information in each type's `grade` and `issues` fields.
-The golden test suite renders the fixture PDB and asserts grades, sizes, member
-offsets, base offsets, bitfield positions, and vtable slots against
-`tests/golden/expected/layout.json`.
+exports expose the same information in each type's `grade` and `issues` fields,
+plus structured `compileability` flags (`blocksCompile` and
+`requiresExternalDeclarations`) so automation can distinguish a readable layout
+from a declaration that should compile with local dependencies. The golden test
+suite renders the fixture PDB and asserts grades, sizes, member offsets, base
+offsets, bitfield positions, vtable slots, and structured compileability against
+`tests/golden/expected/layout.json`. Graded headers that claim they are not
+compile-blocked are also compiled with the local fixture headers as an
+independent gate.
 
 Grade precedence is conservative: any unresolved or external type issue keeps a
 type at `unresolved`, even when the same declaration also contains a readable
@@ -28,7 +33,7 @@ limited to template spelling or anonymous naming.
 | Type or feature | Reconstruction | Notes |
 | --- | --- | --- |
 | C structs and unions | `exact` or `partial` | Layout is reconstructed from DIA symbols. Anonymous aggregates can be expanded when enabled. |
-| C++ classes | `exact`, `partial`, or `layout-only` | Multiple inheritance, virtual bases, access control, and vtable slots are represented when DIA exposes them. |
+| C++ classes | `exact`, `partial`, or `layout-only` | Multiple inheritance, virtual bases, access control, and vtable slots are represented when DIA exposes them. Nested UDTs exposed under a class are emitted inline before members that reference them, so `Outer::Inner` declarations can compile. |
 | Multiple inheritance | `partial` | Base offsets are emitted. Some base-class members can require expansion to preserve the full layout. |
 | Virtual inheritance | `layout-only` | The PDB exposes layout details, but source-level base declarations cannot always be reconstructed exactly. |
 | Bitfields | `exact` or `partial` | Bit position and width are preserved when available. Bitfield names are sometimes synthetic. |
@@ -65,23 +70,35 @@ the PDB signature derived from its GUID and Age, so a regenerated PDB with a
 different identity will not reuse stale type data. The default cache path is
 the PDB path with a `.pdbcache` suffix.
 
-Cache records include the flattened anonymous-union member flag. The cache
-schema version is bumped whenever a field that affects reconstruction semantics
-is added, so old `.pdbcache` files are ignored instead of silently loading an
-outdated layout.
+Cache records include the flattened anonymous-union member flag and its
+declaration-order union group id. The cache schema version is bumped whenever a
+field that affects reconstruction semantics is added, so old `.pdbcache` files
+are ignored instead of silently loading an outdated layout.
 
 ## Export Formats
 
 | Format | Intended use |
 | --- | --- |
 | C++ header | Human-readable reconstruction and SDK bootstrapping. |
-| JSON | Automation, regression checks, and custom tooling. Emits both an ordered `types` array and a strict `typesByName` dictionary. |
-| Template / scripted | Sandboxed text templates with type filters, base/vtable/issue expansion, and custom naming rules. |
-| CSV / XML | Spreadsheet and symbol inventory workflows. |
-| IDL | COM-oriented interop stubs. |
-| Rust | `#[repr(C)]` layout inspection. |
-| C# | `[StructLayout]` layout inspection. |
+| JSON | Automation, regression checks, and custom tooling. Uses schema `pdb-insight.layout/4`, emits both an ordered `types` array and a strict `typesByName` dictionary, includes a `schemaFields` descriptor for member/base/template/vtable/nested metadata, exposes `templateInstance` for instantiated template UDTs, exposes `displaySections` (the canonical `base-classes` / `nested-types` / `virtual-functions` / `members` section list consumed by renderers), and includes `compileability` so callers can tell whether a declaration is blocked by unresolved or external type information. Nested-type entries carry their own recursive `nestedTypes` array so deep `Outer::Inner::Payload` graphs remain inspectable without flattening. |
+| Template / scripted | Sandboxed text templates with type filters, base/vtable/issue/nested-type expansion, canonical `displaySections`, a `{{nameStyle}}flat` naming rule, and issue filters. This is the current plugin surface; there is no binary plugin loader. |
+| CSV / XML | Spreadsheet and symbol inventory workflows. CSV emits a `Union Group` column and XML emits `unionGroup`; both retain `isUnionMember` for flattened anonymous-union rows. |
+| IDL | COM-oriented interop stubs. Header and grade comments use the active language resources. |
+| Rust | `#[repr(C)]` layout inspection. Header and anonymous-union overlap comments use the active language resources. |
+| C# | `[StructLayout]` layout inspection. Header and anonymous-union overlap comments use the active language resources. |
 | ABI diff JSON | Detecting added, removed, shifted, or changed members and virtual functions. |
+
+## Targeted Export
+
+Large PDBs can be exported without materializing layouts for every record by
+passing `--type <name>` (repeatable) to the CLI. Matching types are kept, nested
+types are retained because the enclosing declaration cannot compile without
+them, and base classes are retained by default so the selected declaration stays
+compilable. Pass `--no-base-types` to keep only the selected records.
+
+Filtering happens before layout and text generation, so it directly bounds the
+cost of `classes-csv`, `json`, `xml`, header, and cross-language exports on
+multi-hundred-megabyte PDBs.
 
 ## ABI Diff Semantics
 
@@ -109,6 +126,8 @@ This avoids false reports with empty member details.
   claiming a known value.
 - Header text is a rendering of the layout model. The structured JSON export is
   the canonical machine-readable representation.
-- The UI uses a shared parse and export pipeline, but visual syntax highlighting
-  is still derived from the generated header text rather than from a fully
-  independent semantic render graph.
+- The UI uses a shared parse and export pipeline. Header highlighting is
+  classified from names carried by the parsed record (type and function hints in
+  the render plan), but it still computes character ranges by scanning the
+  rendered header text, so it is not yet a fully independent semantic render
+  graph.
