@@ -1103,6 +1103,35 @@ $flattenedCsvLine = @($classesCsvText -split "`r?`n" | Where-Object { $_ -match 
 if ($flattenedCsvLine.Count -eq 0 -or $flattenedCsvLine[0] -notmatch ',1,true,') {
     throw 'CLI classes-csv export must preserve flattened anonymous-union group identity.'
 }
+
+# Expanded base-class rows must stay in offset order and retain their origin
+# base, because SDK regeneration consumes this file directly.
+$expandedCsv = Join-Path $exportRoot 'formats\expanded-derived.csv'
+if (Test-Path -LiteralPath $expandedCsv) { Remove-Item -LiteralPath $expandedCsv -Force }
+Invoke-PdbInsight @('-q', '--no-cache', '--type', 'GoldenDerived',
+    '--expand-base-classes', '-e', 'classes-csv', '-o', $expandedCsv, $fixturePdb) | Out-Null
+$expandedDeadline = (Get-Date).AddSeconds(20)
+while ((Get-Date) -lt $expandedDeadline) {
+    if (Test-Path -LiteralPath $expandedCsv -PathType Leaf) { break }
+    Start-Sleep -Milliseconds 100
+}
+if (-not (Test-Path -LiteralPath $expandedCsv -PathType Leaf)) {
+    throw 'Expanded base-class CSV export produced no file.'
+}
+$expandedRows = @(Get-Content -LiteralPath $expandedCsv -Encoding UTF8 |
+    Where-Object { $_ -match '^GoldenDerived,' })
+if ($expandedRows.Count -lt 3) {
+    throw "Expanded GoldenDerived CSV must expose base and derived members, saw $($expandedRows.Count) rows."
+}
+if ($expandedRows[0] -notmatch '^GoldenDerived,.*,GoldenBaseA::baseA,int,4,0,') {
+    throw 'Expanded CSV must start with GoldenBaseA::baseA at offset 0.'
+}
+if ($expandedRows[1] -notmatch '^GoldenDerived,.*,GoldenBaseB::baseB,int,4,4,') {
+    throw 'Expanded CSV must keep GoldenBaseB::baseB at offset 4.'
+}
+if ($expandedRows[2] -notmatch '^GoldenDerived,.*,derived,int,4,8,') {
+    throw 'Expanded CSV must keep the derived member at offset 8.'
+}
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['xml'] -Raw -Encoding UTF8) 'grade="' 'CLI xml export must include reconstruction grades'
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['xml'] -Raw -Encoding UTF8) 'isUnionMember="true"' 'CLI xml export must expose flattened anonymous-union member flags'
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['xml'] -Raw -Encoding UTF8) 'unionGroup="1"' 'CLI xml export must expose flattened anonymous-union group identity'
