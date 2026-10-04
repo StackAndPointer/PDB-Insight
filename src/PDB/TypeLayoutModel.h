@@ -75,6 +75,9 @@ struct TypeLayoutModel {
     std::vector<ClassInfo> nestedTypes;
     std::vector<TypeLayoutMember> members;
     std::vector<VirtualFunctionInfo> virtualFunctions;
+    // Machine-readable presentation blocks. Text renderers can consume these
+    // without re-deriving sections from ad-hoc string concatenation.
+    std::vector<std::wstring> displaySections;
     ReconstructionGrade grade = ReconstructionGrade::Unresolved;
     std::vector<TypeLayoutIssue> issues;
     bool expandBaseClasses = false;

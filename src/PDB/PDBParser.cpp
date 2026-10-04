@@ -1115,7 +1115,6 @@ void PDBParser::ParseClassDetails(IDiaSymbol* pClass, ClassInfo& classInfo) {
         int vtableIndex = 0;
         while (!IsCancelled() && SUCCEEDED(pEnumFunc->Next(1, &pFunc, &celt)) && celt == 1) {
             std::wstring memberName = GetSymbolName(pFunc);
-            classInfo.memberFunctions.push_back(memberName);
             BOOL isVirtual = FALSE;
             pFunc->get_virtual(&isVirtual);
             if (!isVirtual) {
@@ -1160,7 +1159,17 @@ void PDBParser::ParseNestedTypes(IDiaSymbol* pClass, ClassInfo& classInfo, int d
     IDiaSymbol* nested = nullptr;
     ULONG count = 0;
     while (!IsCancelled() && SUCCEEDED(enumNested->Next(1, &nested, &count)) && count == 1) {
+        // findChildren can hand back the owner itself for some PDBs. Recurse
+        // only into genuine child records, otherwise the walk never terminates.
+        if (nested == pClass) {
+            nested->Release();
+            continue;
+        }
         const std::wstring name = GetSymbolName(nested);
+        if (name == GetSymbolName(pClass)) {
+            nested->Release();
+            continue;
+        }
         // Skip anonymous aggregates: those are handled as anonymous member
         // layouts, and an anonymous nested UDT has no name to reference.
         if (!IsAnonymousTypeName(name)) {

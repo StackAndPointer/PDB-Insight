@@ -11,7 +11,7 @@
 
 namespace {
 constexpr uint32_t kCacheMagic = 0x43444250; // PBDC
-constexpr uint32_t kCacheVersion = 4;
+constexpr uint32_t kCacheVersion = 5;
 constexpr uint32_t kMaxStringBytes = 64 * 1024 * 1024;
 constexpr uint32_t kMaxCollection = 8 * 1024 * 1024;
 
@@ -245,8 +245,6 @@ bool PDBCache::ReadMember(std::ifstream& in, MemberVariableInfo& value, int dept
     for (const auto& nested : value.nestedTypes) {
         if (!WriteClass(out, nested, depth + 1)) return false;
     }
-    if (!WritePod(out, static_cast<uint32_t>(value.memberFunctions.size()))) return false;
-    for (const auto& name : value.memberFunctions) if (!WriteString(out, name)) return false;
     if (!WritePod(out, static_cast<uint32_t>(value.virtualFunctions.size()))) return false;
     for (const auto& function : value.virtualFunctions) {
         if (!WriteVirtualFunction(out, function)) return false;
@@ -256,7 +254,7 @@ bool PDBCache::ReadMember(std::ifstream& in, MemberVariableInfo& value, int dept
 
 bool PDBCache::ReadClass(std::ifstream& in, ClassInfo& value, int depth) {
     if (depth > 32) return false;
-    uint32_t baseCount = 0, memberCount = 0, functionCount = 0, virtualCount = 0;
+    uint32_t baseCount = 0, memberCount = 0, virtualCount = 0;
     if (!(ReadString(in, value.name) && ReadPod(in, value.size) &&
           ReadPod(in, value.alignment) && ReadPod(in, value.alignmentKnown) &&
           ReadPod(in, value.isStruct) && ReadPod(in, value.isUnion) &&
@@ -273,9 +271,6 @@ bool PDBCache::ReadClass(std::ifstream& in, ClassInfo& value, int depth) {
     if (!ReadPod(in, nestedCount) || nestedCount > kMaxCollection) return false;
     value.nestedTypes.resize(nestedCount);
     for (auto& nested : value.nestedTypes) if (!ReadClass(in, nested, depth + 1)) return false;
-    if (!ReadPod(in, functionCount) || functionCount > kMaxCollection) return false;
-    value.memberFunctions.resize(functionCount);
-    for (auto& name : value.memberFunctions) if (!ReadString(in, name)) return false;
     if (!ReadPod(in, virtualCount) || virtualCount > kMaxCollection) return false;
     value.virtualFunctions.resize(virtualCount);
     for (auto& function : value.virtualFunctions) {

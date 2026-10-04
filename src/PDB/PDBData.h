@@ -162,7 +162,6 @@ struct ClassInfo {
     // rendered inline inside the enclosing declaration so members that use the
     // qualified name compile.
     std::vector<ClassInfo> nestedTypes;
-    std::vector<std::wstring> memberFunctions;
     std::vector<VirtualFunctionInfo> virtualFunctions;
     bool isStruct = false;
     bool isUnion = false;

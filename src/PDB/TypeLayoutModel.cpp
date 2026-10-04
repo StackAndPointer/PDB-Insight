@@ -247,6 +247,17 @@ TypeLayoutModel TypeLayoutModel::Build(const ClassInfo& type,
     model.flattenForC = flattenForC;
     model.grade = ReconstructionGrade::Exact;
 
+    // Canonical section list for text renderers and GUI tables. Kept in one
+    // place so header output, JSON consumers, and display surfaces cannot drift
+    // apart on which sections exist for a fully reconstructed record.
+    auto appendSection = [&model](const wchar_t* section) {
+        model.displaySections.push_back(section);
+    };
+    if (!type.baseClasses.empty()) appendSection(L"base-classes");
+    if (!type.nestedTypes.empty()) appendSection(L"nested-types");
+    if (!type.virtualFunctions.empty()) appendSection(L"virtual-functions");
+    appendSection(L"members");
+
     if (model.templateInfo.isInstance) {
         AddIssue(model.issues, L"template_instance", type.name);
     }

@@ -219,6 +219,8 @@
     "comment_issue_enum_value_name_unknown": "enum value name unknown",
     "comment_issue_cyclic_base": "cyclic base class reference",
     "comment_issue_depth_limit": "inheritance depth limit reached",
+    "comment_issue_nested_type": "nested type declaration",
+    "comment_issue_display_section": "generated display section",
     
     "dlg_settings_title": "Settings",
     

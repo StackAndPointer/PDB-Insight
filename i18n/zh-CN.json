@@ -219,6 +219,8 @@
     "comment_issue_enum_value_name_unknown": "枚举值名称未知",
     "comment_issue_cyclic_base": "基类引用成环",
     "comment_issue_depth_limit": "达到继承深度上限",
+    "comment_issue_nested_type": "嵌套类型声明",
+    "comment_issue_display_section": "生成的显示区块",
     
     "dlg_settings_title": "设置",
     

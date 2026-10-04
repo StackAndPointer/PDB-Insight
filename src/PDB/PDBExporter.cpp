@@ -478,7 +478,8 @@ bool PDBExporter::ExportToJson(const ModuleInfo& moduleInfo, const std::wstring&
     json << L"    \"templateInstance\": [\"isInstance\", \"baseName\", \"arguments\"],\n";
     json << L"    \"virtualFunction\": [\"name\", \"returnType\", \"vtableIndex\", \"rva\", \"virtualAddress\", \"access\", \"pure\"],\n";
     json << L"    \"compileability\": [\"blocksCompile\", \"requiresExternalDeclarations\"],\n";
-    json << L"    \"nestedType\": [\"name\", \"kind\", \"size\", \"grade\"]\n";
+    json << L"    \"nestedType\": [\"name\", \"kind\", \"size\", \"grade\"],\n";
+    json << L"    \"displaySection\": [\"base-classes\", \"nested-types\", \"virtual-functions\", \"members\"]\n";
     json << L"  },\n";
     json << L"  \"module\": \"" << EscapeJson(moduleInfo.name) << L"\",\n";
     // "types" is the ordered array that preserves duplicate UDT records.
@@ -521,6 +522,12 @@ bool PDBExporter::ExportToJson(const ModuleInfo& moduleInfo, const std::wstring&
                      << L"\", \"size\": " << nested.size
                      << L", \"grade\": \"" << TypeLayoutModel::GradeName(nestedLayout.grade)
                      << L"\" }";
+            }
+            json << L"],\n";
+            json << L"      \"displaySections\": [";
+            for (size_t i = 0; i < layout.displaySections.size(); ++i) {
+                if (i > 0) json << L", ";
+                json << L"\"" << EscapeJson(layout.displaySections[i]) << L"\"";
             }
             json << L"],\n";
             json << L"      \"templateInstance\": { \"isInstance\": "
@@ -612,6 +619,12 @@ bool PDBExporter::ExportToJson(const ModuleInfo& moduleInfo, const std::wstring&
                                 << L"\", \"size\": " << nested.size
                                 << L", \"grade\": \"" << TypeLayoutModel::GradeName(nestedLayout.grade)
                                 << L"\" }";
+                }
+                typesByName << L"],\n";
+                typesByName << L"      \"displaySections\": [";
+                for (size_t i = 0; i < layout.displaySections.size(); ++i) {
+                    if (i > 0) typesByName << L", ";
+                    typesByName << L"\"" << EscapeJson(layout.displaySections[i]) << L"\"";
                 }
                 typesByName << L"],\n";
                 typesByName << L"      \"templateInstance\": { \"isInstance\": "
