@@ -510,35 +510,19 @@ std::wstring PDBHeaderGenerator::GeneratePureCStructDeclaration(
     // the grade and issue data shown everywhere else.
     const TypeLayoutModel layout = TypeLayoutModel::Build(
         classInfo, moduleInfo, true, true);
-    std::vector<MemberVariableInfo> allMembers;
-    allMembers.reserve(layout.members.size());
+    std::vector<TypeLayoutMember> instanceMembers;
+    instanceMembers.reserve(layout.members.size());
     for (const auto& member : layout.members) {
         if (member.isStatic) continue;
-        MemberVariableInfo expanded;
-        expanded.name = member.name;
-        expanded.type = member.type;
-        expanded.typeRef = member.typeRef;
-        expanded.offset = member.offsetKnown ? member.offset : -1;
-        expanded.typeSize = member.size;
-        expanded.typeAlignment = member.alignment;
-        expanded.offsetReconstructed = member.offsetReconstructed;
-        expanded.access = member.access;
-        expanded.bitPosition = member.bitPosition;
-        expanded.bitSize = member.bitSize;
-        expanded.baseClassName = member.baseClassName;
-        expanded.fromBaseClass = member.fromBaseClass;
-        expanded.typeSizeKnown = member.sizeKnown;
-        expanded.typeAlignmentKnown = member.alignmentKnown;
-        expanded.isBitfield = member.isBitfield;
-        expanded.isAnonymous = member.isAnonymous;
-        expanded.isUnionMember = member.isUnionMember;
-        expanded.anonymousType = member.anonymousLayout;
-        allMembers.push_back(std::move(expanded));
+        instanceMembers.push_back(member);
     }
 
     ss << (classInfo.isUnion ? L"union " : L"struct ") << className << L"\r\n{\r\n";
-    AppendMemberCollection(ss, allMembers, numberMode, 0, true, PDB_ACCESS_PUBLIC, false,
-                           settings);
+    // Pure-C output still goes through the layout renderer so a flattened
+    // anonymous union is regrouped instead of emitted as sequential same-offset
+    // fields.
+    AppendLayoutMembers(ss, instanceMembers, numberMode, 0, true,
+                        PDB_ACCESS_PUBLIC, settings, false, 0);
     ss << L"};\r\n";
     return ss.str();
 }

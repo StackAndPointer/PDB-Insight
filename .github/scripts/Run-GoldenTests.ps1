@@ -590,6 +590,16 @@ if ($pureCText -notmatch 'int baseA; // 0x0') {
 if ($pureCText -notmatch 'int derived; // 0x8') {
     throw 'Pure-C header must preserve derived member offsets.'
 }
+$pureCAnonymousPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot 'GoldenAnonymous_ida.h'))
+Invoke-PdbInsight @('-q', '--no-cache', '-e', 'header', '-c', 'GoldenAnonymous', '-o', $pureCAnonymousPath, $fixturePdb) | Out-Null
+Start-Sleep -Milliseconds 250
+if (-not (Test-Path -LiteralPath $pureCAnonymousPath -PathType Leaf)) {
+    throw "Pure-C anonymous header export failed: $pureCAnonymousPath"
+}
+$pureCAnonymousText = Get-Content -LiteralPath $pureCAnonymousPath -Raw -Encoding UTF8
+Assert-Contains $pureCAnonymousText 'union' 'Pure-C header must restore the flattened anonymous union'
+Assert-Contains $pureCAnonymousText 'float asFloat; // 0x0' 'Pure-C header must preserve shared anonymous-union offsets'
+Assert-NotContains $pureCAnonymousText 'float asFloat; // 0x4' 'Pure-C header must not rebuild sequential anonymous-union offsets'
 
 $idaConfigLines = $idaConfigLines -replace '^exportIDACompatible=1$', 'exportIDACompatible=0'
 Set-Content -LiteralPath $configPath -Value $idaConfigLines -Encoding UTF8
