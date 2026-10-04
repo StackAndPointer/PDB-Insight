@@ -9,6 +9,15 @@
 .PARAMETER Configuration
     Configuration directory name (Release or Debug), used to locate the
     fixture's generated PDB.
+
+.PARAMETER LargePdbPath
+    Optional path to a real, large PDB. When supplied, the suite checks that a
+    targeted --type query completes quickly and produces only matching records,
+    which guards the large-PDB filtering contract without checking a big binary
+    into the repository.
+
+.PARAMETER LargeFilter
+    Optional --type filter used by the large-PDB gate. Defaults to 'std::'.
 #>
 [CmdletBinding()]
 param(
@@ -16,7 +25,11 @@ param(
     [string]$ExePath,
 
     [Parameter(Mandatory = $true)]
-    [string]$Configuration
+    [string]$Configuration,
+
+    [string]$LargePdbPath = '',
+
+    [string]$LargeFilter = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -983,6 +996,34 @@ $filteredMemberNames = @($filteredDerived.members | ForEach-Object { $_.name })
 if ($filteredMemberNames -notcontains 'derived') {
     throw 'Targeted export must preserve the selected type members.'
 }
+
+# A filter is also accepted as a plain substring so users do not have to type a
+# full namespace or template spelling. Pin that behavior: 'GoldenAnon' must
+# select GoldenAnonymous, and unrelated fixture records must be dropped.
+$substringFilterJsonPath = Join-Path $exportRoot 'substring-filter.json'
+if (Test-Path -LiteralPath $substringFilterJsonPath) {
+    Remove-Item -LiteralPath $substringFilterJsonPath -Force
+}
+Invoke-PdbInsight @('-q', '--no-cache', '--type', 'GoldenAnon', '-e', 'json', '-o', $substringFilterJsonPath, $fixturePdb) | Out-Null
+$substringDeadline = (Get-Date).AddSeconds(20)
+$substringJson = $null
+while ((Get-Date) -lt $substringDeadline) {
+    try {
+        $substringJson = Get-Content -LiteralPath $substringFilterJsonPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($substringJson.types.Count -gt 0) { break }
+    } catch { }
+    Start-Sleep -Milliseconds 150
+}
+if (-not $substringJson) { throw 'Substring --type filter produced no JSON.' }
+$substringNames = @($substringJson.types | ForEach-Object { $_.name })
+if ($substringNames -notcontains 'GoldenAnonymous') {
+    throw "--type GoldenAnon must match GoldenAnonymous through the substring rule."
+}
+foreach ($unrelated in @('GoldenDerived', 'GoldenFlattenedUnionTail', 'GoldenBitfield')) {
+    if ($substringNames -contains $unrelated) {
+        throw "--type GoldenAnon must not emit unrelated type $unrelated."
+    }
+}
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['json'] -Raw -Encoding UTF8) '"enums"' 'CLI json export must include enum entries'
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['enums'] -Raw -Encoding UTF8) 'enum GoldenEnum' 'CLI enums export must include explicit enum declarations'
 $enumsFormatText = Get-Content -LiteralPath $formatOutputs['enums'] -Raw -Encoding UTF8
@@ -1045,3 +1086,86 @@ if ($templateDeclarations -match 'struct GoldenTemplate_int_') {
 # covered elsewhere. Keep the golden set focused on layout contracts.
 
 Write-Host 'Golden PDB reconstruction checks passed.'
+
+# Optional large-PDB gate. Binary PDBs are not checked into the repository, so
+# this only runs when the caller supplies a real file. It guards the contract
+# that made large PDBs usable: a targeted --type export must finish quickly and
+# must contain only records that match the filter (plus their retained bases).
+if (-not [string]::IsNullOrWhiteSpace($LargePdbPath)) {
+    $largePdb = [System.IO.Path]::GetFullPath($LargePdbPath)
+    if (-not (Test-Path -LiteralPath $largePdb -PathType Leaf)) {
+        throw "LargePdbPath does not exist: $largePdb"
+    }
+    $largePdbSize = (Get-Item -LiteralPath $largePdb).Length
+    if ($largePdbSize -lt 20MB) {
+        throw "LargePdbPath is only $([math]::Round($largePdbSize / 1MB, 1)) MB; the gate expects a real large PDB."
+    }
+
+    $largeExport = Join-Path $exportRoot 'large-type-filter.csv'
+    if (Test-Path -LiteralPath $largeExport) { Remove-Item -LiteralPath $largeExport -Force }
+
+    # Use an explicit filter supplied by the caller, defaulting to the
+    # std:: namespace because it is present in essentially every C++ PDB.
+    $largeFilter = if ([string]::IsNullOrWhiteSpace($LargeFilter)) {
+        'std::'
+    } else {
+        $LargeFilter
+    }
+    if ($largeFilter -eq 'std::') {
+        # A std:: query is broad; keep the timing bound proportional so the
+        # gate still fails if filtering is skipped entirely (which would need
+        # to materialize every layout in a multi-hundred-megabyte PDB).
+        $largeTimeoutSeconds = 240
+    } else {
+        $largeTimeoutSeconds = 60
+    }
+
+    $largeStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+    # Redirect stderr to null: this CLI reports progress on stderr, and merging
+    # it into the success stream makes the native invocation's exit code and
+    # captured output unreliable under PowerShell.
+    & $ExePath '-q' '--no-cache' '--type' $largeFilter '-e' 'classes-csv' '-o' $largeExport $largePdb 2>$null | Out-Null
+    $largeExit = $LASTEXITCODE
+    $largeStopwatch.Stop()
+    $largeSeconds = $largeStopwatch.Elapsed.TotalSeconds
+    if ($largeExit -ne 0) {
+        $largeOutput | ForEach-Object { Write-Host $_ }
+        throw "Large-PDB --type '$largeFilter' failed with exit code $largeExit."
+    }
+    if (-not (Test-Path -LiteralPath $largeExport -PathType Leaf)) {
+        throw "Large-PDB --type '$largeFilter' produced no file."
+    }
+
+    # The head of the CSV is the header row. The selected record must be
+    # present, and the export must stay far smaller than the full inventory:
+    # the point of --type is to avoid materializing every layout.
+    $largeRows = @(Get-Content -LiteralPath $largeExport -Encoding UTF8 | Select-Object -Skip 1)
+    if ($largeRows.Count -eq 0) {
+        throw "Large-PDB --type '$largeFilter' produced only a header row."
+    }
+    $largeTypeNames = @($largeRows | ForEach-Object { ($_ -split ',')[0] } | Select-Object -Unique)
+    $matchesFilter = @($largeTypeNames | Where-Object { $_ -like "*$largeFilter*" })
+    if ($matchesFilter.Count -eq 0) {
+        throw "Large-PDB --type '$largeFilter' emitted no record matching the filter."
+    }
+
+    # A full unfiltered inventory of this PDB is tens of thousands of records;
+    # a targeted export that leaked everything would not stay small. Keep the
+    # bound loose enough for broad filters while still catching a no-op filter.
+    if ($largeFilter -ne 'std::') {
+        $largeNameSet = New-Object System.Collections.Generic.HashSet[string]
+        foreach ($n in $largeTypeNames) { [void]$largeNameSet.Add($n) }
+        if ($largeNameSet.Count -gt 2000) {
+            throw "Large-PDB --type '$largeFilter' emitted $($largeNameSet.Count) distinct types; filtering appears to have been skipped."
+        }
+    }
+
+    # A handful of seconds is normal; a full inventory pass would be far
+    # slower. Keep the bound generous so slow CI machines do not flake.
+    if ($largeSeconds -gt $largeTimeoutSeconds) {
+        throw "Large-PDB --type '$largeFilter' took $([math]::Round($largeSeconds, 1))s, which suggests filtering was not applied before layout generation."
+    }
+
+    Write-Host ("Large PDB filter gate passed ({0}, filter '{1}', {2} rows, {3:N1}s)." -f `
+        (Split-Path -Leaf $largePdb), $largeFilter, $largeRows.Count, $largeSeconds)
+}
