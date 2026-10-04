@@ -72,6 +72,9 @@ bool CommandLineManager::ParseCommandLine(LPWSTR lpCmdLine) {
         else if (lowerArg == L"--timing") {
             m_options.measureTiming = true;
         }
+        else if (lowerArg == L"--cache-status") {
+            m_options.showCacheStatus = true;
+        }
         else if (lowerArg == L"--cache") {
             std::wstring value;
             if (takeValue(value)) { m_options.cachePath = ExtractFilePath(value); m_options.useCache = true; }
@@ -115,6 +118,7 @@ std::wstring CommandLineManager::GetHelpText() const {
     help += L"  -q, --quiet        Quiet mode (no UI, for batch processing)\n";
     help += L"      --cache <path> Use a specific parser cache file\n";
     help += L"      --no-cache     Disable parser cache for this run\n";
+    help += L"      --cache-status Print whether the run loaded from cache\n";
     help += L"      --diff <pdb>   Compare another PDB and report ABI changes\n";
     help += L"      --diff-output <path> Write ABI diff JSON to a file\n";
     help += L"  -d, --download     Auto-download PDB for DLL/EXE files\n";
@@ -295,6 +299,11 @@ int CommandLineManager::RunCommandLine() const {
     }
     ModuleInfo module = std::move(loadResult.module);
     module.pdbFileName = pdbPath;
+    if (m_options.showCacheStatus) {
+        WriteCommandLineLine(output, loadResult.fromCache
+            ? L"Cache: hit" : L"Cache: miss");
+    }
+
 
     if (!m_options.diffPdbPath.empty()) {
         if (m_options.diffPdbPath == pdbPath) {
@@ -470,7 +479,9 @@ int CommandLineManager::RunCommandLine() const {
         return 4;
     }
 
-    WriteCommandLineLine(output, L"Exported: " + outputPath);
+    if (m_options.showCacheStatus) {
+        WriteCommandLineLine(output, L"Exported: " + outputPath);
+    }
     if (SUCCEEDED(comResult)) CoUninitialize();
     return 0;
 }

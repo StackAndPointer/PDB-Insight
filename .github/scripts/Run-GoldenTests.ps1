@@ -178,9 +178,10 @@ foreach ($syntaxTempArtifact in @(
 
 $expectedPath = Join-Path $repoRoot 'tests\golden\expected\layout.json'
 $expected = Get-Content -LiteralPath $expectedPath -Raw -Encoding UTF8 | ConvertFrom-Json
+$formatRunStamp = [DateTime]::UtcNow.Ticks
 
 foreach ($typeName in @('GoldenDerived','GoldenAnonymous','GoldenFlattenedUnionTail','GoldenBitfield','GoldenNested','GoldenWithVTable')) {
-    $headerPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot "$typeName.h"))
+    $headerPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot "$typeName-$formatRunStamp.h"))
     Invoke-PdbInsight @('--no-cache', '-e', 'header', '-c', $typeName, '-o', $headerPath, $fixturePdb) | Out-Null
     Start-Sleep -Milliseconds 250
     if (-not (Test-Path -LiteralPath $headerPath -PathType Leaf)) {
@@ -220,14 +221,14 @@ foreach ($typeName in @('GoldenDerived','GoldenAnonymous','GoldenFlattenedUnionT
     }
 }
 
-$anonymousHeader = Get-Content -LiteralPath (Join-Path $exportRoot 'GoldenAnonymous.h') -Raw -Encoding UTF8
+$anonymousHeader = Get-Content -LiteralPath (Join-Path $exportRoot "GoldenAnonymous-$formatRunStamp.h") -Raw -Encoding UTF8
 Assert-Contains $anonymousHeader 'float asFloat; // 0x0' 'GoldenAnonymous must keep the union member at its true shared offset'
 Assert-Contains $anonymousHeader 'int nestedX; // 0x4' 'GoldenAnonymous nested struct must follow the union'
 Assert-Contains $anonymousHeader 'int nestedY; // 0x8' 'GoldenAnonymous nested struct must advance normally'
 Assert-NotContains $anonymousHeader '(reconstructed)' 'GoldenAnonymous offsets come from the PDB and must not be reconstructed'
 Assert-Contains $anonymousHeader 'union' 'GoldenAnonymous flattened union group must be rendered as a union'
 
-$flattenedTailHeader = Get-Content -LiteralPath (Join-Path $exportRoot 'GoldenFlattenedUnionTail.h') -Raw -Encoding UTF8
+$flattenedTailHeader = Get-Content -LiteralPath (Join-Path $exportRoot "GoldenFlattenedUnionTail-$formatRunStamp.h") -Raw -Encoding UTF8
 Assert-Contains $flattenedTailHeader 'int leading; // 0x0' 'GoldenFlattenedUnionTail leading member must stay at 0x0'
 Assert-Contains $flattenedTailHeader 'int second; // 0x4' 'GoldenFlattenedUnionTail second member must stay at 0x4'
 Assert-Contains $flattenedTailHeader 'void *asGameObject; // 0x8' 'GoldenFlattenedUnionTail overlapping tail must stay at 0x8'
@@ -235,7 +236,7 @@ Assert-Contains $flattenedTailHeader 'int asGridY; // 0x8' 'GoldenFlattenedUnion
 Assert-NotContains $flattenedTailHeader '(reconstructed)' 'GoldenFlattenedUnionTail offsets must not be reconstructed'
 Assert-Contains $flattenedTailHeader 'union' 'GoldenFlattenedUnionTail must render its overlapping tail as a union'
 
-$bitfieldHeader = Get-Content -LiteralPath (Join-Path $exportRoot 'GoldenBitfield.h') -Raw -Encoding UTF8
+$bitfieldHeader = Get-Content -LiteralPath (Join-Path $exportRoot "GoldenBitfield-$formatRunStamp.h") -Raw -Encoding UTF8
 if ($bitfieldHeader -notmatch ':\s*3' -or $bitfieldHeader -notmatch ':\s*5') {
     throw 'GoldenBitfield must preserve bitfield widths.'
 }
@@ -731,6 +732,25 @@ foreach ($consistencyType in @('GoldenDerived','GoldenNested')) {
 }
 $cacheRoundTripPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot 'GoldenAnonymous_cache.h'))
 Invoke-PdbInsight @('-q', '--no-cache', '-e', 'header', '-c', 'GoldenAnonymous', '-o', (Join-Path $exportRoot 'GoldenAnonymous_cache_warm.h'), $fixturePdb) | Out-Null
+$cacheStatusPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot 'GoldenAnonymous_cache_status.h'))
+# Redirect to a file and read it back: the executable writes UTF-16 to the
+# console, while PowerShell pipeline capture can consume it before encoding.
+$cacheStatusLog = Join-Path $exportRoot 'GoldenAnonymous_cache_status.log'
+if (Test-Path -LiteralPath $cacheStatusLog) { Remove-Item -LiteralPath $cacheStatusLog -Force }
+$cacheStatusProcess = Start-Process -FilePath $ExePath -ArgumentList @(
+    '-q', '--cache-status', '-e', 'header', '-c', 'GoldenAnonymous',
+    '-o', $cacheStatusPath, $fixturePdb
+) -NoNewWindow -Wait -PassThru -RedirectStandardOutput $cacheStatusLog
+if ($cacheStatusProcess.ExitCode -ne 0) {
+    throw "PDB Insight cache-status probe failed with exit code $($cacheStatusProcess.ExitCode)"
+}
+$cacheStatusText = Get-Content -LiteralPath $cacheStatusLog -Raw -Encoding UTF8 -ErrorAction SilentlyContinue
+if ([string]::IsNullOrWhiteSpace($cacheStatusText)) {
+    throw 'CLI --cache-status produced no console output.'
+}
+if ($cacheStatusText -notmatch 'Cache: (hit|miss)') {
+    throw "CLI --cache-status must report whether the module came from the parser cache. Got: $cacheStatusText"
+}
 Invoke-PdbInsight @('-q', '-e', 'header', '-c', 'GoldenAnonymous', '-o', $cacheRoundTripPath, $fixturePdb) | Out-Null
 $cacheDeadline = (Get-Date).AddSeconds(30)
 while ((Get-Date) -lt $cacheDeadline) {
@@ -747,7 +767,6 @@ Assert-Contains $cacheRoundTripText 'float asFloat; // 0x0' 'Cached layout must 
 # CLI and GUI share the same exporters, but the CLI has its own format
 # routing. Exercise every non-scripted export surface here so format
 # regressions fail in CI even when the graphical paths are not touched.
-$formatRunStamp = [DateTime]::UtcNow.Ticks
 $formatOutputs = [ordered]@{
     csv = Join-Path $exportRoot "formats\export-$formatRunStamp.csv"
     'classes-csv' = Join-Path $exportRoot "formats\classes-$formatRunStamp.csv"
