@@ -424,6 +424,35 @@ if ($derivedLayout.bases[1].name -ne 'GoldenBaseB' -or $derivedLayout.bases[1].o
     throw 'GoldenDerived second base must be GoldenBaseB at offset 4.'
 }
 
+# Padded multiple inheritance: the second base is 8-byte aligned, so it must
+# land at 8 rather than immediately after the 4-byte first base. A "sum of
+# base sizes" reconstruction would place it at 4 and get every later offset
+# wrong, which is the exact class of bug this fixture guards.
+$paddedLayout = $typesByName['GoldenPaddedDerived']
+if (-not $paddedLayout) { throw 'JSON layout is missing GoldenPaddedDerived.' }
+if ($paddedLayout.grade -ne 'exact') {
+    throw "GoldenPaddedDerived grade was '$($paddedLayout.grade)', expected 'exact'."
+}
+if ($paddedLayout.size -ne 24) {
+    throw "GoldenPaddedDerived size was $($paddedLayout.size), expected 24."
+}
+if (@($paddedLayout.bases).Count -ne 2) {
+    throw 'GoldenPaddedDerived must report two bases.'
+}
+if ($paddedLayout.bases[0].name -ne 'GoldenBaseA' -or $paddedLayout.bases[0].offset -ne 0) {
+    throw 'GoldenPaddedDerived first base must be GoldenBaseA at offset 0.'
+}
+if ($paddedLayout.bases[1].name -ne 'GoldenPaddedBase' -or $paddedLayout.bases[1].offset -ne 8) {
+    throw "GoldenPaddedDerived second base must be GoldenPaddedBase at padded offset 8, got '$($paddedLayout.bases[1].offset)'."
+}
+$paddedMembers = @{}
+foreach ($member in @($paddedLayout.members)) { $paddedMembers[$member.name] = $member }
+foreach ($pair in @{ baseA = 0; wide = 8; tail = 16 }.GetEnumerator()) {
+    if (-not $paddedMembers.ContainsKey($pair.Key) -or $paddedMembers[$pair.Key].offset -ne $pair.Value) {
+        throw "GoldenPaddedDerived member '$($pair.Key)' must sit at offset $($pair.Value)."
+    }
+}
+
 $anonymousLayout = $typesByName['GoldenAnonymous']
 if (-not $anonymousLayout) { throw 'JSON layout is missing GoldenAnonymous.' }
 if ($anonymousLayout.grade -ne 'exact') {
