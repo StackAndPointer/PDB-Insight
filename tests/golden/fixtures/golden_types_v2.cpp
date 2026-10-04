@@ -101,7 +101,7 @@ struct GoldenVirtualBase
 
 struct GoldenWithVTable : GoldenVirtualBase
 {
-    int payload;
+    // payload is intentionally absent in v2 so the diff reports member-removed.
     virtual int extraSlot() const { return 9; }
 };
 
@@ -119,6 +119,6 @@ extern "C" __declspec(dllexport) int GoldenFixtureAnchorV2(
     GoldenAdded *added)
 {
     return d->derived + a->asInt + ft->leading + ft->second + static_cast<int>(b->low) + n->inner.value +
-           v->payload + static_cast<int>(t->concrete.value) + ti->value +
+           static_cast<int>(t->concrete.value) + ti->value +
            static_cast<int>(tf->value) + static_cast<int>(*e) + added->added;
 }

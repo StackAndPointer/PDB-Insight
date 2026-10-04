@@ -917,6 +917,20 @@ $bitfieldAdded = @($abiDiff.changes | Where-Object { $_.kind -eq 'member-added' 
 if ($bitfieldAdded.Count -ne 1) {
     throw 'ABI diff must report the added GoldenBitfield member.'
 }
+$vtableSlotChanged = @($abiDiff.changes | Where-Object { $_.kind -eq 'virtual-function-index-changed' -and $_.type -eq 'GoldenWithVTable' })
+if ($vtableSlotChanged.Count -lt 1) {
+    throw 'ABI diff must report moved sibling vtable slot indices as virtual-function-index-changed.'
+}
+if ($vtableSlotChanged[0].breaking -ne $true) {
+    throw 'A changed vtable slot index must be marked as an ABI-breaking change.'
+}
+$vtablePayloadRemoved = @($abiDiff.changes | Where-Object { $_.kind -eq 'member-removed' -and $_.type -eq 'GoldenWithVTable' -and $_.detail -eq 'payload' })
+if ($vtablePayloadRemoved.Count -lt 1) {
+    throw 'ABI diff must report a removed GoldenWithVTable payload member.'
+}
+if ($vtablePayloadRemoved[0].breaking -ne $true) {
+    throw 'A removed member must be marked as an ABI-breaking change.'
+}
 
 # Cross-surface consistency: the exported header text and the JSON layout model
 # must describe the same type. This guards against the layout model and the
