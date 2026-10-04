@@ -125,6 +125,53 @@ void CollectHeaderSyntaxHints(const ClassInfo& type,
     }
 }
 
+void CollectEnumSyntaxHints(const EnumInfo& type,
+                            std::vector<std::wstring>& typeNames,
+                            std::vector<std::wstring>& functionNames) {
+    std::unordered_set<std::wstring> seenTypes;
+    for (const auto& existing : typeNames) seenTypes.insert(existing);
+    std::unordered_set<std::wstring> seenFunctions;
+    for (const auto& existing : functionNames) seenFunctions.insert(existing);
+    // The enum name is the only type in the rendered declaration. Value names
+    // intentionally stay identifiers: coloring them as types would present
+    // enum constants as if they were type names.
+    AddHintName(typeNames, seenTypes, type.name);
+    if (!type.underlyingType.empty()) {
+        AddHintName(typeNames, seenTypes, type.underlyingType);
+    }
+    (void)seenFunctions;
+}
+
+void CollectFunctionSyntaxHints(const FunctionInfo& func,
+                                std::vector<std::wstring>& typeNames,
+                                std::vector<std::wstring>& functionNames) {
+    std::unordered_set<std::wstring> seenTypes;
+    for (const auto& existing : typeNames) seenTypes.insert(existing);
+    std::unordered_set<std::wstring> seenFunctions;
+    for (const auto& existing : functionNames) seenFunctions.insert(existing);
+
+    if (!func.undecoratedName.empty()) {
+        AddHintName(functionNames, seenFunctions, func.undecoratedName);
+    }
+    AddHintName(functionNames, seenFunctions, func.name);
+    AddTypeRefHints(func.returnTypeRef, typeNames, seenTypes);
+    for (const auto& parameter : func.parameters) {
+        AddTypeRefHints(parameter.typeRef, typeNames, seenTypes);
+    }
+    if (!func.className.empty()) {
+        AddHintName(typeNames, seenTypes, func.className);
+    }
+}
+
+void CollectGlobalSyntaxHints(const GlobalVariableInfo& var,
+                              std::vector<std::wstring>& typeNames,
+                              std::vector<std::wstring>& functionNames) {
+    std::unordered_set<std::wstring> seenTypes;
+    for (const auto& existing : typeNames) seenTypes.insert(existing);
+    AddTypeRefHints(var.typeRef, typeNames, seenTypes);
+    (void)functionNames;
+}
+
 bool ApplyHeaderRenderPlan(HWND hRichEdit, const HeaderRenderPlan& plan) {
     if (!hRichEdit || plan.text.empty()) return false;
     const std::wstring actualText = ReadRichEditText(hRichEdit);

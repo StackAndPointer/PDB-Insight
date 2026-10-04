@@ -141,6 +141,6 @@ This avoids false reports with empty member details.
   the canonical machine-readable representation.
 - The UI uses a shared parse and export pipeline. Header highlighting is
   classified from names carried by the parsed record (type and function hints in
-  the render plan), but it still computes character ranges by scanning the
-  rendered header text, so it is not yet a fully independent semantic render
-  graph.
+  the render plan) for classes, structs, unions, enums, functions, and global
+  variables, but it still computes character ranges by scanning the rendered
+  header text, so it is not yet a fully independent semantic render graph.

@@ -346,6 +346,24 @@ void ShowHeaderView(HTREEITEM hItem)
                 CollectHeaderSyntaxHints(*pClass, &g_moduleInfo, knownTypeNames,
                                          knownFunctionNames);
             }
+        } else if (TreeNodeParamHelper::IsEnumNode(param)) {
+            const size_t idx = TreeNodeParamHelper::GetIndex(param);
+            if (idx < g_moduleInfo.enums.size()) {
+                CollectEnumSyntaxHints(g_moduleInfo.enums[idx], knownTypeNames,
+                                       knownFunctionNames);
+            }
+        } else if (TreeNodeParamHelper::IsFunctionNode(param)) {
+            const size_t idx = TreeNodeParamHelper::GetIndex(param);
+            if (idx < g_moduleInfo.functions.size()) {
+                CollectFunctionSyntaxHints(g_moduleInfo.functions[idx],
+                                           knownTypeNames, knownFunctionNames);
+            }
+        } else if (TreeNodeParamHelper::IsGlobalVarNode(param)) {
+            const size_t idx = TreeNodeParamHelper::GetIndex(param);
+            if (idx < g_moduleInfo.globalVariables.size()) {
+                CollectGlobalSyntaxHints(g_moduleInfo.globalVariables[idx],
+                                         knownTypeNames, knownFunctionNames);
+            }
         }
         ApplyHeaderRenderPlan(hRichEdit,
                               BuildHeaderRenderPlan(content, knownTypeNames,

@@ -170,7 +170,7 @@ if (-not (Test-Path $syntaxFixturePdb)) {
 $syntaxContractSource = Join-Path $repoRoot 'tests\SyntaxContractTests.cpp'
 $syntaxContractShim = Join-Path $repoRoot 'tests\SyntaxContractShim.cpp'
 $syntaxContractExe = Join-Path $repoRoot 'SyntaxContractTests.exe'
-$syntaxContractCommand = "call `"$vcvars`" >nul && cl.exe /nologo /std:c++17 /EHsc /I`"$repoRoot\src\Managers`" /I`"$repoRoot\src\PDB`" /I`"$repoRoot`" /I`"$repoRoot\src`" `"$syntaxContractSource`" `"$syntaxContractShim`" `"$repoRoot\src\Managers\HeaderSyntaxSpans.cpp`" /link user32.lib gdi32.lib /Fe:`"$syntaxContractExe`""
+$syntaxContractCommand = "call `"$vcvars`" >nul && cl.exe /nologo /std:c++17 /EHsc /I`"$repoRoot\src\Managers`" /I`"$repoRoot\src\PDB`" /I`"$repoRoot`" /I`"$repoRoot\src`" `"$syntaxContractSource`" `"$syntaxContractShim`" `"$repoRoot\src\Managers\HeaderSyntaxSpans.cpp`" `"$repoRoot\src\Managers\HeaderRenderPlan.cpp`" /link user32.lib gdi32.lib /Fe:`"$syntaxContractExe`""
 cmd.exe /d /s /c $syntaxContractCommand
 if ($LASTEXITCODE -ne 0) {
     throw "Failed to build syntax contract tests (exit code $LASTEXITCODE)."

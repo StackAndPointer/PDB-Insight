@@ -34,5 +34,17 @@ void CollectHeaderSyntaxHints(const ClassInfo& type,
                               const ModuleInfo* module,
                               std::vector<std::wstring>& typeNames,
                               std::vector<std::wstring>& functionNames);
+// Hint collectors for the non-UDT tree items. They behave like the class
+// collector so the plain-text fallback heuristic is only used when the parsed
+// record is unavailable.
+void CollectEnumSyntaxHints(const EnumInfo& type,
+                            std::vector<std::wstring>& typeNames,
+                            std::vector<std::wstring>& functionNames);
+void CollectFunctionSyntaxHints(const FunctionInfo& func,
+                                std::vector<std::wstring>& typeNames,
+                                std::vector<std::wstring>& functionNames);
+void CollectGlobalSyntaxHints(const GlobalVariableInfo& var,
+                              std::vector<std::wstring>& typeNames,
+                              std::vector<std::wstring>& functionNames);
 bool ApplyHeaderRenderPlan(HWND hRichEdit, const HeaderRenderPlan& plan);
 

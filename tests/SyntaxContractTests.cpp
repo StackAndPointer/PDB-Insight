@@ -1,4 +1,6 @@
 #include "HeaderViewManager.h"
+#include "HeaderRenderPlan.h"
+#include <algorithm>
 #include <iostream>
 #include <string>
 
@@ -89,6 +91,68 @@ int main() {
         std::wcerr << L"Semantic function hints were not applied.\n";
         return 7;
     }
+
+    // Enum, function, and global hint collectors all live on the render-plan
+    // path now; exercise them so a missing collector cannot silently drop the
+    // semantic classification for non-class tree items.
+    EnumInfo enumInfo;
+    enumInfo.name = L"SexyColor";
+    enumInfo.underlyingType = L"DWORD";
+    enumInfo.values.push_back({ L"DRAWMODE_NORMAL", 0 });
+    enumInfo.values.push_back({ L"DRAWMODE_ADDITIVE", 1 });
+    std::vector<std::wstring> enumTypes;
+    std::vector<std::wstring> enumFunctions;
+    CollectEnumSyntaxHints(enumInfo, enumTypes, enumFunctions);
+    const auto enumSpans = BuildSyntaxSpansForTest(
+        L"enum SexyColor : DWORD\r\n{\r\n    DRAWMODE_NORMAL = 0x0,\r\n    DRAWMODE_ADDITIVE = 0x1\r\n};\r\n",
+        enumTypes, enumFunctions);
+    auto enumKind = [&](const std::wstring& text) -> SyntaxKind {
+        const std::wstring enumText = L"enum SexyColor : DWORD\r\n{\r\n    DRAWMODE_NORMAL = 0x0,\r\n    DRAWMODE_ADDITIVE = 0x1\r\n};\r\n";
+        for (const auto& span : enumSpans) {
+            if (span.end <= enumText.size() &&
+                enumText.substr(span.begin, span.end - span.begin) == text) {
+                return span.kind;
+            }
+        }
+        return SyntaxKind::Identifier;
+    };
+    if (enumKind(L"SexyColor") != SyntaxKind::Type ||
+        enumKind(L"DWORD") != SyntaxKind::Type) {
+        std::wcerr << L"Enum syntax hints were not applied.\n";
+        return 8;
+    }
+    if (enumKind(L"DRAWMODE_NORMAL") == SyntaxKind::Literal) {
+        std::wcerr << L"Enum value names must not be classified as literals.\n";
+        return 9;
+    }
+
+    FunctionInfo funcInfo;
+    funcInfo.name = L"update";
+    funcInfo.undecoratedName = L"update";
+    funcInfo.returnTypeRef.name = L"void";
+    ParameterInfo itemParam;
+    itemParam.typeRef.name = L"RenderItem";
+    funcInfo.parameters.push_back(itemParam);
+    std::vector<std::wstring> funcTypes;
+    std::vector<std::wstring> funcFunctions;
+    CollectFunctionSyntaxHints(funcInfo, funcTypes, funcFunctions);
+    if (std::find(funcTypes.begin(), funcTypes.end(), L"RenderItem") == funcTypes.end() ||
+        std::find(funcFunctions.begin(), funcFunctions.end(), L"update") == funcFunctions.end()) {
+        std::wcerr << L"Function syntax hints were not collected.\n";
+        return 10;
+    }
+
+    GlobalVariableInfo varInfo;
+    varInfo.name = L"g_item";
+    varInfo.typeRef.name = L"RenderItem";
+    std::vector<std::wstring> varTypes;
+    std::vector<std::wstring> varFunctions;
+    CollectGlobalSyntaxHints(varInfo, varTypes, varFunctions);
+    if (std::find(varTypes.begin(), varTypes.end(), L"RenderItem") == varTypes.end()) {
+        std::wcerr << L"Global variable syntax hints were not collected.\n";
+        return 11;
+    }
+
     std::wcout << L"Syntax contract checks passed.\n";
     return 0;
 }
