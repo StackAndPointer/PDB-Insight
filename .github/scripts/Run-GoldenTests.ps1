@@ -613,6 +613,20 @@ foreach ($consistencyType in @('GoldenDerived','GoldenNested')) {
     }
     Assert-HeaderMatchesLayout -TypeName $consistencyType -HeaderPath $consistencyHeader -Layout $consistencyLayout
 }
+$cacheRoundTripPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot 'GoldenAnonymous_cache.h'))
+Invoke-PdbInsight @('-q', '--no-cache', '-e', 'header', '-c', 'GoldenAnonymous', '-o', (Join-Path $exportRoot 'GoldenAnonymous_cache_warm.h'), $fixturePdb) | Out-Null
+Invoke-PdbInsight @('-q', '-e', 'header', '-c', 'GoldenAnonymous', '-o', $cacheRoundTripPath, $fixturePdb) | Out-Null
+$cacheDeadline = (Get-Date).AddSeconds(30)
+while ((Get-Date) -lt $cacheDeadline) {
+    if (Test-Path -LiteralPath $cacheRoundTripPath -PathType Leaf) { break }
+    Start-Sleep -Milliseconds 150
+}
+if (-not (Test-Path -LiteralPath $cacheRoundTripPath -PathType Leaf)) {
+    throw "Cached header export failed: $cacheRoundTripPath"
+}
+$cacheRoundTripText = Get-Content -LiteralPath $cacheRoundTripPath -Raw -Encoding UTF8
+Assert-Contains $cacheRoundTripText 'union' 'Cached layout must preserve flattened anonymous-union grouping'
+Assert-Contains $cacheRoundTripText 'float asFloat; // 0x0' 'Cached layout must preserve shared anonymous-union offsets'
 
 # CLI and GUI share the same exporters, but the CLI has its own format
 # routing. Exercise every non-scripted export surface here so format
