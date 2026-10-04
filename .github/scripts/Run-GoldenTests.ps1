@@ -1203,6 +1203,40 @@ foreach ($gradedFormat in @('idl','rust','csharp')) {
     }
 }
 
+# Object exports must preserve a padded multiple-inheritance layout, not just a
+# sum of base sizes. GoldenPaddedDerived places its second base at offset 8 and
+# its tail at 16; an exporter that ignores padding would emit 4 and 12.
+$paddedExportDir = Join-Path $exportRoot 'padded-mi'
+New-Item -ItemType Directory -Path $paddedExportDir -Force | Out-Null
+foreach ($paddedFormat in @('idl','rust','csharp')) {
+    $paddedPath = Join-Path $paddedExportDir "GoldenPaddedDerived.$paddedFormat"
+    if (Test-Path -LiteralPath $paddedPath) { Remove-Item -LiteralPath $paddedPath -Force }
+    Invoke-PdbInsight @('-q', '--no-cache', '--type', 'GoldenPaddedDerived',
+        '-e', $paddedFormat, '-o', $paddedPath, $fixturePdb) | Out-Null
+    $paddedDeadline = (Get-Date).AddSeconds(20)
+    while ((Get-Date) -lt $paddedDeadline) {
+        if (Test-Path -LiteralPath $paddedPath -PathType Leaf) { break }
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not (Test-Path -LiteralPath $paddedPath -PathType Leaf)) {
+        throw "Padded MI export '$paddedFormat' produced no file."
+    }
+}
+$paddedIdl = Get-Content -LiteralPath (Join-Path $paddedExportDir 'GoldenPaddedDerived.idl') -Raw -Encoding UTF8
+if ($paddedIdl -notmatch 'double wide; // offset 8') {
+    throw 'IDL export must place the padded second base member at offset 8.'
+}
+if ($paddedIdl -notmatch 'int tail; // offset 16') {
+    throw 'IDL export must place the padded tail member at offset 16.'
+}
+$paddedCsharp = Get-Content -LiteralPath (Join-Path $paddedExportDir 'GoldenPaddedDerived.csharp') -Raw -Encoding UTF8
+if ($paddedCsharp -notmatch '\[FieldOffset\(8\)\] public double wide;') {
+    throw 'C# export must place the padded second base member at FieldOffset(8).'
+}
+if ($paddedCsharp -notmatch '\[FieldOffset\(16\)\] public int tail;') {
+    throw 'C# export must place the padded tail member at FieldOffset(16).'
+}
+
 # Object exports must preserve the flattened anonymous-union semantics rather
 # than emitting overlapping members as if they were sequential fields.
 $idlText = Get-Content -LiteralPath $formatOutputs['idl'] -Raw -Encoding UTF8
