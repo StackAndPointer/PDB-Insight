@@ -247,6 +247,26 @@ Assert-Contains $nestedAnonymousHeader 'int nestedTail; // 0x4' 'GoldenNestedAno
 Assert-Contains $nestedAnonymousHeader 'int trailing; // 0x8' 'GoldenNestedAnonymous trailing member must stay at 0x8'
 Assert-NotContains $nestedAnonymousHeader '(reconstructed)' 'GoldenNestedAnonymous offsets come from the PDB and must not be reconstructed'
 
+# Indentation is part of the readability contract. Substring checks alone
+# cannot catch a body drifting one extra level to the right, so assert the
+# exact prefixes for a nested UDT and for members following an aggregate.
+$nestedHeaderForIndent = Get-Content -LiteralPath (Join-Path $exportRoot "GoldenNested-$formatRunStamp.h") -Raw -Encoding UTF8
+if ($nestedHeaderForIndent -notmatch '(?m)^    struct Inner\r?$' -or
+    $nestedHeaderForIndent -notmatch '(?m)^    \{\r?$' -or
+    $nestedHeaderForIndent -notmatch '(?m)^        int value; // 0x0\r?$') {
+    throw 'GoldenNested nested UDT body must be indented exactly two levels.'
+}
+if ($nestedHeaderForIndent -notmatch '(?m)^    GoldenNested::Inner inner; // 0x0\r?$' -or
+    $nestedHeaderForIndent -notmatch '(?m)^    GoldenNested::Inner \*pointer; // 0x8\r?$') {
+    throw 'Members following a nested UDT must return to the enclosing indentation.'
+}
+
+$anonymousHeaderForIndent = Get-Content -LiteralPath (Join-Path $exportRoot "GoldenAnonymous-$formatRunStamp.h") -Raw -Encoding UTF8
+if ($anonymousHeaderForIndent -notmatch '(?m)^    int nestedX; // 0x4\r?$' -or
+    $anonymousHeaderForIndent -notmatch '(?m)^    int nestedY; // 0x8\r?$') {
+    throw 'Members following an anonymous union must return to the enclosing indentation.'
+}
+
 $bitfieldHeader = Get-Content -LiteralPath (Join-Path $exportRoot "GoldenBitfield-$formatRunStamp.h") -Raw -Encoding UTF8
 if ($bitfieldHeader -notmatch ':\s*3' -or $bitfieldHeader -notmatch ':\s*5') {
     throw 'GoldenBitfield must preserve bitfield widths.'
