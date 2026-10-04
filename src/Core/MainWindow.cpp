@@ -118,6 +118,10 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam) 
         case ID_MENU_EXPORT_XML: ExportToXML(hWnd); return 0;
         case ID_MENU_EXPORT_JSON: ExportToJson(hWnd); return 0;
         case ID_MENU_EXPORT_ABI_DIFF: ExportAbiDiff(hWnd); return 0;
+        case ID_MENU_EXPORT_IDL: ExportToIdl(hWnd); return 0;
+        case ID_MENU_EXPORT_RUST: ExportToRust(hWnd); return 0;
+        case ID_MENU_EXPORT_CSHARP: ExportToCSharp(hWnd); return 0;
+        case ID_MENU_EXPORT_TEMPLATE: ExportTemplate(hWnd); return 0;
         case ID_MENU_EXPORT_FUNCTIONS_CSV: ExportFunctionsToCSV(hWnd); return 0;
         case ID_MENU_EXPORT_CLASSES_CSV: ExportClassesToCSV(hWnd); return 0;
         case ID_MENU_EXPORT_HEADER: ExportHeader(hWnd); return 0;

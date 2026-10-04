@@ -2,6 +2,7 @@
 #include "AbiDiffer.h"
 #include "PDBCache.h"
 #include "PdbLoadService.h"
+#include "TemplateExporter.h"
 #include "TreeNodeHelper.h"
 
 
@@ -100,6 +101,52 @@ void ExportToJson(HWND owner) {
     ShowResult(owner, PDBExporter::ExportToJson(g_moduleInfo, path, g_expandBaseClasses));
 }
 
+void ExportToIdl(HWND owner) {
+    if (!EnsureLoaded(owner)) return;
+    std::wstring path;
+    std::wstring filter = MakeFilter(LANG_STR(L"filter_idl") + L" (*.idl)", L"*.idl");
+    if (!PromptSaveFile(owner, filter, L"export.idl", L"idl", path)) return;
+    ShowResult(owner, PDBExporter::ExportToIdl(g_moduleInfo, path, g_expandBaseClasses));
+}
+
+void ExportToRust(HWND owner) {
+    if (!EnsureLoaded(owner)) return;
+    std::wstring path;
+    std::wstring filter = MakeFilter(LANG_STR(L"filter_rust") + L" (*.rs)", L"*.rs");
+    if (!PromptSaveFile(owner, filter, L"layout.rs", L"rs", path)) return;
+    ShowResult(owner, PDBExporter::ExportToRust(g_moduleInfo, path, g_expandBaseClasses));
+}
+
+void ExportToCSharp(HWND owner) {
+    if (!EnsureLoaded(owner)) return;
+    std::wstring path;
+    std::wstring filter = MakeFilter(LANG_STR(L"filter_csharp") + L" (*.cs)", L"*.cs");
+    if (!PromptSaveFile(owner, filter, L"layout.cs", L"cs", path)) return;
+    ShowResult(owner, PDBExporter::ExportToCSharp(g_moduleInfo, path, g_expandBaseClasses));
+}
+
+void ExportTemplate(HWND owner) {
+    if (!EnsureLoaded(owner)) return;
+    std::wstring path;
+    std::wstring filter = MakeFilter(LANG_STR(L"filter_text") + L" (*.txt)", L"*.txt");
+    if (!PromptSaveFile(owner, filter, L"template-export.txt", L"txt", path)) return;
+
+    std::wstring templatePath;
+    std::wstring templateFilter = MakeFilter(LANG_STR(L"filter_template") + L" (*.tpl)", L"*.tpl");
+    OPENFILENAMEW dialog{};
+    std::vector<WCHAR> file(MAX_PATH);
+    dialog.lStructSize = sizeof(dialog);
+    dialog.hwndOwner = owner;
+    dialog.lpstrFilter = templateFilter.c_str();
+    dialog.lpstrFile = file.data();
+    dialog.nMaxFile = static_cast<DWORD>(file.size());
+    dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
+    dialog.lpstrDefExt = L"tpl";
+    if (!GetOpenFileNameW(&dialog)) return;
+    templatePath = file.data();
+    ShowResult(owner, TemplateExporter::ExportFile(g_moduleInfo, templatePath,
+        path, g_expandBaseClasses));
+}
 void ExportAbiDiff(HWND owner) {
     if (!EnsureLoaded(owner)) return;
     std::wstring baselinePath;
