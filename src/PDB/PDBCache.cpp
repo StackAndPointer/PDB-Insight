@@ -11,7 +11,7 @@
 
 namespace {
 constexpr uint32_t kCacheMagic = 0x43444250; // PBDC
-constexpr uint32_t kCacheVersion = 3;
+constexpr uint32_t kCacheVersion = 4;
 constexpr uint32_t kMaxStringBytes = 64 * 1024 * 1024;
 constexpr uint32_t kMaxCollection = 8 * 1024 * 1024;
 
@@ -241,6 +241,10 @@ bool PDBCache::ReadMember(std::ifstream& in, MemberVariableInfo& value, int dept
     for (const auto& base : value.baseClasses) if (!WriteBase(out, base)) return false;
     if (!WritePod(out, static_cast<uint32_t>(value.members.size()))) return false;
     for (const auto& member : value.members) if (!WriteMember(out, member, depth + 1)) return false;
+    if (!WritePod(out, static_cast<uint32_t>(value.nestedTypes.size()))) return false;
+    for (const auto& nested : value.nestedTypes) {
+        if (!WriteClass(out, nested, depth + 1)) return false;
+    }
     if (!WritePod(out, static_cast<uint32_t>(value.memberFunctions.size()))) return false;
     for (const auto& name : value.memberFunctions) if (!WriteString(out, name)) return false;
     if (!WritePod(out, static_cast<uint32_t>(value.virtualFunctions.size()))) return false;
@@ -265,6 +269,10 @@ bool PDBCache::ReadClass(std::ifstream& in, ClassInfo& value, int depth) {
     if (!ReadPod(in, memberCount) || memberCount > kMaxCollection) return false;
     value.members.resize(memberCount);
     for (auto& member : value.members) if (!ReadMember(in, member, depth + 1)) return false;
+    uint32_t nestedCount = 0;
+    if (!ReadPod(in, nestedCount) || nestedCount > kMaxCollection) return false;
+    value.nestedTypes.resize(nestedCount);
+    for (auto& nested : value.nestedTypes) if (!ReadClass(in, nested, depth + 1)) return false;
     if (!ReadPod(in, functionCount) || functionCount > kMaxCollection) return false;
     value.memberFunctions.resize(functionCount);
     for (auto& name : value.memberFunctions) if (!ReadString(in, name)) return false;
