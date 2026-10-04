@@ -29,6 +29,7 @@ struct TypeLayoutMember {
     bool isStatic = false;
     bool isBitfield = false;
     bool isAnonymous = false;
+    unsigned int unionGroup = 0;
     // Member came from a DIA-flattened anonymous union.
     bool isUnionMember = false;
     bool fromBaseClass = false;

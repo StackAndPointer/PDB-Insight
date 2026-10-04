@@ -35,6 +35,58 @@
       ]
     },
     {
+      "name": "GoldenFlattenedUnionTail",
+      "kind": "struct",
+      "size": 12,
+      "members": [
+        {
+          "name": "leading",
+          "type": "int",
+          "offset": 0
+        },
+        {
+          "name": "second",
+          "type": "int",
+          "offset": 4
+        },
+        {
+          "name": "asGameObject",
+          "type": "void *",
+          "offset": 8,
+          "isUnionMember": true,
+          "unionGroup": 1
+        },
+        {
+          "name": "asPlant",
+          "type": "void *",
+          "offset": 8,
+          "isUnionMember": true,
+          "unionGroup": 1
+        },
+        {
+          "name": "asZombie",
+          "type": "void *",
+          "offset": 8,
+          "isUnionMember": true,
+          "unionGroup": 1
+        },
+        {
+          "name": "asCoin",
+          "type": "void *",
+          "offset": 8,
+          "isUnionMember": true,
+          "unionGroup": 1
+        },
+        {
+          "name": "asGridY",
+          "type": "int",
+          "offset": 8,
+          "isUnionMember": true,
+          "unionGroup": 1
+        }
+      ]
+    },
+    {
       "name": "GoldenBitfield",
       "kind": "struct",
       "size": 4,

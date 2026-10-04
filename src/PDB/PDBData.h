@@ -121,6 +121,9 @@ struct MemberVariableInfo {
     bool typeAlignmentKnown = false;
     bool isBitfield = false;
     bool isAnonymous = false;
+    // DIA-flattened anonymous aggregate group. 0 means "not in a group";
+    // groups are numbered from 1 in declaration order.
+    unsigned int unionGroup = 0;
     // True when this member belongs to a repeating-offset group that DIA
     // flattened out of an anonymous union in the enclosing record.
     bool isUnionMember = false;

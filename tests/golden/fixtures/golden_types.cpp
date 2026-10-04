@@ -40,6 +40,23 @@ struct GoldenAnonymous
     };
 };
 
+// This mirrors the DIA shape that exposed the PlantsVsZombies RenderItem bug:
+// two ordinary fields occupy 0x0 and 0x4, then a long flattened union tail
+// shares one offset. The overlap must not be rebuilt as a sequential layout.
+struct GoldenFlattenedUnionTail
+{
+    int leading;
+    int second;
+    union
+    {
+        void *asGameObject;
+        void *asPlant;
+        void *asZombie;
+        void *asCoin;
+        int asGridY;
+    };
+};
+
 struct GoldenBitfield
 {
     unsigned int low : 3;
@@ -93,6 +110,7 @@ struct GoldenWithVTable : GoldenVirtualBase
 
 extern "C" __declspec(dllexport) int GoldenFixtureAnchor(GoldenDerived *d,
                                                          GoldenAnonymous *a,
+                                                         GoldenFlattenedUnionTail *ft,
                                                          GoldenBitfield *b,
                                                          GoldenNested *n,
                                                          GoldenWithVTable *v,
@@ -102,7 +120,7 @@ extern "C" __declspec(dllexport) int GoldenFixtureAnchor(GoldenDerived *d,
                                                          GoldenTemplate<float> *tf,
                                                          GoldenEnum *e)
 {
-    return d->derived + a->asInt + static_cast<int>(b->low) + n->inner.value +
+    return d->derived + a->asInt + ft->leading + ft->second + static_cast<int>(b->low) + n->inner.value +
            v->payload + static_cast<int>(t->concrete.value) +
            static_cast<int>(te->concrete.value) + ti->value +
            static_cast<int>(tf->value) + static_cast<int>(*e);

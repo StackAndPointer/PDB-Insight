@@ -1233,6 +1233,7 @@ void PDBParser::DetectFlattenedAnonymousUnionMembers(
     std::vector<MemberVariableInfo>& members) {
     // DIA can flatten an anonymous union into its enclosing record: the union's
     // members all keep the union offset and appear as consecutive siblings.
+    unsigned int nextGroup = 1;
     size_t groupBegin = 0;
     while (groupBegin < members.size()) {
         if (members[groupBegin].isStatic || members[groupBegin].offset < 0) {
@@ -1248,8 +1249,10 @@ void PDBParser::DetectFlattenedAnonymousUnionMembers(
         if (groupEnd - groupBegin >= 2) {
             for (size_t i = groupBegin; i < groupEnd; ++i) {
                 members[i].isUnionMember = true;
+                members[i].unionGroup = nextGroup;
                 members[i].offsetReconstructed = false;
             }
+            ++nextGroup;
         }
         groupBegin = groupEnd;
     }

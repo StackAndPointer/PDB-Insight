@@ -270,6 +270,7 @@ TypeLayoutModel TypeLayoutModel::Build(const ClassInfo& type,
             layout.isStatic = member.isStatic;
             layout.isBitfield = member.isBitfield;
             layout.isAnonymous = member.isAnonymous;
+            layout.unionGroup = member.unionGroup;
             layout.isUnionMember = member.isUnionMember;
             layout.fromBaseClass = fromBase || member.fromBaseClass;
             layout.fromExpandedBase = fromBase;

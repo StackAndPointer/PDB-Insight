@@ -179,7 +179,7 @@ foreach ($syntaxTempArtifact in @(
 $expectedPath = Join-Path $repoRoot 'tests\golden\expected\layout.json'
 $expected = Get-Content -LiteralPath $expectedPath -Raw -Encoding UTF8 | ConvertFrom-Json
 
-foreach ($typeName in @('GoldenDerived','GoldenAnonymous','GoldenBitfield','GoldenNested','GoldenWithVTable')) {
+foreach ($typeName in @('GoldenDerived','GoldenAnonymous','GoldenFlattenedUnionTail','GoldenBitfield','GoldenNested','GoldenWithVTable')) {
     $headerPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot "$typeName.h"))
     Invoke-PdbInsight @('--no-cache', '-e', 'header', '-c', $typeName, '-o', $headerPath, $fixturePdb) | Out-Null
     Start-Sleep -Milliseconds 250
@@ -226,6 +226,14 @@ Assert-Contains $anonymousHeader 'int nestedX; // 0x4' 'GoldenAnonymous nested s
 Assert-Contains $anonymousHeader 'int nestedY; // 0x8' 'GoldenAnonymous nested struct must advance normally'
 Assert-NotContains $anonymousHeader '(reconstructed)' 'GoldenAnonymous offsets come from the PDB and must not be reconstructed'
 Assert-Contains $anonymousHeader 'union' 'GoldenAnonymous flattened union group must be rendered as a union'
+
+$flattenedTailHeader = Get-Content -LiteralPath (Join-Path $exportRoot 'GoldenFlattenedUnionTail.h') -Raw -Encoding UTF8
+Assert-Contains $flattenedTailHeader 'int leading; // 0x0' 'GoldenFlattenedUnionTail leading member must stay at 0x0'
+Assert-Contains $flattenedTailHeader 'int second; // 0x4' 'GoldenFlattenedUnionTail second member must stay at 0x4'
+Assert-Contains $flattenedTailHeader 'void *asGameObject; // 0x8' 'GoldenFlattenedUnionTail overlapping tail must stay at 0x8'
+Assert-Contains $flattenedTailHeader 'int asGridY; // 0x8' 'GoldenFlattenedUnionTail overlapping tail must keep the shared offset'
+Assert-NotContains $flattenedTailHeader '(reconstructed)' 'GoldenFlattenedUnionTail offsets must not be reconstructed'
+Assert-Contains $flattenedTailHeader 'union' 'GoldenFlattenedUnionTail must render its overlapping tail as a union'
 
 $bitfieldHeader = Get-Content -LiteralPath (Join-Path $exportRoot 'GoldenBitfield.h') -Raw -Encoding UTF8
 if ($bitfieldHeader -notmatch ':\s*3' -or $bitfieldHeader -notmatch ':\s*5') {
@@ -395,6 +403,34 @@ foreach ($memberName in @('asInt', 'asFloat')) {
 foreach ($memberName in @('nestedX', 'nestedY')) {
     if ($anonymousUnionFlags[$memberName]) {
         throw "GoldenAnonymous member '$memberName' must not be marked as a union member."
+    }
+}
+
+
+$flattenedTailLayout = $typesByName['GoldenFlattenedUnionTail']
+if (-not $flattenedTailLayout) { throw 'JSON layout is missing GoldenFlattenedUnionTail.' }
+if ($flattenedTailLayout.grade -ne 'exact') {
+    throw "GoldenFlattenedUnionTail grade was '$($flattenedTailLayout.grade)', expected 'exact'."
+}
+$flattenedTailOffsets = @{}
+$flattenedTailFlags = @{}
+foreach ($member in @($flattenedTailLayout.members)) {
+    $flattenedTailOffsets[[string]$member.name] = $member.offset
+    $flattenedTailFlags[[string]$member.name] = [bool]$member.isUnionMember
+}
+foreach ($pair in @{ leading = 0; second = 4; asGameObject = 8; asPlant = 8; asZombie = 8; asCoin = 8; asGridY = 8 }.GetEnumerator()) {
+    if (-not $flattenedTailOffsets.ContainsKey($pair.Key) -or $flattenedTailOffsets[$pair.Key] -ne $pair.Value) {
+        throw "GoldenFlattenedUnionTail member '$($pair.Key)' must sit at offset $($pair.Value)."
+    }
+}
+foreach ($memberName in @('asGameObject', 'asPlant', 'asZombie', 'asCoin', 'asGridY')) {
+    if (-not $flattenedTailFlags[$memberName]) {
+        throw "GoldenFlattenedUnionTail member '$memberName' must be marked as a flattened union member."
+    }
+}
+foreach ($memberName in @('leading', 'second')) {
+    if ($flattenedTailFlags[$memberName]) {
+        throw "GoldenFlattenedUnionTail member '$memberName' must not be marked as a union member."
     }
 }
 
