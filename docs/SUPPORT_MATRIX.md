@@ -55,6 +55,18 @@ syntax highlighting preserve these where they affect the declaration.
 PDB Insight is designed for Microsoft DIA Symbol PDBs, especially PDBs produced
 by Visual C++ toolchains. Other producers may expose less type information.
 
+## Type-Recovery Overrides
+
+The shared export pipeline resolves type spellings through a user override
+profile before rendering. Pass `--rename old=new` (repeatable) for ad-hoc
+corrections, or `--overrides <path>` for a profile with one `Original=Renamed`
+entry per line. Overrides apply to declaration names, member type spellings,
+and base-class lists, so corrected names show up consistently in headers,
+JSON, CSV, XML, IDL, Rust, C#, and template output.
+
+Override profiles only replace spellings; they do not fabricate layout data.
+When a type's structure is unknown, the reconstruction grade and issue list
+still report that gap.
 The parser does not promise:
 
 - original template parameter names
