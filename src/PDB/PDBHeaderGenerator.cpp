@@ -694,7 +694,11 @@ bool PDBHeaderGenerator::WriteTextFileUtf8(const std::wstring& filePath,
     // Write to a sibling temp file and swap it into place so concurrent
     // readers (including CLI-driven golden tests and a GUI that refreshes on a
     // worker thread) never observe a half-written header.
-    const std::wstring tempPath = logicalPath + L".tmp" +
+    // Keep the temp suffix out of the final component the callers scan for.
+    // The golden suite looks for "*.h"; a transient "*.h.tmp<pid>-<ticks>"
+    // name still matches "GoldenTemplate*" and produced intermittent read
+    // races while the rename was in flight.
+    const std::wstring tempPath = logicalPath + L".tmp-" +
         std::to_wstring(GetCurrentProcessId()) + L"-" +
         std::to_wstring(GetTickCount64());
     {

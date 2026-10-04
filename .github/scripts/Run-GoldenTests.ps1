@@ -204,6 +204,7 @@ foreach ($typeName in @('GoldenDerived','GoldenAnonymous','GoldenFlattenedUnionT
     }
     if (-not (Test-Path -LiteralPath $headerPath -PathType Leaf)) {
         $matches = @(Get-ChildItem -Path $exportRoot -Recurse -Filter "$typeName.h" -ErrorAction SilentlyContinue)
+        $matches = @($matches | Where-Object { $_.Name -notlike '*.tmp*' })
         if ($matches.Count -eq 0) {
             throw "Header export failed for $typeName (expected $headerPath)"
         }
@@ -644,6 +645,49 @@ for ($i = 0; $i -lt $slots.Count; ++$i) {
     }
 }
 Assert-Contains $derivedHeader 'int derived; // 0x8' 'GoldenDerived must preserve the derived-member offset'
+
+# Virtual inheritance must not fabricate a second copy of a virtual base at
+# offset 0. DIA reports offset 0 for the shared virtual base even though its
+# subobject lives behind a vbptr, so expanded output has to skip it and record
+# the limitation instead of printing misleading offsets.
+$virtualDiamondLayout = $typesByName['GoldenVirtualDiamond']
+if (-not $virtualDiamondLayout) { throw 'JSON layout is missing GoldenVirtualDiamond.' }
+if ($virtualDiamondLayout.grade -ne 'layout-only') {
+    throw "GoldenVirtualDiamond grade was '$($virtualDiamondLayout.grade)', expected 'layout-only'."
+}
+$virtualDiamondBaseNames = @($virtualDiamondLayout.bases | ForEach-Object { $_.name })
+if ($virtualDiamondBaseNames -notcontains 'GoldenBaseA') {
+    throw 'GoldenVirtualDiamond must record its virtual GoldenBaseA base.'
+}
+$virtualDiamondVirtualMembers = @($virtualDiamondLayout.members | Where-Object {
+    $_.isBase -and $_.type -eq 'int' -and $_.offset -eq 0 })
+if ($virtualDiamondVirtualMembers.Count -gt 0) {
+    throw 'GoldenVirtualDiamond must not expand the shared virtual base at offset 0.'
+}
+$virtualDiamondIssues = @($virtualDiamondLayout.issues | ForEach-Object { $_.code })
+if ($virtualDiamondIssues -notcontains 'virtual_base') {
+    throw 'GoldenVirtualDiamond must record a virtual_base issue when the virtual base cannot be flattened.'
+}
+$virtualDiamondHeaderPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot 'GoldenVirtualDiamond.h'))
+if (Test-Path -LiteralPath $virtualDiamondHeaderPath) {
+    Remove-Item -LiteralPath $virtualDiamondHeaderPath -Force
+}
+Invoke-PdbInsight @('-q', '--no-cache', '-e', 'header', '-c', 'GoldenVirtualDiamond', '-o', $virtualDiamondHeaderPath, $fixturePdb) | Out-Null
+$virtualDiamondDeadline = (Get-Date).AddSeconds(20)
+while ((Get-Date) -lt $virtualDiamondDeadline -and
+       -not (Test-Path -LiteralPath $virtualDiamondHeaderPath -PathType Leaf)) {
+    Start-Sleep -Milliseconds 150
+}
+if (-not (Test-Path -LiteralPath $virtualDiamondHeaderPath -PathType Leaf)) {
+    throw "Virtual diamond header export failed: $virtualDiamondHeaderPath"
+}
+$virtualDiamondHeader = Get-Content -LiteralPath $virtualDiamondHeaderPath -Raw -Encoding UTF8
+if ($virtualDiamondHeader -notmatch 'virtual GoldenBaseA') {
+    throw 'GoldenVirtualDiamond header must keep the virtual base spelling in the declaration.'
+}
+if ($virtualDiamondHeader -match 'int baseA; // 0x0') {
+    throw 'GoldenVirtualDiamond header must not emit the virtual base member at offset 0.'
+}
 
 # Instantiated templates must survive with a readable specialization name and a
 # partial grade instead of a flattened synthetic identifier.
@@ -1132,6 +1176,9 @@ $templateHeaders = @()
 $allHeadersDeadline = (Get-Date).AddSeconds(30)
 while ((Get-Date) -lt $allHeadersDeadline) {
     $templateHeaders = @(Get-ChildItem -LiteralPath $allHeadersRoot -Filter '*GoldenTemplate*' -ErrorAction SilentlyContinue)
+    # The exporter writes through a sibling temp file and renames it into place,
+    # so a scan can catch a *.tmp* file that disappears mid-read. Ignore those.
+    $templateHeaders = @($templateHeaders | Where-Object { $_.Name -notlike '*.tmp*' })
     if ($templateHeaders.Count -ge 2) { break }
     Start-Sleep -Milliseconds 250
 }
