@@ -50,6 +50,16 @@ A powerful, lightweight PDB (Program Database) viewer tool based on Win32 API an
 See [docs/SUPPORT_MATRIX.md](docs/SUPPORT_MATRIX.md) for type coverage,
 template behavior, and known limitations.
 
+### Quality Gates
+
+The repository ships a golden-sample suite that builds fixture PDBs, runs the
+viewer against them, and compares layout, grades, offsets, base classes,
+bitfields, vtable slots, ABI diff output, and every export format against
+checked-in expectations. Type-recovery corrections can be supplied as
+`--rename old=new` or through an override profile (`--overrides path`); the
+File/Tools menus and the settings window expose the same overrides for
+interactive use.
+
 ### Search Function
 
 - Case-insensitive symbol search with result counts
