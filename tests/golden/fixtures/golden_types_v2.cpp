@@ -2,7 +2,7 @@
 //
 // It intentionally diverges from golden_types.cpp in a deterministic set of
 // ways so the harness can assert added types, member size changes, bitfield
-// layout changes, and added vtable slots.
+// layout changes, added vtable slots, and a moved base-class offset.
 
 enum GoldenEnum : unsigned short
 {
@@ -21,7 +21,15 @@ struct GoldenBaseB
     int baseB;
 };
 
-struct GoldenDerived : GoldenBaseA, GoldenBaseB
+// GoldenBaseA stays 4 bytes in the baseline. In v2 the derived record pads the
+// first base to 8 bytes, which moves GoldenBaseB from offset 4 to offset 8.
+// That base-offset move is a breaking ABI change the diff must report.
+struct alignas(8) GoldenBaseAPadded : GoldenBaseA
+{
+    int padding;
+};
+
+struct GoldenDerived : GoldenBaseAPadded, GoldenBaseB
 {
     long long derived;
 };

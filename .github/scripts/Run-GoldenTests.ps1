@@ -817,7 +817,8 @@ if ($layout.typesByName.GoldenDerived.grade -ne 'exact') {
 }
 
 # ABI diff must be part of the reconstruction contract, not a manual-only
-# feature. The v2 fixture adds one type and otherwise mirrors the baseline.
+# feature. The v2 fixture adds one type, grows GoldenDerived, and moves its
+# second base from 0x4 to 0x8.
 $abiDiffPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot 'abi-diff.json'))
 if (Test-Path -LiteralPath $abiDiffPath) { Remove-Item -LiteralPath $abiDiffPath -Force }
 Invoke-PdbInsight @('-q', '--no-cache', '--diff', $fixturePdb, '--diff-output', $abiDiffPath, $fixtureV2Pdb) | Out-Null
@@ -853,12 +854,24 @@ if ($emptyDetail.Count -ne 0) {
     throw "ABI diff must not report member changes with an empty detail; found $($emptyDetail.Count)."
 }
 $derivedSize = @($abiDiff.changes | Where-Object { $_.kind -eq 'type-size-changed' -and $_.type -eq 'GoldenDerived' })
-if ($derivedSize.Count -ne 1 -or $derivedSize[0].before -ne '0xc' -or $derivedSize[0].after -ne '0x10') {
-    throw 'ABI diff must report the GoldenDerived size change from 0xc to 0x10.'
+if ($derivedSize.Count -ne 1 -or $derivedSize[0].before -ne '0xc' -or $derivedSize[0].after -ne '0x18') {
+    throw 'ABI diff must report the GoldenDerived size change from 0xc to 0x18.'
 }
 $derivedMemberType = @($abiDiff.changes | Where-Object { $_.kind -eq 'member-type-changed' -and $_.type -eq 'GoldenDerived' -and $_.detail -eq 'derived' })
 if ($derivedMemberType.Count -ne 1 -or $derivedMemberType[0].after -ne 'long long') {
     throw 'ABI diff must report the GoldenDerived member type change to long long.'
+}
+$derivedBaseMove = @($abiDiff.changes | Where-Object {
+    $_.kind -eq 'base-changed' -and
+    $_.type -eq 'GoldenDerived' -and
+    $_.detail -eq 'base[1]' -and
+    $_.before -eq 'GoldenBaseB@0x4' -and
+    $_.after -eq 'GoldenBaseB@0x8' })
+if ($derivedBaseMove.Count -ne 1) {
+    throw 'ABI diff must report the GoldenBaseB base offset move from 0x4 to 0x8.'
+}
+if ($derivedBaseMove[0].breaking -ne $true) {
+    throw 'A moved base-class offset must be marked as an ABI-breaking change.'
 }
 $vtableAdded = @($abiDiff.changes | Where-Object { $_.kind -eq 'virtual-function-added' -and $_.type -eq 'GoldenWithVTable' -and $_.detail -eq 'extraSlot' })
 if ($vtableAdded.Count -ne 1) {
