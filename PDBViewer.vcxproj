@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup Label="ProjectConfigurations">
     <ProjectConfiguration Include="Debug|Win32">
@@ -198,6 +198,7 @@
     <ClCompile Include="src\Managers\HeaderRenderPlan.cpp" />
     <ClCompile Include="src\Managers\HeaderSyntaxSpans.cpp" />
     <ClCompile Include="src\Managers\LanguageManager.cpp" />
+    <ClCompile Include="src\Managers\LayoutDetailRows.cpp" />
     <ClCompile Include="src\Managers\LoadingManager.cpp" />
     <ClCompile Include="src\Managers\ListViewManager.cpp" />
     <ClCompile Include="src\Managers\MenuManager.cpp" />

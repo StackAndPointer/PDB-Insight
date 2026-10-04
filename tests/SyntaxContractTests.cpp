@@ -1,6 +1,7 @@
 #include "HeaderViewManager.h"
 #include "HeaderRenderPlan.h"
 #include "PDBHeaderGenerator.h"
+#include "LayoutDetailRows.h"
 #include <algorithm>
 #include <iostream>
 #include <string>
@@ -295,6 +296,92 @@ int main() {
     if (!enumDocContains(L"0x2", SyntaxKind::Literal)) {
         std::wcerr << L"Enum document must classify numeric values as literals.\n";
         return 22;
+    }
+
+    // The details table must be built from the same structured layout the
+    // header and JSON exports use. Pin the expanded base-class grouping so the
+    // list cannot silently diverge from them.
+    ClassInfo detailType;
+    detailType.name = L"GoldenDerived";
+    detailType.isStruct = true;
+    detailType.size = 12;
+    BaseClassInfo detailBaseClassA;
+    detailBaseClassA.name = L"GoldenBaseA";
+    detailBaseClassA.offset = 0;
+    detailBaseClassA.access = PDB_ACCESS_PUBLIC;
+    BaseClassInfo detailBaseClassB;
+    detailBaseClassB.name = L"GoldenBaseB";
+    detailBaseClassB.offset = 4;
+    detailBaseClassB.access = PDB_ACCESS_PUBLIC;
+    detailType.baseClasses.push_back(detailBaseClassA);
+    detailType.baseClasses.push_back(detailBaseClassB);
+    TypeLayoutMember detailBaseA;
+    detailBaseA.name = L"baseA";
+    detailBaseA.typeRef.name = L"int";
+    detailBaseA.offset = 0;
+    detailBaseA.offsetKnown = true;
+    detailBaseA.sizeKnown = true;
+    detailBaseA.size = 4;
+    detailBaseA.access = PDB_ACCESS_PUBLIC;
+    detailBaseA.fromBaseClass = true;
+    detailBaseA.baseClassName = L"GoldenBaseA";
+    TypeLayoutMember detailBaseB = detailBaseA;
+    detailBaseB.name = L"baseB";
+    detailBaseB.offset = 4;
+    detailBaseB.baseClassName = L"GoldenBaseB";
+    TypeLayoutMember detailDerived = detailBaseA;
+    detailDerived.name = L"derived";
+    detailDerived.offset = 8;
+    detailDerived.fromBaseClass = false;
+    detailDerived.baseClassName.clear();
+    TypeLayoutModel detailLayout;
+    detailLayout.typeName = detailType.name;
+    detailLayout.kind = L"struct";
+    detailLayout.size = detailType.size;
+    detailLayout.grade = ReconstructionGrade::Exact;
+    detailLayout.bases = detailType.baseClasses;
+    detailLayout.members = { detailBaseA, detailBaseB, detailDerived };
+    const std::vector<LayoutDetailRow> detailRows = BuildClassDetailRows(
+        detailType, detailLayout, NUMBER_HEX, true, false);
+    if (detailRows.empty() || detailRows[0].value != L"GoldenDerived") {
+        std::wcerr << L"Details rows must start with the type name.\n";
+        return 23;
+    }
+    int detailMemberRows = 0;
+    bool detailSawBaseAGroup = false;
+    bool detailSawBaseBGroup = false;
+    bool detailSawBaseAValue = false;
+    bool detailSawBaseBValue = false;
+    bool detailSawDerivedValue = false;
+    for (const auto& row : detailRows) {
+        if (row.name.find(L"GoldenBaseA") != std::wstring::npos) {
+            detailSawBaseAGroup = true;
+        }
+        if (row.name.find(L"GoldenBaseB") != std::wstring::npos) {
+            detailSawBaseBGroup = true;
+        }
+        if (row.name.find(L"baseA") != std::wstring::npos) {
+            detailSawBaseAValue = true;
+        }
+        if (row.name.find(L"baseB") != std::wstring::npos) {
+            detailSawBaseBValue = true;
+        }
+        if (row.name.find(L"derived") != std::wstring::npos) {
+            detailSawDerivedValue = true;
+        }
+        if (row.value.find(L"Offset:") != std::wstring::npos) ++detailMemberRows;
+    }
+    if (!detailSawBaseAValue || !detailSawBaseBValue || !detailSawDerivedValue) {
+        std::wcerr << L"Details rows must include expanded base and derived members.\n";
+        return 24;
+    }
+    if (detailMemberRows < 3) {
+        std::wcerr << L"Details rows must carry an offset for each expanded member.\n";
+        return 25;
+    }
+    if (!detailSawBaseAGroup || !detailSawBaseBGroup) {
+        std::wcerr << L"Details rows must group expanded members by base class.\n";
+        return 26;
     }
 
     std::wcout << L"Syntax contract checks passed.\n";
