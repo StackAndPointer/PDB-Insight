@@ -290,7 +290,19 @@ if (-not (Test-Path -LiteralPath $xmlPath -PathType Leaf)) {
 }
 $xmlText = Get-Content -LiteralPath $xmlPath -Raw -Encoding UTF8
 if ($xmlText -notmatch 'grade="(exact|partial|layout-only|unresolved)"') {
-    throw 'XML export must attach a reconstruction grade to each type record.' 
+    throw 'XML export must attach a reconstruction grade to each type record.'
+}
+$xmlDerivedOffset = $xmlText.IndexOf('name="GoldenDerived"')
+if ($xmlDerivedOffset -lt 0) {
+    throw 'XML export must include GoldenDerived for structured issue checks.'
+}
+$xmlDerivedLength = [Math]::Min(1800, $xmlText.Length - $xmlDerivedOffset)
+$xmlDerived = $xmlText.Substring($xmlDerivedOffset, $xmlDerivedLength)
+if ($xmlDerived -notmatch '<Issues') {
+    throw 'XML export must carry reconstruction issues for GoldenDerived.'
+}
+if ($xmlDerived -notmatch 'code="alignment_inferred"') {
+    throw 'XML export must expose structured issue codes, not only a grade attribute.'
 }
 
 $derivedHeader = Get-Content -LiteralPath (Join-Path $exportRoot 'GoldenDerived.h') -Raw -Encoding UTF8

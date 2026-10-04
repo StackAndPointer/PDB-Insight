@@ -168,7 +168,7 @@ bool PDBExporter::ExportClassesToCSV(const std::vector<ClassInfo>& classes, cons
                  << EscapeCSV(TypeLayoutModel::GradeName(layout.grade)) << L","
                  << EscapeCSV(issueCodes) << L","
                  << EscapeCSV(memberName) << L","
-                 << EscapeCSV(member.type) << L","
+                 << EscapeCSV(PDBHeaderGenerator::RenderDeclaration(member.typeRef, L"", true)) << L","
                  << (member.offsetKnown ? std::to_wstring(member.offset) : L"") << L","
                  << EscapeCSV(PDBParser::AccessTypeToString(member.access)) << L","
                  << member.bitPosition << L","
@@ -271,7 +271,8 @@ bool PDBExporter::ExportToXML(const ModuleInfo& moduleInfo, const std::wstring& 
                 ? member.baseClassName + L"::" + member.name
                 : member.name;
             file << L"          <Member name=\"" << EscapeXML(memberName)
-                 << L"\" type=\"" << EscapeXML(member.type)
+                 << L"\" type=\"" << EscapeXML(
+                        PDBHeaderGenerator::RenderDeclaration(member.typeRef, L"", true))
                  << L"\" offset=\"" << (member.offsetKnown ? std::to_wstring(member.offset) : L"")
                  << L"\" access=\"" << EscapeXML(PDBParser::AccessTypeToString(member.access))
                  << L"\" bitPosition=\"" << member.bitPosition
@@ -282,6 +283,14 @@ bool PDBExporter::ExportToXML(const ModuleInfo& moduleInfo, const std::wstring& 
         }
 
         file << L"        </Members>\n";
+        if (!classLayout.issues.empty()) {
+            file << L"        <Issues comment=\"\">\n";
+            for (const auto& issue : classLayout.issues) {
+                file << L"          <Issue code=\"" << EscapeXML(issue.code)
+                     << L"\" detail=\"" << EscapeXML(issue.detail) << L"\" comment=\"\"/>\n";
+            }
+            file << L"        </Issues>\n";
+        }
         if (!cls.virtualFunctions.empty()) {
             file << L"        <VirtualFunctions comment=\"\">\n";
             for (const auto& vfunc : cls.virtualFunctions) {
@@ -334,7 +343,8 @@ bool PDBExporter::ExportToXML(const ModuleInfo& moduleInfo, const std::wstring& 
                 ? member.baseClassName + L"::" + member.name
                 : member.name;
             file << L"          <Member name=\"" << EscapeXML(memberName)
-                 << L"\" type=\"" << EscapeXML(member.type)
+                 << L"\" type=\"" << EscapeXML(
+                        PDBHeaderGenerator::RenderDeclaration(member.typeRef, L"", true))
                  << L"\" offset=\"" << (member.offsetKnown ? std::to_wstring(member.offset) : L"")
                  << L"\" access=\"" << EscapeXML(PDBParser::AccessTypeToString(member.access))
                  << L"\" bitPosition=\"" << member.bitPosition
@@ -344,6 +354,14 @@ bool PDBExporter::ExportToXML(const ModuleInfo& moduleInfo, const std::wstring& 
                  << L"\" comment=\"\"/>\n";
         }
         file << L"        </Members>\n";
+        if (!structLayout.issues.empty()) {
+            file << L"        <Issues comment=\"\">\n";
+            for (const auto& issue : structLayout.issues) {
+                file << L"          <Issue code=\"" << EscapeXML(issue.code)
+                     << L"\" detail=\"" << EscapeXML(issue.detail) << L"\" comment=\"\"/>\n";
+            }
+            file << L"        </Issues>\n";
+        }
         file << L"      </Struct>\n";
     }
     file << L"    </Structs>\n";
@@ -411,7 +429,8 @@ bool PDBExporter::ExportToJson(const ModuleInfo& moduleInfo, const std::wstring&
                 if (i > 0) json << L", ";
                 const auto& member = layout.members[i];
                 json << L"{ \"name\": \"" << EscapeJson(member.name)
-                     << L"\", \"type\": \"" << EscapeJson(member.type)
+                     << L"\", \"type\": \"" << EscapeJson(
+                            PDBHeaderGenerator::RenderDeclaration(member.typeRef, L"", true))
                      << L"\", \"offset\": ";
                 if (member.offsetKnown) json << member.offset; else json << L"null";
                 json << L", \"size\": ";
@@ -468,7 +487,8 @@ bool PDBExporter::ExportToJson(const ModuleInfo& moduleInfo, const std::wstring&
                     if (i > 0) typesByName << L", ";
                     const auto& member = layout.members[i];
                     typesByName << L"{ \"name\": \"" << EscapeJson(member.name)
-                                << L"\", \"type\": \"" << EscapeJson(member.type)
+                                << L"\", \"type\": \"" << EscapeJson(
+                                       PDBHeaderGenerator::RenderDeclaration(member.typeRef, L"", true))
                                 << L"\", \"offset\": ";
                     if (member.offsetKnown) typesByName << member.offset; else typesByName << L"null";
                     typesByName << L", \"size\": ";
