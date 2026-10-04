@@ -75,7 +75,7 @@ are ignored instead of silently loading an outdated layout.
 | Format | Intended use |
 | --- | --- |
 | C++ header | Human-readable reconstruction and SDK bootstrapping. |
-| JSON | Automation, regression checks, and custom tooling. Emits both an ordered `types` array and a strict `typesByName` dictionary. |
+| JSON | Automation, regression checks, and custom tooling. Uses schema `pdb-insight.layout/3`, emits both an ordered `types` array and a strict `typesByName` dictionary, and includes a `schemaFields` descriptor for member/base/vtable metadata. |
 | Template / scripted | Sandboxed text templates with type filters, base/vtable/issue expansion, and custom naming rules. |
 | CSV / XML | Spreadsheet and symbol inventory workflows. CSV emits a `Union Group` column and XML emits `unionGroup`; both retain `isUnionMember` for flattened anonymous-union rows. |
 | IDL | COM-oriented interop stubs. |

@@ -468,7 +468,13 @@ bool PDBExporter::ExportToXML(const ModuleInfo& moduleInfo, const std::wstring& 
 bool PDBExporter::ExportToJson(const ModuleInfo& moduleInfo, const std::wstring& filePath, bool expandBaseClasses) {
     std::wostringstream json;
     json << L"{\n";
-    json << L"  \"schema\": \"pdb-insight.layout/2\",\n";
+    json << L"  \"schema\": \"pdb-insight.layout/3\",\n";
+    json << L"  \"schemaVersion\": 3,\n";
+    json << L"  \"schemaFields\": {\n";
+    json << L"    \"member\": [\"name\", \"type\", \"offset\", \"size\", \"access\", \"isBase\", \"isAnonymous\", \"unionGroup\", \"isUnionMember\", \"isStatic\", \"bitPosition\", \"bitSize\"],\n";
+    json << L"    \"base\": [\"name\", \"offset\", \"access\", \"virtual\"],\n";
+    json << L"    \"virtualFunction\": [\"name\", \"returnType\", \"vtableIndex\", \"rva\", \"virtualAddress\", \"access\", \"pure\"]\n";
+    json << L"  },\n";
     json << L"  \"module\": \"" << EscapeJson(moduleInfo.name) << L"\",\n";
     // "types" is the ordered array that preserves duplicate UDT records.
     // "typesByName" is a strict JSON object so languages with a

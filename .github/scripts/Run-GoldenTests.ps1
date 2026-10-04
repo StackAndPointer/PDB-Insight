@@ -352,7 +352,7 @@ for ($exportAttempt = 0; $exportAttempt -lt 3 -and -not $layout; ++$exportAttemp
 if (-not $layout) {
     throw "JSON layout export failed or produced no types: $layoutJsonPath"
 }
-if ($layout.schema -notmatch '^pdb-insight\.layout/[12]$') {
+if ($layout.schema -ne 'pdb-insight.layout/3' -or $layout.schemaVersion -ne 3) {
     throw "Unexpected layout schema: $($layout.schema)"
 }
 $typesByName = @{}
@@ -789,7 +789,11 @@ Assert-Contains (Get-Content -LiteralPath $formatOutputs['xml'] -Raw -Encoding U
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['xml'] -Raw -Encoding UTF8) 'isUnionMember="true"' 'CLI xml export must expose flattened anonymous-union member flags'
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['xml'] -Raw -Encoding UTF8) 'unionGroup="1"' 'CLI xml export must expose flattened anonymous-union group identity'
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['xml'] -Raw -Encoding UTF8) 'isAnonymous="' 'CLI xml export must expose anonymity flags'
-Assert-Contains (Get-Content -LiteralPath $formatOutputs['json'] -Raw -Encoding UTF8) '"schema": "pdb-insight.layout/2"' 'CLI json export must use the layout schema'
+$formatJsonText = Get-Content -LiteralPath $formatOutputs['json'] -Raw -Encoding UTF8
+Assert-Contains $formatJsonText '"schema": "pdb-insight.layout/3"' 'CLI json export must use the layout schema'
+Assert-Contains $formatJsonText '"schemaVersion": 3' 'CLI json export must expose the numeric layout schema version'
+Assert-Contains $formatJsonText '"unionGroup"' 'CLI json export schema must document union-group member metadata'
+Assert-Contains $formatJsonText '"bitPosition", "bitSize"' 'CLI json export schema must document bitfield member metadata'
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['json'] -Raw -Encoding UTF8) '"enums"' 'CLI json export must include enum entries'
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['enums'] -Raw -Encoding UTF8) 'enum GoldenEnum' 'CLI enums export must include explicit enum declarations'
 $enumsFormatText = Get-Content -LiteralPath $formatOutputs['enums'] -Raw -Encoding UTF8
