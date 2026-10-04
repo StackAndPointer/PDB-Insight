@@ -11,7 +11,7 @@
 
 namespace {
 constexpr uint32_t kCacheMagic = 0x43444250; // PBDC
-constexpr uint32_t kCacheVersion = 1;
+constexpr uint32_t kCacheVersion = 2;
 constexpr uint32_t kMaxStringBytes = 64 * 1024 * 1024;
 constexpr uint32_t kMaxCollection = 8 * 1024 * 1024;
 
@@ -206,6 +206,7 @@ bool PDBCache::WriteMember(std::ofstream& out, const MemberVariableInfo& value, 
         WritePod(out, value.fromBaseClass) && WritePod(out, value.typeSizeKnown) &&
         WritePod(out, value.typeAlignmentKnown) && WritePod(out, value.isBitfield) &&
         WritePod(out, value.isAnonymous) && WritePod(out, hasAnonymous) &&
+        WritePod(out, value.isUnionMember) &&
         (!hasAnonymous || WriteClass(out, *value.anonymousType, depth + 1));
 }
 
@@ -220,7 +221,8 @@ bool PDBCache::ReadMember(std::ifstream& in, MemberVariableInfo& value, int dept
           ReadTypeRef(in, value.typeRef) && ReadString(in, value.baseClassName) &&
           ReadPod(in, value.fromBaseClass) && ReadPod(in, value.typeSizeKnown) &&
           ReadPod(in, value.typeAlignmentKnown) && ReadPod(in, value.isBitfield) &&
-          ReadPod(in, value.isAnonymous) && ReadPod(in, hasAnonymous))) {
+          ReadPod(in, value.isAnonymous) && ReadPod(in, hasAnonymous) &&
+          ReadPod(in, value.isUnionMember))) {
         return false;
     }
     if (hasAnonymous) {
