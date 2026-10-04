@@ -191,12 +191,9 @@ This avoids false reports with empty member details.
   claiming a known value.
 - Header text is a rendering of the layout model. The structured JSON export is
   the canonical machine-readable representation.
-- The UI uses a shared parse and export pipeline. For class, struct, and union
-  records the header view renders through
-  `PDBHeaderGenerator::GenerateClassHeaderViewDocument`, which reports the token
-  range of every name, keyword, comment, and literal it emits (banner,
-  declaration body, virtual-function table, and additional-information block),
-  so those sections are coloured from parsed data rather than by re-lexing the
-  text. Enums, functions, and global variables still classify from names carried
-  by the parsed record plus a lexical pass over the rendered text, so those
-  views are not yet a fully independent semantic render graph.
+- The UI uses a shared parse and export pipeline. Class, struct, union, enum,
+  function, and global-variable header views render through
+  `PDBHeaderGenerator::Generate*HeaderViewDocument`, which report the token range
+  of every name, keyword, comment, and literal they emit (banner, declaration
+  body, virtual-function table, and additional-information block). Those views
+  are coloured from parsed model data rather than by re-lexing the rendered text.

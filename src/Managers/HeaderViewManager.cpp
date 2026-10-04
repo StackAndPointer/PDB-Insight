@@ -263,13 +263,17 @@ void ShowHeaderView(HTREEITEM hItem)
                                          knownTypeNames, knownFunctionNames);
             }
         }
-        HeaderRenderPlan plan = BuildHeaderRenderPlan(content, knownTypeNames,
-                                                      knownFunctionNames);
-        // Model-anchored spans take precedence over re-lexing. For class-like
-        // records they cover the whole document (banner, declaration, vtable,
-        // info block) and are already relative to content.
-        for (const auto& emitted : declarationSpans) {
-            plan.spans.push_back({ emitted.begin, emitted.end, emitted.kind });
+        HeaderRenderPlan plan;
+        if (!declarationSpans.empty()) {
+            // The generator already reported authoritative token kinds for
+            // every entry point, including compound declarators such as
+            // `int (*fn)(char*)`, so the lexical fallback is not needed here.
+            plan.text = content;
+            for (const auto& emitted : declarationSpans) {
+                plan.spans.push_back({ emitted.begin, emitted.end, emitted.kind });
+            }
+        } else {
+            plan = BuildHeaderRenderPlan(content, knownTypeNames, knownFunctionNames);
         }
         ApplyHeaderRenderPlan(hRichEdit, plan);
     }
