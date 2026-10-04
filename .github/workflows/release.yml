@@ -56,11 +56,19 @@ jobs:
           prerelease: ${{ inputs.prerelease }}
           generate_release_notes: true
           body: |
-            UI 优化，修复 UI 已知问题。
+            UI polish and fixes for known UI issues.
 
-            - 加入多线程 PDB 加载与解析，加载速度提升约 50%（具体增益因 PDB 和硬件而异）。
-            - 修复详情窗口、头文件视图、语法高亮和偏移量显示等问题。
-            - 支持自由选择系统字体。
-            - 修复匿名结构体、匿名联合体及复杂 C++ 类型展示问题。
-            - 优化大 PDB 列表的虚拟化加载和交互响应。
+            - Multi-threaded PDB loading and parsing; measurably faster on large
+              PDBs. The speedup varies with the file and hardware.
+            - Fixed the details pane, header view, syntax highlighting, and
+              member-offset display.
+            - Added free selection of the system font used by the UI and the
+              header view.
+            - Fixed the display of anonymous structs, anonymous unions, and
+              other complex C++ types.
+            - Improved list virtualization and interaction on large PDBs.
+
+            Note: generated layouts are layout-focused, not source-level
+            recovery. Each header carries a reconstruction grade (exact,
+            partial, layout-only, unresolved) plus the known issues.
           files: PDB-Insight-${{ inputs.version }}-x64.zip
