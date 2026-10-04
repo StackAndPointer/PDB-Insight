@@ -343,7 +343,8 @@ void PopulateListView(HTREEITEM hItem)
                 addItem(LanguageManager::GetInstance().GetString(L"prop_base_classes", L"基类"), baseStr);
             }
             
-            addItem(LanguageManager::GetInstance().GetString(L"prop_member_count", L"成员数量"), std::to_wstring(pClass->members.size()));
+            addItem(LanguageManager::GetInstance().GetString(L"prop_member_count", L"成员数量"),
+                    std::to_wstring(classLayout.members.size()));
             addItem(LanguageManager::GetInstance().GetString(L"col_virtual_function_count", L"虚函数数量"), std::to_wstring(pClass->virtualFunctions.size()));
             addItem(L"", L"");
             
@@ -373,11 +374,8 @@ void PopulateListView(HTREEITEM hItem)
             
             if (g_expandBaseClasses && !pClass->baseClasses.empty())
             {
-                std::vector<MemberVariableInfo> allMembers;
-                PDBHeaderGenerator::CollectAllMembersFromOffsetZero(
-                    *pClass, &g_moduleInfo, L"", allMembers);
                 std::wstring activeBaseClass;
-                for (const auto& member : allMembers)
+                for (const auto& member : classLayout.members)
                 {
                     if (member.fromBaseClass && member.baseClassName != activeBaseClass)
                     {
@@ -390,11 +388,13 @@ void PopulateListView(HTREEITEM hItem)
                     std::wstringstream ssMember;
                     ssMember << PDBParser::AccessTypeToString(member.access) << L" "
                              << (member.isStatic ? L"static " : L"")
-                             << member.type << L" " << member.name;
+                             << PDBHeaderGenerator::RenderDeclaration(member.typeRef, member.name, true);
                     std::wstringstream ssOffset;
                     ssOffset << LanguageManager::GetInstance().GetString(L"col_offset", L"偏移: ")
-                             << PDBHeaderGenerator::FormatOffset(member.offset, g_numberMode, member.offsetReconstructed);
-                    if (member.bitSize > 0)
+                             << PDBHeaderGenerator::FormatOffset(
+                                    member.offsetKnown ? member.offset : -1,
+                                    g_numberMode, member.offsetReconstructed);
+                    if (member.isBitfield && member.bitSize > 0)
                     {
                         ssOffset << L", " << LanguageManager::GetInstance().GetString(L"col_bit_position", L"位位置: ") << member.bitPosition
                                  << L", " << LanguageManager::GetInstance().GetString(L"col_bit_size", L"位大小: ") << member.bitSize;
@@ -406,17 +406,18 @@ void PopulateListView(HTREEITEM hItem)
             else
             {
                 addItem(LanguageManager::GetInstance().GetString(L"prop_members_list", L"--- 成员列表 ---"), L"");
-                for (size_t i = 0; i < pClass->members.size(); ++i)
+                for (const auto& member : classLayout.members)
                 {
-                    const auto& member = pClass->members[i];
                     std::wstringstream ssMember;
                     ssMember << PDBParser::AccessTypeToString(member.access) << L" "
                              << (member.isStatic ? L"static " : L"")
-                             << member.type << L" " << member.name;
+                             << PDBHeaderGenerator::RenderDeclaration(member.typeRef, member.name, true);
                     std::wstringstream ssOffset;
                     ssOffset << LanguageManager::GetInstance().GetString(L"col_offset", L"偏移: ")
-                             << PDBHeaderGenerator::FormatOffset(member.offset, g_numberMode, member.offsetReconstructed);
-                    if (member.bitSize > 0)
+                             << PDBHeaderGenerator::FormatOffset(
+                                    member.offsetKnown ? member.offset : -1,
+                                    g_numberMode, member.offsetReconstructed);
+                    if (member.isBitfield && member.bitSize > 0)
                     {
                         ssOffset << L", " << LanguageManager::GetInstance().GetString(L"col_bit_position", L"位位置: ") << member.bitPosition
                                  << L", " << LanguageManager::GetInstance().GetString(L"col_bit_size", L"位大小: ") << member.bitSize;
