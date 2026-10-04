@@ -186,7 +186,9 @@ bool PDBParser::Initialize() {
 
 void PDBParser::Cleanup() {
     for (auto& entry : m_inventorySymbols) {
-        if (entry.second) entry.second->Release();
+        for (IDiaSymbol* symbol : entry.second) {
+            if (symbol) symbol->Release();
+        }
     }
     m_inventorySymbols.clear();
     m_inventorySymbolsLoaded = false;
@@ -743,20 +745,26 @@ ModuleInfo PDBParser::ParseModuleInventory() {
     return moduleInfo;
 }
 
-bool PDBParser::MaterializeType(const std::wstring& qualifiedName, ClassInfo& classInfo) {
+bool PDBParser::MaterializeType(const std::wstring& qualifiedName, ClassInfo& classInfo,
+                                size_t occurrence) {
     if (!m_pGlobal || qualifiedName.empty()) return false;
     if (!m_inventorySymbolsLoaded) {
         ModuleInfo ignored;
         ParseUdtInventory(m_pGlobal, ignored);
     }
     auto entry = m_inventorySymbols.find(qualifiedName);
-    if (entry == m_inventorySymbols.end() || !entry->second) return false;
+    if (entry == m_inventorySymbols.end() || entry->second.empty() ||
+        occurrence >= entry->second.size()) {
+        return false;
+    }
+    IDiaSymbol* symbol = entry->second[occurrence];
+    if (!symbol) return false;
     classInfo = ClassInfo{};
     DWORD udtKind = 0;
-    entry->second->get_udtKind(&udtKind);
+    symbol->get_udtKind(&udtKind);
     classInfo.isStruct = udtKind == UdtStruct;
     classInfo.isUnion = udtKind == UdtUnion;
-    ParseClassDetails(entry->second, classInfo);
+    ParseClassDetails(symbol, classInfo);
     return !classInfo.name.empty();
 }
 
@@ -775,10 +783,8 @@ void PDBParser::ParseUdtInventory(IDiaSymbol* pGlobal, ModuleInfo& moduleInfo) {
         symbol->get_udtKind(&udtKind);
         if (!IsAnonymousTypeName(name) &&
             (udtKind == UdtClass || udtKind == UdtStruct || udtKind == UdtUnion)) {
-            if (m_inventorySymbols.find(name) == m_inventorySymbols.end()) {
-                symbol->AddRef();
-                m_inventorySymbols.emplace(name, symbol);
-            }
+            symbol->AddRef();
+            m_inventorySymbols[name].push_back(symbol);
             ClassInfo classInfo{};
             classInfo.name = name;
             classInfo.isStruct = udtKind == UdtStruct;

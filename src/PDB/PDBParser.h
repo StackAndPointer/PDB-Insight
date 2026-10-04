@@ -48,11 +48,12 @@ public:
     // MaterializeType. This is the fast path used for large-PDB UI startup.
     ModuleInfo ParseModuleInventory();
 
-    // Resolve the full record details for one inventory entry. The lookup is
-    // first-wins by name because DIA can expose duplicate UDT records for
-    // templates and injected class names. Returns false when no matching UDT
-    // exists or the record has already been materialized.
-    bool MaterializeType(const std::wstring& qualifiedName, ClassInfo& classInfo);
+    // Resolve the full record details for one inventory entry. DIA can expose
+    // duplicate UDT records for templates and injected class names, so callers
+    // address the record by name plus its 0-based occurrence in that inventory
+    // group. Returns false when that occurrence does not exist.
+    bool MaterializeType(const std::wstring& qualifiedName, ClassInfo& classInfo,
+                         size_t occurrence = 0);
 
     bool HasMaterializationIndex() const { return m_inventorySymbolsLoaded; }
 
@@ -106,7 +107,7 @@ private:
     std::function<void(int, const std::wstring&)> m_progressCallback;
     std::function<bool()> m_cancellationCallback;
     std::function<void(const std::wstring&)> m_stageTimingCallback;
-    std::map<std::wstring, IDiaSymbol*> m_inventorySymbols;
+    std::map<std::wstring, std::vector<IDiaSymbol*>> m_inventorySymbols;
     bool m_inventorySymbolsLoaded = false;
     bool m_cancelled = false;
     bool m_reconstructNestedTypes = true;
