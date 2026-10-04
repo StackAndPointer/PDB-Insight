@@ -5,6 +5,8 @@
 #include "TreeNodeHelper.h"
 #include "TreeViewManager.h"
 #include "TypeLayoutModel.h"
+#include <list>
+#include <unordered_map>
 namespace {
 enum class ListViewContentMode {
     Empty,
@@ -21,6 +23,48 @@ struct ListViewRow {
     std::wstring name;
     std::wstring value;
 };
+
+// Small LRU for the per-row reconstruction grade. The class list is virtualized
+// and repaints continuously, so recomputing TypeLayoutModel::Build for every
+// visible cell is the dominant UI cost on large PDBs. Grades are keyed by type
+// identity plus the base-expansion flag, bounded so memory stays flat.
+class ClassGradeCache {
+public:
+    std::wstring Get(const std::vector<ClassInfo>& classes, size_t index,
+                     bool expandBaseClasses) {
+        if (index >= classes.size()) return L"";
+        const auto& cls = classes[index];
+        const std::wstring key = cls.name + (expandBaseClasses ? L"\x1fbase" : L"\x1fflat");
+        auto it = m_entries.find(key);
+        if (it != m_entries.end()) {
+            m_order.splice(m_order.begin(), m_order, it->second);
+            return it->second->second;
+        }
+        const TypeLayoutModel layout = TypeLayoutModel::Build(
+            cls, &g_moduleInfo, expandBaseClasses, false);
+        const std::wstring grade = TypeLayoutModel::GradeName(layout.grade);
+        m_order.push_front({key, grade});
+        m_entries[key] = m_order.begin();
+        if (m_order.size() > kMaxEntries) {
+            m_entries.erase(m_order.back().first);
+            m_order.pop_back();
+        }
+        return m_entries[key]->second;
+    }
+
+    void Clear() {
+        m_entries.clear();
+        m_order.clear();
+    }
+
+private:
+    static constexpr size_t kMaxEntries = 4096;
+    std::list<std::pair<std::wstring, std::wstring>> m_order;
+    std::unordered_map<std::wstring,
+        std::list<std::pair<std::wstring, std::wstring>>::iterator> m_entries;
+};
+
+ClassGradeCache g_classGradeCache;
 
 ListViewContentMode g_listViewContentMode = ListViewContentMode::Empty;
 std::vector<ListViewRow> g_detailRows;
@@ -47,12 +91,7 @@ void GetVirtualClassText(const std::vector<ClassInfo>& classes, size_t index,
         case 1: text = std::to_wstring(cls.size); break;
         case 2: text = std::to_wstring(cls.members.size()); break;
         case 3: text = std::to_wstring(cls.baseClasses.size()); break;
-        case 4: {
-            const TypeLayoutModel layout = TypeLayoutModel::Build(
-                cls, &g_moduleInfo, g_expandBaseClasses, false);
-            text = TypeLayoutModel::GradeName(layout.grade);
-            break;
-        }
+        case 4: text = g_classGradeCache.Get(classes, index, g_expandBaseClasses); break;
     }
 }
 
@@ -155,6 +194,8 @@ void PopulateListView(HTREEITEM hItem)
     SendMessageW(hListView, WM_SETREDRAW, FALSE, 0);
     g_listViewContentMode = ListViewContentMode::Empty;
     g_detailRows.clear();
+    // Base-class expansion changes the derived grade, but the cache key already
+    // distinguishes both modes, so cached entries stay valid across toggles.
     ListView_SetItemCountEx(hListView, 0, LVSICF_NOINVALIDATEALL | LVSICF_NOSCROLL);
 
     for (int i = Header_GetItemCount(ListView_GetHeader(hListView)) - 1; i >= 0; --i)
