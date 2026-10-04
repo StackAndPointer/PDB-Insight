@@ -494,7 +494,7 @@ bool PDBExporter::ExportToJson(const ModuleInfo& moduleInfo, const std::wstring&
     json << L"  \"schema\": \"pdb-insight.layout/4\",\n";
     json << L"  \"schemaVersion\": 4,\n";
     json << L"  \"schemaFields\": {\n";
-    json << L"    \"member\": [\"name\", \"type\", \"offset\", \"size\", \"access\", \"isBase\", \"isAnonymous\", \"unionGroup\", \"isUnionMember\", \"isStatic\", \"bitPosition\", \"bitSize\"],\n";
+    json << L"    \"member\": [\"name\", \"type\", \"offset\", \"size\", \"access\", \"isBase\", \"baseName\", \"isAnonymous\", \"unionGroup\", \"isUnionMember\", \"isStatic\", \"bitPosition\", \"bitSize\"],\n";
     json << L"    \"base\": [\"name\", \"offset\", \"access\", \"virtual\"],\n";
     json << L"    \"templateInstance\": [\"isInstance\", \"baseName\", \"arguments\"],\n";
     json << L"    \"virtualFunction\": [\"name\", \"returnType\", \"vtableIndex\", \"rva\", \"virtualAddress\", \"access\", \"pure\"],\n";
@@ -573,6 +573,7 @@ bool PDBExporter::ExportToJson(const ModuleInfo& moduleInfo, const std::wstring&
                 if (member.sizeKnown) json << member.size; else json << L"null";
                 json << L", \"access\": \"" << PDBParser::AccessTypeToString(member.access)
                      << L"\", \"isBase\": " << (member.fromBaseClass ? L"true" : L"false")
+                     << L", \"baseName\": \"" << EscapeJson(member.baseClassName) << L"\""
                      << L", \"isAnonymous\": " << (member.isAnonymous ? L"true" : L"false")
                      << L", \"unionGroup\": " << member.unionGroup
                      << L", \"isUnionMember\": " << (member.isUnionMember ? L"true" : L"false")
@@ -659,6 +660,7 @@ bool PDBExporter::ExportToJson(const ModuleInfo& moduleInfo, const std::wstring&
                     if (member.sizeKnown) typesByName << member.size; else typesByName << L"null";
                     typesByName << L", \"access\": \"" << PDBParser::AccessTypeToString(member.access)
                                 << L"\", \"isBase\": " << (member.fromBaseClass ? L"true" : L"false")
+                                << L", \"baseName\": \"" << EscapeJson(member.baseClassName) << L"\""
                                 << L", \"isAnonymous\": " << (member.isAnonymous ? L"true" : L"false")
                                 << L", \"unionGroup\": " << member.unionGroup
                                 << L", \"isUnionMember\": " << (member.isUnionMember ? L"true" : L"false")

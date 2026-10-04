@@ -1165,6 +1165,23 @@ Assert-Contains $formatJsonText '"templateInstance": ["isInstance", "baseName", 
 Assert-Contains $formatJsonText '"compileability": ["blocksCompile", "requiresExternalDeclarations"]' 'CLI json export schema must document compileability metadata'
 Assert-Contains $formatJsonText '"nestedType": ["name", "kind", "size", "grade", "nestedTypes"]' 'CLI json export schema must document nested-type metadata'
 Assert-Contains $formatJsonText '"displaySection": [' 'CLI json export schema must document display sections'
+Assert-Contains $formatJsonText '"member": ["name", "type", "offset", "size", "access", "isBase", "baseName",' 'CLI json export schema must document base-member origin'
+# Expanded members must retain origin metadata in JSON just like CSV and XML,
+# so scripted consumers can attribute inherited members without name parsing.
+$formatJson = $formatJsonText | ConvertFrom-Json
+$formatDerived = @($formatJson.types | Where-Object { $_.name -eq 'GoldenDerived' })[0]
+if (-not $formatDerived) { throw 'CLI json export must include GoldenDerived.' }
+$formatDerivedMembers = @{}
+foreach ($member in @($formatDerived.members)) { $formatDerivedMembers[[string]$member.name] = $member }
+if ($formatDerivedMembers['baseA'].baseName -ne 'GoldenBaseA') {
+    throw 'JSON export must record baseName=GoldenBaseA for an expanded base member.'
+}
+if ($formatDerivedMembers['baseB'].baseName -ne 'GoldenBaseB') {
+    throw 'JSON export must record baseName=GoldenBaseB for an expanded base member.'
+}
+if ($formatDerivedMembers['derived'].baseName) {
+    throw 'JSON export must leave baseName empty for a direct member.'
+}
 
 # Targeted export: --type must restrict bulk output to the requested records so
 # very large PDBs can be processed without materializing every layout.
