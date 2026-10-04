@@ -71,6 +71,12 @@ JSON, CSV, XML, IDL, Rust, C#, and template output.
 Override profiles only replace spellings; they do not fabricate layout data.
 When a type's structure is unknown, the reconstruction grade and issue list
 still report that gap.
+
+The type-recovery dialog can also persist a full replacement declaration.
+`--declaration Original=text` applies the same field from the command line.
+When a replacement declaration is present it is emitted by the shared header
+pipeline instead of the reconstructed body, so the recovered text is what GUI
+and CLI exports actually consume.
 The parser does not promise:
 
 - original template parameter names

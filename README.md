@@ -58,7 +58,8 @@ bitfields, vtable slots, ABI diff output, and every export format against
 checked-in expectations. Type-recovery corrections can be supplied as
 `--rename old=new` or through an override profile (`--overrides path`); the
 File/Tools menus and the settings window expose the same overrides for
-interactive use.
+interactive use. `--declaration old=text` injects a full replacement
+declaration for a type DIA could not reconstruct on its own.
 
 ### Search Function
 

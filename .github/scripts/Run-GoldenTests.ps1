@@ -424,6 +424,27 @@ if (-not (Test-Path -LiteralPath $overrideHeaderPath -PathType Leaf)) {
 }
 Assert-Contains (Get-Content -LiteralPath $overrideHeaderPath -Raw -Encoding UTF8) 'RenamedBaseA' '--rename must apply the corrected base-class spelling'
 
+# Full replacement declarations are the other half of the type-recovery
+# workbench contract. The replacement must be consumed by the shared header
+# path, not merely persisted in the override profile.
+$replacementHeaderPath = Join-Path $exportRoot 'GoldenDerived_replaced.h'
+$replacementDeclaration = 'struct GoldenDerived { int recovered; };'
+Invoke-PdbInsight @('-q', '--no-cache', '--declaration',
+    "GoldenDerived=$replacementDeclaration", '-e', 'header', '-c',
+    'GoldenDerived', '-o', $replacementHeaderPath, $fixturePdb) | Out-Null
+$replacementDeadline = (Get-Date).AddSeconds(20)
+while ((Get-Date) -lt $replacementDeadline) {
+    if (Test-Path -LiteralPath $replacementHeaderPath -PathType Leaf) { break }
+    Start-Sleep -Milliseconds 100
+}
+if (-not (Test-Path -LiteralPath $replacementHeaderPath -PathType Leaf)) {
+    throw '--declaration header export produced no file.'
+}
+$replacementHeader = Get-Content -LiteralPath $replacementHeaderPath -Raw -Encoding UTF8
+if ($replacementHeader -notmatch [regex]::Escape($replacementDeclaration)) {
+    throw '--declaration must replace the reconstructed type declaration.'
+}
+
 # Structured layout contract. The JSON export is the canonical machine-readable
 # representation; assert offsets, sizes, bases, grades and vtable slots against
 # the expected model instead of relying on header text only.

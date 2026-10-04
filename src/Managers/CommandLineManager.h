@@ -25,6 +25,7 @@ struct CommandLineOptions {
     std::wstring templatePath;
     std::wstring overrideProfilePath;
     std::vector<std::wstring> renameSpecs;
+    std::vector<std::wstring> declarationSpecs;
     // Restrict bulk exports to the named types (repeatable). Matching types,
     // their nested types, and optionally their base classes are kept; everything
     // else is dropped before layout generation.

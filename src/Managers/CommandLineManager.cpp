@@ -107,6 +107,10 @@ bool CommandLineManager::ParseCommandLine(LPWSTR lpCmdLine) {
             std::wstring value;
             if (takeValue(value) && !value.empty()) m_options.renameSpecs.push_back(value);
         }
+        else if (lowerArg == L"--declaration") {
+            std::wstring value;
+            if (takeValue(value) && !value.empty()) m_options.declarationSpecs.push_back(value);
+        }
         else if (lowerArg == L"--type" || lowerArg == L"--type-filter") {
             std::wstring value;
             if (takeValue(value) && !value.empty()) {
@@ -149,6 +153,7 @@ std::wstring CommandLineManager::GetHelpText() const {
     help += L"      --template <path>  Template file for -e template\n";
     help += L"      --overrides <path> Type override profile (Original=Renamed per line)\n";
     help += L"      --rename <old=new>  Rename a recovered type (repeatable)\n";
+    help += L"      --declaration <old=text> Override a reconstructed declaration (repeatable)\n";
     help += L"  -o, --output <path> Output file/directory path\n";
     help += L"  -c, --class <name> Export specific class/struct\n";
     help += L"      --type <name>  Restrict bulk exports to a type (repeatable)\n";
@@ -370,6 +375,13 @@ int CommandLineManager::RunCommandLine() const {
     for (const auto& spec : m_options.renameSpecs) {
         if (!TypeOverrideStore::GetInstance().ApplyRenameSpec(spec)) {
             WriteCommandLineLine(errorOutput, L"Invalid --rename spec (expected old=new): " + spec);
+            return 2;
+        }
+    }
+    for (const auto& spec : m_options.declarationSpecs) {
+        if (!TypeOverrideStore::GetInstance().ApplyDeclarationSpec(spec)) {
+            WriteCommandLineLine(errorOutput,
+                L"Invalid --declaration spec (expected old=declaration): " + spec);
             return 2;
         }
     }

@@ -2,6 +2,7 @@
 #include "HeaderRenderPlan.h"
 #include "PDBHeaderGenerator.h"
 #include "LayoutDetailRows.h"
+#include "TypeOverrideStore.h"
 #include <algorithm>
 #include <iostream>
 #include <memory>
@@ -504,6 +505,28 @@ int main() {
         unresolvedLayout.issues.front().requiresExternalDeclaration) {
         std::wcerr << L"Compileability must distinguish external declarations from unresolved identity.\n";
         return 31;
+    }
+
+    // Type-recovery declarations must flow through the shared render path, not
+    // only stay in the override store.
+    TypeOverrideStore::GetInstance().Clear();
+    TypeOverrideStore::GetInstance().SetOverride(
+        L"RecoveredType", L"RecoveredType",
+        L"struct RecoveredType { int recovered; };");
+    ClassInfo recoveredType;
+    recoveredType.name = L"RecoveredType";
+    recoveredType.isStruct = true;
+    ExportSettings recoverySettings;
+    std::vector<PDBHeaderGenerator::EmittedSpan> recoverySpans;
+    const std::wstring recoveredDeclaration =
+        PDBHeaderGenerator::GenerateStructDeclarationAnnotated(
+            recoveredType, recoverySettings, NUMBER_HEX, false, nullptr,
+            recoverySpans);
+    TypeOverrideStore::GetInstance().Clear();
+    if (recoveredDeclaration.find(L"struct RecoveredType { int recovered; };") ==
+        std::wstring::npos) {
+        std::wcerr << L"Recovery declarations were not consumed by the declaration generator.\n";
+        return 32;
     }
 
     std::wcout << L"Syntax contract checks passed.\n";

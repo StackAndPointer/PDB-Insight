@@ -98,6 +98,18 @@ bool TypeOverrideStore::ApplyRenameSpec(const std::wstring& spec) {
     const std::wstring original = Trim(spec.substr(0, separator));
     const std::wstring renamed = Trim(spec.substr(separator + 1));
     if (original.empty() || renamed.empty()) return false;
-    SetOverride(original, renamed);
+    TypeOverride existing = Resolve(original);
+    SetOverride(original, renamed, existing.declaration);
+    return true;
+}
+
+bool TypeOverrideStore::ApplyDeclarationSpec(const std::wstring& spec) {
+    const size_t separator = spec.find(L'=');
+    if (separator == std::wstring::npos) return false;
+    const std::wstring original = Trim(spec.substr(0, separator));
+    const std::wstring declaration = Trim(spec.substr(separator + 1));
+    if (original.empty() || declaration.empty()) return false;
+    TypeOverride existing = Resolve(original);
+    SetOverride(original, existing.renamed, declaration);
     return true;
 }

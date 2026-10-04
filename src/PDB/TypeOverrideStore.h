@@ -30,6 +30,7 @@ public:
     bool Load(const std::wstring& filePath);
     bool Save(const std::wstring& filePath) const;
     bool ApplyRenameSpec(const std::wstring& spec);
+    bool ApplyDeclarationSpec(const std::wstring& spec);
 
 private:
     TypeOverrideStore() = default;
