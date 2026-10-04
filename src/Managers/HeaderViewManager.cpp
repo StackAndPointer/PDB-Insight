@@ -20,6 +20,8 @@ void ShowHeaderView(HTREEITEM hItem)
     tvi.mask = TVIF_PARAM;
     TreeView_GetItem(hTreeView, &tvi);
     DWORD param = (DWORD)tvi.lParam;
+    std::vector<PDBHeaderGenerator::EmittedSpan> declarationSpans;
+    size_t declaredOffset = 0;
 
     if (param == 0)
     {
@@ -220,13 +222,25 @@ void ShowHeaderView(HTREEITEM hItem)
             ss << T(L"comment_auto_generated_class", L"// Auto-generated class/struct definition") + L"\r\n";
             ss << PDBHeaderGenerator::BuildReconstructionBanner(previewLayout);
             
+            // Render the declaration separately so the authoritative token
+            // ranges can be rebased onto the final content string below.
+            std::vector<PDBHeaderGenerator::EmittedSpan> declarationSpans;
+            std::wstring declarationText;
             if (pClass->isUnion) {
-                ss << PDBHeaderGenerator::GenerateUnionDeclaration(*pClass, settings, g_numberMode, g_expandBaseClasses, &g_moduleInfo);
+                declarationText = PDBHeaderGenerator::GenerateUnionDeclaration(
+                    *pClass, settings, g_numberMode, g_expandBaseClasses,
+                    &g_moduleInfo);
             } else if (pClass->isStruct) {
-                ss << PDBHeaderGenerator::GenerateStructDeclaration(*pClass, settings, g_numberMode, g_expandBaseClasses, &g_moduleInfo);
+                declarationText = PDBHeaderGenerator::GenerateStructDeclarationAnnotated(
+                    *pClass, settings, g_numberMode, g_expandBaseClasses,
+                    &g_moduleInfo, declarationSpans);
             } else {
-                ss << PDBHeaderGenerator::GenerateClassDeclaration(*pClass, settings, g_numberMode, g_expandBaseClasses, &g_moduleInfo);
+                declarationText = PDBHeaderGenerator::GenerateClassDeclarationAnnotated(
+                    *pClass, settings, g_numberMode, g_expandBaseClasses,
+                    &g_moduleInfo, declarationSpans);
             }
+            declaredOffset = ss.str().size();
+            ss << declarationText;
             
             if (!pClass->virtualFunctions.empty()) {
                 ss << L"\r\n" + T(L"comment_virtual_function_table", L"// Virtual Function Table:") + L"\r\n";
@@ -365,16 +379,16 @@ void ShowHeaderView(HTREEITEM hItem)
                                          knownTypeNames, knownFunctionNames);
             }
         }
-        ApplyHeaderRenderPlan(hRichEdit,
-                              (TreeNodeParamHelper::IsClassNode(param) ||
-                               TreeNodeParamHelper::IsStructNode(param) ||
-                               TreeNodeParamHelper::IsUnionNode(param) ||
-                               TreeNodeParamHelper::IsEnumNode(param) ||
-                               TreeNodeParamHelper::IsFunctionNode(param) ||
-                               TreeNodeParamHelper::IsGlobalVarNode(param))
-                                  ? BuildHeaderRenderPlan(content, knownTypeNames,
-                                                          knownFunctionNames)
-                                  : BuildHeaderRenderPlan(content));
+        HeaderRenderPlan plan = BuildHeaderRenderPlan(content, knownTypeNames,
+                                                      knownFunctionNames);
+        // Model-anchored declaration spans take precedence over re-lexing. The
+        // ranges were captured relative to the declaration text, so rebase them
+        // onto the assembled content before applying the plan.
+        for (const auto& emitted : declarationSpans) {
+            plan.spans.push_back({ declaredOffset + emitted.begin,
+                                   declaredOffset + emitted.end, emitted.kind });
+        }
+        ApplyHeaderRenderPlan(hRichEdit, plan);
     }
 }
 

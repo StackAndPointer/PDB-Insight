@@ -9,6 +9,29 @@
 
 class PDBHeaderGenerator {
 public:
+    // Emitted-token recorder. The header generator advances the string stream
+    // and reports the range of each token it knows the kind of, so callers can
+    // colour the header without re-lexing the rendered text.
+    struct EmittedSpan {
+        size_t begin = 0;
+        size_t end = 0;
+        SyntaxKind kind = SyntaxKind::Identifier;
+    };
+    // Render a record and capture authoritative token ranges. `spans` is
+    // appended to; positions are relative to the returned declaration text.
+    static std::wstring GenerateStructDeclarationAnnotated(
+        const ClassInfo& structInfo, const ExportSettings& settings,
+        NumberDisplayMode numberMode, bool expandBaseClasses,
+        const ModuleInfo* moduleInfo, std::vector<EmittedSpan>& spans);
+    static std::wstring GenerateClassDeclarationAnnotated(
+        const ClassInfo& classInfo, const ExportSettings& settings,
+        NumberDisplayMode numberMode, bool expandBaseClasses,
+        const ModuleInfo* moduleInfo, std::vector<EmittedSpan>& spans);
+    static std::wstring GenerateUnionDeclarationAnnotated(
+        const ClassInfo& unionInfo, const ExportSettings& settings,
+        NumberDisplayMode numberMode, bool expandBaseClasses,
+        const ModuleInfo* moduleInfo, std::vector<EmittedSpan>& spans);
+
     static bool WriteTextFileUtf8(const std::wstring& filePath, const std::wstring& content);
     static bool GenerateClassHeader(const ClassInfo& classInfo, const std::wstring& filePath, NumberDisplayMode numberMode = NUMBER_HEX, bool expandBaseClasses = false, const ModuleInfo* moduleInfo = nullptr);
     static bool GenerateAllHeaders(const ModuleInfo& moduleInfo, const std::wstring& directoryPath, NumberDisplayMode numberMode = NUMBER_HEX, bool expandBaseClasses = false);

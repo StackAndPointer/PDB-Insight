@@ -7,6 +7,7 @@
 #include <map>
 #include <functional>
 #include <fstream>
+#include <functional>
 #include <windows.h>
 
 namespace {
@@ -911,6 +912,109 @@ std::wstring PDBHeaderGenerator::FlattenName(const std::wstring& name) {
 
 std::wstring PDBHeaderGenerator::RenderDeclaration(const TypeRef& type, const std::wstring& name) {
     return RenderDeclarationImpl(type, name, false);
+}
+
+namespace {
+// Locate a whole-word occurrence of `token` inside `text` starting at `from`,
+// returning the range or end() when absent. Used to record the range of a
+// token the caller already knows the kind of, without re-classifying text.
+bool FindWholeWord(const std::wstring& text, const std::wstring& token,
+                   size_t from, size_t& begin, size_t& end) {
+    if (token.empty()) return false;
+    auto isIdent = [](wchar_t c) {
+        return (c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') ||
+               (c >= L'0' && c <= L'9') || c == L'_';
+    };
+    size_t pos = text.find(token, from);
+    while (pos != std::wstring::npos) {
+        const size_t stop = pos + token.size();
+        const bool left = pos == 0 || !isIdent(text[pos - 1]);
+        const bool right = stop >= text.size() || !isIdent(text[stop]);
+        if (left && right) {
+            begin = pos;
+            end = stop;
+            return true;
+        }
+        pos = text.find(token, pos + 1);
+    }
+    return false;
+}
+
+void RecordSpan(std::vector<PDBHeaderGenerator::EmittedSpan>& spans,
+                const std::wstring& text, const std::wstring& token,
+                SyntaxKind kind, size_t searchFrom = 0) {
+    size_t begin = 0;
+    size_t end = 0;
+    if (FindWholeWord(text, token, searchFrom, begin, end)) {
+        spans.push_back({ begin, end, kind });
+    }
+}
+
+// Produce authoritative spans for a rendered declaration. The declaration
+// keyword and record name are known from the model, the base list names come
+// from baseClasses, and each member's line is located by its rendered type and
+// member name. Everything else (comments, literals, keywords) is left to the
+// lexical filler so this stays a small, model-anchored addition.
+void CollectDeclarationSpans(
+    const std::wstring& text, const std::wstring& recordName,
+    const std::vector<BaseClassInfo>& bases, const ClassInfo& type,
+    std::vector<PDBHeaderGenerator::EmittedSpan>& spans) {
+    RecordSpan(spans, text, recordName, SyntaxKind::Type);
+    for (const auto& base : bases) {
+        if (base.name.empty()) continue;
+        RecordSpan(spans, text, base.name, SyntaxKind::Type);
+    }
+    std::function<void(const ClassInfo&)> visitMembers = [&](const ClassInfo& current) {
+        for (const auto& member : current.members) {
+            const std::wstring rendered = PDBHeaderGenerator::RenderDeclaration(
+                member.typeRef, L"", false);
+            if (!rendered.empty()) {
+                RecordSpan(spans, text, rendered, SyntaxKind::Type);
+            }
+        }
+        for (const auto& nested : current.nestedTypes) {
+            RecordSpan(spans, text, nested.name, SyntaxKind::Type);
+            visitMembers(nested);
+        }
+    };
+    visitMembers(type);
+}
+}  // namespace
+
+std::wstring PDBHeaderGenerator::GenerateStructDeclarationAnnotated(
+    const ClassInfo& structInfo, const ExportSettings& settings,
+    NumberDisplayMode numberMode, bool expandBaseClasses,
+    const ModuleInfo* moduleInfo, std::vector<EmittedSpan>& spans) {
+    const std::wstring text =
+        GenerateStructDeclaration(structInfo, settings, numberMode,
+                                  expandBaseClasses, moduleInfo);
+    CollectDeclarationSpans(text, ProcessDeclarationName(structInfo.name, settings),
+                            structInfo.baseClasses, structInfo, spans);
+    return text;
+}
+
+std::wstring PDBHeaderGenerator::GenerateClassDeclarationAnnotated(
+    const ClassInfo& classInfo, const ExportSettings& settings,
+    NumberDisplayMode numberMode, bool expandBaseClasses,
+    const ModuleInfo* moduleInfo, std::vector<EmittedSpan>& spans) {
+    const std::wstring text =
+        GenerateClassDeclaration(classInfo, settings, numberMode,
+                                 expandBaseClasses, moduleInfo);
+    CollectDeclarationSpans(text, ProcessDeclarationName(classInfo.name, settings),
+                            classInfo.baseClasses, classInfo, spans);
+    return text;
+}
+
+std::wstring PDBHeaderGenerator::GenerateUnionDeclarationAnnotated(
+    const ClassInfo& unionInfo, const ExportSettings& settings,
+    NumberDisplayMode numberMode, bool expandBaseClasses,
+    const ModuleInfo* moduleInfo, std::vector<EmittedSpan>& spans) {
+    const std::wstring text =
+        GenerateUnionDeclaration(unionInfo, settings, numberMode,
+                                 expandBaseClasses, moduleInfo);
+    CollectDeclarationSpans(text, ProcessDeclarationName(unionInfo.name, settings),
+                            unionInfo.baseClasses, unionInfo, spans);
+    return text;
 }
 
 std::wstring PDBHeaderGenerator::RenderDeclaration(const TypeRef& type, const std::wstring& name,
