@@ -277,6 +277,14 @@ TypeLayoutModel TypeLayoutModel::Build(const ClassInfo& type,
             return;
         }
 
+        if (!flattenForC && !fromBase) {
+            for (const auto& base : current.baseClasses) {
+                if (!FindClass(base.name, module)) {
+                    AddIssue(model.issues, L"external_base", base.name, true);
+                }
+            }
+        }
+
         if (flattenForC) {
             for (const auto& base : current.baseClasses) {
                 if (base.inheritanceType == PDB_INHERITANCE_VIRTUAL) {

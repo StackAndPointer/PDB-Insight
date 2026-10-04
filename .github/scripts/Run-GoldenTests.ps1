@@ -740,6 +740,40 @@ foreach ($consistencyType in @('GoldenDerived','GoldenNested')) {
     }
     Assert-HeaderMatchesLayout -TypeName $consistencyType -HeaderPath $consistencyHeader -Layout $consistencyLayout
 }
+
+# A grade is a contract: exact and partial fixture headers that do not require
+# external declarations must compile when their local dependencies are present.
+$compileRoot = Join-Path $artifactRoot 'header-compile'
+New-Item -ItemType Directory -Path $compileRoot -Force | Out-Null
+foreach ($compileTypeName in @('GoldenBaseA','GoldenBaseB','GoldenDerived')) {
+    $compileLayout = $typesByName[$compileTypeName]
+    if (-not $compileLayout) { continue }
+    if ($compileLayout.grade -notin @('exact', 'partial')) { continue }
+    if ($compileLayout.compileability.blocksCompile -ne $false) { continue }
+    $compileHeader = Join-Path (Join-Path $exportRoot 'allheaders') "$compileTypeName.h"
+    if (-not (Test-Path -LiteralPath $compileHeader -PathType Leaf)) {
+        throw "Header for $compileTypeName is missing; compileability cannot be checked."
+    }
+    $compileSource = Join-Path $compileRoot "$compileTypeName.cpp"
+    $compileLog = Join-Path $compileRoot "$compileTypeName.log"
+    $includeLines = @()
+    foreach ($dependency in @('GoldenBaseA.h','GoldenBaseB.h')) {
+        $dependencyPath = Join-Path (Join-Path $exportRoot 'allheaders') $dependency
+        if ($compileTypeName -eq 'GoldenDerived' -and (Test-Path -LiteralPath $dependencyPath -PathType Leaf)) {
+            $includeLines += "#include `"$($dependencyPath.Replace('\', '\\'))`""
+        }
+    }
+    $includeLines += "#include `"$($compileHeader.Replace('\', '\\'))`""
+    $compileText = ($includeLines -join "`r`n") + "`r`nint main() { return 0; }`r`n"
+    Set-Content -LiteralPath $compileSource -Value $compileText -Encoding UTF8
+    $compileCommand = "call `"$vcvars`" >nul && cl.exe /nologo /std:c++17 /EHsc /c `"$compileSource`" /Fo`"$compileRoot\\`""
+    cmd.exe /d /s /c $compileCommand *> $compileLog
+    if ($LASTEXITCODE -ne 0) {
+        $compileOutput = Get-Content -LiteralPath $compileLog -Raw -Encoding UTF8 -ErrorAction SilentlyContinue
+        throw "$compileTypeName header was graded $($compileLayout.grade) but did not compile. Output:`n$compileOutput"
+    }
+}
+
 $cacheRoundTripPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot 'GoldenAnonymous_cache.h'))
 Invoke-PdbInsight @('-q', '--no-cache', '-e', 'header', '-c', 'GoldenAnonymous', '-o', (Join-Path $exportRoot 'GoldenAnonymous_cache_warm.h'), $fixturePdb) | Out-Null
 $cacheStatusPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot 'GoldenAnonymous_cache_status.h'))
