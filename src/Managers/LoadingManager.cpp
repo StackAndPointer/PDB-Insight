@@ -95,6 +95,7 @@ bool LoadingManager::StartTask(HWND owner, const std::wstring& path, bool downlo
             quick->result.success = true;
             quick->result.module = std::move(quickResult.module);
             quick->result.pdbPath = pdbPath;
+            quick->result.parserSession = quickResult.parserSession;
             quick->result.task = task;
             LoadingQuickResult* rawQuick = quick.release();
             HWND quickOwner = task->owner.load();
@@ -126,6 +127,7 @@ bool LoadingManager::StartTask(HWND owner, const std::wstring& path, bool downlo
         } else {
             result->success = true;
             result->module = std::move(loadResult.module);
+            result->parserSession = std::move(loadResult.parserSession);
             result->pdbPath = pdbPath;
         }
         result->backgroundMs = ElapsedMs(backgroundStart);
@@ -205,6 +207,7 @@ void LoadingManager::HandleMessage(HWND hWnd, UINT message, WPARAM wParam, LPARA
         // inventory message was queued.
         if (g_pdbLoaded || quick->result.task->fullResultPosted.load()) return;
         g_moduleInfo = std::move(quick->result.module);
+        SetLazyParserSession(std::move(quick->result.parserSession));
         g_pdbLoaded = true;
         ClearSearchBox();
         const auto quickUiStart = std::chrono::steady_clock::now();
@@ -248,6 +251,7 @@ void LoadingManager::HandleMessage(HWND hWnd, UINT message, WPARAM wParam, LPARA
 
     const auto uiStart = std::chrono::steady_clock::now();
     g_moduleInfo = std::move(result->module);
+    SetLazyParserSession(std::move(result->parserSession));
     g_pdbLoaded = true;
     ClearSearchBox();
     PopulateTreeView();

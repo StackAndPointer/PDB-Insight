@@ -2,6 +2,7 @@
 #include "DPIManager.h"
 #include "FunctionInfoDisplayManager.h"
 #include "LanguageManager.h"
+#include "PdbLoadService.h"
 #include "TreeNodeHelper.h"
 #include "TreeViewManager.h"
 #include "TypeLayoutModel.h"
@@ -140,7 +141,9 @@ private:
     };
 
     static std::wstring GradeKeyFor(const ClassInfo& type, bool expandBaseClasses) {
-        return type.name + (expandBaseClasses ? L"\x1fbase" : L"\x1fflat");
+        return type.name +
+            (expandBaseClasses ? L"\x1fbase" : L"\x1fflat") +
+            (type.members.empty() && type.baseClasses.empty() && type.size == 0 ? L"\x1finventory" : L"\x1fdetail");
     }
 
 
@@ -499,7 +502,7 @@ void PopulateListView(HTREEITEM hItem)
     else if (TreeNodeParamHelper::IsClassNode(param) || TreeNodeParamHelper::IsStructNode(param) || TreeNodeParamHelper::IsUnionNode(param))
     {
         size_t idx;
-        const ClassInfo* pClass = nullptr;
+        ClassInfo* pClass = nullptr;
         
         if (TreeNodeParamHelper::IsClassNode(param))
         {
@@ -515,6 +518,15 @@ void PopulateListView(HTREEITEM hItem)
         {
             idx = TreeNodeParamHelper::GetIndex(param);
             if (idx < g_moduleInfo.unions.size()) pClass = &g_moduleInfo.unions[idx];
+        }
+
+        if (pClass && pClass->size == 0 && pClass->members.empty() &&
+            pClass->baseClasses.empty() && pClass->nestedTypes.empty()) {
+            auto parserSession = GetLazyParserSession();
+            ClassInfo materialized;
+            if (parserSession && parserSession->MaterializeType(pClass->name, materialized)) {
+                *pClass = std::move(materialized);
+            }
         }
 
         if (pClass)

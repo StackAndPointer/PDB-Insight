@@ -2,7 +2,10 @@
 
 #include "PDBData.h"
 #include <functional>
+#include <memory>
 #include <string>
+
+class PDBParser;
 
 struct PdbLoadResult {
     bool success = false;
@@ -14,6 +17,10 @@ struct PdbLoadResult {
     std::wstring cachePath;
     std::wstring errorMessage;
     ModuleInfo module;
+    // Present when the caller requested lazy inventory loading. The session
+    // remains open so selected records can be materialized without reopening
+    // the PDB.
+    std::shared_ptr<PDBParser> parserSession;
 };
 
 class PdbLoadService {
@@ -30,3 +37,9 @@ public:
         bool reconstructNestedTypes = true,
         bool lazyTypeInventory = false);
 };
+
+// Keeps the parser session that produced an inventory alive. On-demand UI
+// materialization uses this session instead of reopening the PDB.
+void SetLazyParserSession(std::shared_ptr<PDBParser> parserSession);
+std::shared_ptr<PDBParser> GetLazyParserSession();
+void ClearLazyParserSession();

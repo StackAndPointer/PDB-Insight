@@ -4,6 +4,7 @@
 #include "HeaderViewManager.h"
 #include "LanguageManager.h"
 #include "LoadingManager.h"
+#include "PdbLoadService.h"
 #include "TreeNodeHelper.h"
 
 namespace {
@@ -289,6 +290,7 @@ void ClosePDBFile(HWND hWnd) {
     }
     SetWindowTextW(hRichEdit, L"");
     ClearSearchBox();
+    ClearLazyParserSession();
     UpdateStatusBar(LANG_STR(L"status_ready"));
 }
 

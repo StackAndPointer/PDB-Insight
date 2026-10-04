@@ -31,6 +31,7 @@ struct LoadingResult {
     ModuleInfo module;
     std::wstring pdbPath;
     std::wstring errorMessage;
+    std::shared_ptr<PDBParser> parserSession;
     std::shared_ptr<LoadingTaskState> task;
 };
 

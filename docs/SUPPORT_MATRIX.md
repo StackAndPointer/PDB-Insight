@@ -79,8 +79,9 @@ are ignored instead of silently loading an outdated layout.
 
 The GUI publishes a symbol inventory before full layout reconstruction
 finishes. The inventory contains type names, sizes, and kinds plus function,
-enum, and global summaries; member, base, vtable, and nested-type details
-continue on the background loader and replace the inventory when complete.
+enum, and global summaries. Selecting an inventory record materializes that
+record on demand through the live parser session, and the background loader
+still replaces the inventory with the complete module when it finishes.
 
 The CLI exposes the same inventory path through `--lazy-types` for diagnostics
 and batch probing. It is not a general export mode: targeted exports still
