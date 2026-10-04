@@ -71,3 +71,22 @@ std::wstring PDBParser::AccessTypeToString(AccessType access) {
     default: return L"";
     }
 }
+
+// Minimal signature builder: the function header-view document emits the
+// parser's signature text, so the contract build needs the symbol. Returning a
+// deterministic C-like signature keeps the view tests independent of the DIA
+// decorator.
+std::wstring PDBParser::GenerateFunctionSignature(const FunctionInfo& funcInfo) {
+    std::wstring signature = funcInfo.returnType.empty() ? L"void"
+                                                         : funcInfo.returnType;
+    signature += L" " + funcInfo.name + L"(";
+    for (size_t i = 0; i < funcInfo.parameters.size(); ++i) {
+        if (i > 0) signature += L", ";
+        signature += funcInfo.parameters[i].type;
+        if (!funcInfo.parameters[i].name.empty()) {
+            signature += L" " + funcInfo.parameters[i].name;
+        }
+    }
+    signature += L")";
+    return signature;
+}

@@ -1329,3 +1329,211 @@ std::wstring PDBHeaderGenerator::GenerateEnumDeclaration(const EnumInfo& enumInf
     ss << L"};\r\n";
     return ss.str();
 }
+
+namespace {
+// Collect the type name spellings a TypeRef contributes, including template
+// base names and the scoped tail, so the function/global views can classify
+// each one where it is emitted.
+void CollectTypeRefNames(const TypeRef& type, std::vector<std::wstring>& names) {
+    if (!type.name.empty()) {
+        names.push_back(type.name);
+        const size_t templatePos = type.name.find(L'<');
+        if (templatePos != std::wstring::npos && templatePos > 0) {
+            names.push_back(type.name.substr(0, templatePos));
+        }
+        const size_t scopePos = type.name.rfind(L"::");
+        if (scopePos != std::wstring::npos && scopePos + 2 < type.name.size()) {
+            names.push_back(type.name.substr(scopePos + 2));
+        }
+    }
+    if (type.child) CollectTypeRefNames(*type.child, names);
+    for (const auto& parameter : type.functionParameters) {
+        CollectTypeRefNames(parameter, names);
+    }
+}
+}  // namespace
+
+std::wstring PDBHeaderGenerator::GenerateEnumHeaderViewDocument(
+    const EnumInfo& enumInfo, const ExportSettings& settings,
+    NumberDisplayMode numberMode, std::vector<EmittedSpan>& spans) {
+    auto& lang = LanguageManager::GetInstance();
+    std::wostringstream ss;
+    ss << lang.GetString(L"comment_auto_generated_enum",
+                         L"// Auto-generated enum definition")
+       << L"\r\n\r\n";
+
+    const EnumLayoutModel enumLayout = TypeLayoutModel::BuildEnum(enumInfo);
+    const size_t gradeBegin = ss.str().size();
+    ss << lang.GetString(L"comment_reconstruction_grade",
+                         L"// Reconstruction grade: ")
+       << TypeLayoutModel::GradeName(enumLayout.grade) << L"\r\n";
+    if (!enumLayout.issues.empty()) {
+        ss << lang.GetString(L"comment_reconstruction_notes",
+                             L"// Reconstruction notes:")
+           << L"\r\n";
+        for (const auto& issue : enumLayout.issues) {
+            const std::wstring label = lang.GetString(
+                std::wstring(L"comment_issue_") + issue.code, issue.code);
+            ss << L"// - " << label;
+            if (!issue.detail.empty()) ss << L": " << issue.detail;
+            ss << L"\r\n";
+        }
+    }
+    ss << L"\r\n";
+    RecordCommentLines(ss.str(), gradeBegin, ss.str().size(), spans);
+
+    const std::wstring enumName = settings.flattenNamespaces
+        ? FlattenName(enumInfo.name) : enumInfo.name;
+    ss << L"enum ";
+    const size_t enumNameBegin = ss.str().size();
+    ss << enumName;
+    if (!enumName.empty()) {
+        spans.push_back({ enumNameBegin, enumNameBegin + enumName.size(),
+                          SyntaxKind::Type });
+    }
+    if (!enumInfo.underlyingType.empty()) {
+        ss << L" : ";
+        const size_t underlyingBegin = ss.str().size();
+        ss << enumInfo.underlyingType;
+        spans.push_back({ underlyingBegin,
+                          underlyingBegin + enumInfo.underlyingType.size(),
+                          SyntaxKind::Type });
+    }
+    ss << L"\r\n{\r\n";
+    for (size_t i = 0; i < enumInfo.values.size(); ++i) {
+        ss << L"    ";
+        const size_t valueBegin = ss.str().size();
+        ss << enumInfo.values[i].name;
+        if (!enumInfo.values[i].name.empty()) {
+            spans.push_back({ valueBegin,
+                              valueBegin + enumInfo.values[i].name.size(),
+                              SyntaxKind::Identifier });
+        }
+        ss << L" = ";
+        const size_t literalBegin = ss.str().size();
+        const std::wstring literal = FormatNumber(
+            static_cast<ULONGLONG>(enumInfo.values[i].value), numberMode);
+        ss << literal;
+        spans.push_back({ literalBegin, literalBegin + literal.size(),
+                          SyntaxKind::Literal });
+        if (i + 1 < enumInfo.values.size()) ss << L",";
+        ss << L"\r\n";
+    }
+    ss << L"};\r\n";
+
+    const size_t infoBegin = ss.str().size();
+    ss << L"\r\n"
+       << lang.GetString(L"comment_additional_info", L"// Additional Information:")
+       << L"\r\n";
+    ss << lang.GetString(L"comment_underlying_type", L"// Underlying type: ")
+       << (enumInfo.underlyingType.empty() ? L"int" : enumInfo.underlyingType)
+       << L"\r\n";
+    ss << lang.GetString(L"comment_value_count", L"// Value count: ")
+       << enumInfo.values.size() << L"\r\n";
+    RecordCommentLines(ss.str(), infoBegin, ss.str().size(), spans);
+    return ss.str();
+}
+
+std::wstring PDBHeaderGenerator::GenerateFunctionHeaderViewDocument(
+    const FunctionInfo& func, NumberDisplayMode numberMode,
+    std::vector<EmittedSpan>& spans) {
+    (void)numberMode;
+    auto& lang = LanguageManager::GetInstance();
+    std::wostringstream ss;
+    ss << lang.GetString(L"comment_function_decl", L"// Function Declaration")
+       << L"\r\n\r\n";
+    const size_t signatureBegin = ss.str().size();
+    ss << PDBParser::GenerateFunctionSignature(func) << L";\r\n\r\n";
+    const std::wstring text = ss.str();
+    if (!func.name.empty()) {
+        RecordWholeWordOccurrences(text, func.name, SyntaxKind::Function,
+                                   signatureBegin, spans);
+    }
+    if (!func.undecoratedName.empty()) {
+        RecordWholeWordOccurrences(text, func.undecoratedName,
+                                   SyntaxKind::Function, signatureBegin, spans);
+    }
+    std::vector<std::wstring> typeNames;
+    CollectTypeRefNames(func.returnTypeRef, typeNames);
+    for (const auto& parameter : func.parameters) {
+        CollectTypeRefNames(parameter.typeRef, typeNames);
+    }
+    for (const auto& name : typeNames) {
+        RecordWholeWordOccurrences(text, name, SyntaxKind::Type,
+                                   signatureBegin, spans);
+    }
+
+    const size_t infoBegin = ss.str().size();
+    ss << lang.GetString(L"comment_additional_info", L"// Additional Information:")
+       << L"\r\n";
+    if (func.rva != 0) {
+        ss << lang.GetString(L"comment_rva", L"// RVA: ") << L"0x" << std::hex
+           << func.rva << std::dec << L"\r\n";
+    }
+    if (func.virtualAddress != 0) {
+        ss << lang.GetString(L"comment_virtual_address", L"// Virtual Address: ")
+           << L"0x" << std::hex << func.virtualAddress << std::dec << L"\r\n";
+    }
+    if (func.size != 0) {
+        ss << lang.GetString(L"comment_size", L"// Size: ") << func.size
+           << lang.GetString(L"comment_bytes", L" bytes") << L"\r\n";
+    }
+    if (func.isStatic) {
+        ss << lang.GetString(L"comment_static_yes", L"// Static: Yes") << L"\r\n";
+    }
+    if (func.isVirtual) {
+        ss << lang.GetString(L"comment_virtual_yes", L"// Virtual: Yes") << L"\r\n";
+    }
+    if (func.isMemberFunction && !func.className.empty()) {
+        ss << lang.GetString(L"comment_class", L"// Class: ") << func.className
+           << L"\r\n";
+    }
+    RecordCommentLines(ss.str(), infoBegin, ss.str().size(), spans);
+    if (!func.className.empty()) {
+        RecordWholeWordOccurrences(ss.str(), func.className, SyntaxKind::Type,
+                                   infoBegin, spans);
+    }
+    return ss.str();
+}
+
+std::wstring PDBHeaderGenerator::GenerateGlobalVariableHeaderViewDocument(
+    const GlobalVariableInfo& var, NumberDisplayMode numberMode,
+    std::vector<EmittedSpan>& spans) {
+    (void)numberMode;
+    auto& lang = LanguageManager::GetInstance();
+    std::wostringstream ss;
+    ss << lang.GetString(L"comment_global_variable_decl",
+                         L"// Global Variable Declaration")
+       << L"\r\n\r\n";
+    const size_t declarationBegin = ss.str().size();
+    ss << RenderDeclaration(var.typeRef, var.name) << L";\r\n\r\n";
+    const std::wstring text = ss.str();
+    if (!var.name.empty()) {
+        RecordWholeWordOccurrences(text, var.name, SyntaxKind::Identifier,
+                                   declarationBegin, spans);
+    }
+    std::vector<std::wstring> typeNames;
+    CollectTypeRefNames(var.typeRef, typeNames);
+    for (const auto& name : typeNames) {
+        RecordWholeWordOccurrences(text, name, SyntaxKind::Type,
+                                   declarationBegin, spans);
+    }
+
+    const size_t infoBegin = ss.str().size();
+    ss << lang.GetString(L"comment_additional_info", L"// Additional Information:")
+       << L"\r\n";
+    if (var.rva != 0) {
+        ss << lang.GetString(L"comment_rva", L"// RVA: ") << L"0x" << std::hex
+           << var.rva << std::dec << L"\r\n";
+    }
+    if (var.virtualAddress != 0) {
+        ss << lang.GetString(L"comment_virtual_address", L"// Virtual Address: ")
+           << L"0x" << std::hex << var.virtualAddress << std::dec << L"\r\n";
+    }
+    if (var.size != 0) {
+        ss << lang.GetString(L"comment_size", L"// Size: ") << var.size
+           << lang.GetString(L"comment_bytes", L" bytes") << L"\r\n";
+    }
+    RecordCommentLines(ss.str(), infoBegin, ss.str().size(), spans);
+    return ss.str();
+}

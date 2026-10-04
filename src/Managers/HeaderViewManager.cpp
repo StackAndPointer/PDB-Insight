@@ -143,38 +143,8 @@ void ShowHeaderView(HTREEITEM hItem)
         if (idx < g_moduleInfo.functions.size())
         {
             const auto& func = g_moduleInfo.functions[idx];
-            std::wostringstream ss;
-            
-            ss << T(L"comment_function_decl", L"// Function Declaration") + L"\r\n\r\n";
-            ss << PDBParser::GenerateFunctionSignature(func) << L";\r\n\r\n";
-            
-            ss << T(L"comment_additional_info", L"// Additional Information:") + L"\r\n";
-            if (func.rva != 0)
-            {
-                ss << T(L"comment_rva", L"// RVA: ") << L"0x" << std::hex << func.rva << L"\r\n";
-            }
-            if (func.virtualAddress != 0)
-            {
-                ss << T(L"comment_virtual_address", L"// Virtual Address: ") << L"0x" << std::hex << func.virtualAddress << L"\r\n";
-            }
-            if (func.size != 0)
-            {
-                ss << T(L"comment_size", L"// Size: ") << std::dec << func.size << T(L"comment_bytes", L" bytes") + L"\r\n";
-            }
-            if (func.isStatic)
-            {
-                ss << T(L"comment_static_yes", L"// Static: Yes") + L"\r\n";
-            }
-            if (func.isVirtual)
-            {
-                ss << T(L"comment_virtual_yes", L"// Virtual: Yes") + L"\r\n";
-            }
-            if (func.isMemberFunction && !func.className.empty())
-            {
-                ss << T(L"comment_class", L"// Class: ") << func.className << L"\r\n";
-            }
-            
-            content = ss.str();
+            content = PDBHeaderGenerator::GenerateFunctionHeaderViewDocument(
+                func, g_numberMode, declarationSpans);
         }
     }
     else if (TreeNodeParamHelper::IsClassNode(param) || TreeNodeParamHelper::IsStructNode(param) || TreeNodeParamHelper::IsUnionNode(param))
@@ -224,16 +194,11 @@ void ShowHeaderView(HTREEITEM hItem)
         if (idx < g_moduleInfo.enums.size())
         {
             const auto& enm = g_moduleInfo.enums[idx];
-            std::wostringstream ss;
-            ss << T(L"comment_auto_generated_enum", L"// Auto-generated enum definition") + L"\r\n\r\n";
             ExportSettings enumSettings = ConfigManager::GetInstance().GetExportSettings();
             enumSettings.flattenNamespaces = false;
             enumSettings.idaCompatible = false;
-            ss << PDBHeaderGenerator::GenerateEnumDeclaration(enm, enumSettings, g_numberMode);
-            ss << L"\r\n" + T(L"comment_additional_info", L"// Additional Information:") + L"\r\n";
-            ss << T(L"comment_underlying_type", L"// Underlying type: ") << (enm.underlyingType.empty() ? L"int" : enm.underlyingType) << L"\r\n";
-            ss << T(L"comment_value_count", L"// Value count: ") << enm.values.size() << L"\r\n";
-            content = ss.str();
+            content = PDBHeaderGenerator::GenerateEnumHeaderViewDocument(
+                enm, enumSettings, g_numberMode, declarationSpans);
         }
     }
     else if (TreeNodeParamHelper::IsGlobalVarNode(param))
@@ -242,23 +207,8 @@ void ShowHeaderView(HTREEITEM hItem)
         if (idx < g_moduleInfo.globalVariables.size())
         {
             const auto& var = g_moduleInfo.globalVariables[idx];
-            std::wostringstream ss;
-            ss << T(L"comment_global_variable_decl", L"// Global Variable Declaration") + L"\r\n\r\n";
-            ss << PDBHeaderGenerator::RenderDeclaration(var.typeRef, var.name) << L";\r\n\r\n";
-            ss << T(L"comment_additional_info", L"// Additional Information:") + L"\r\n";
-            if (var.rva != 0)
-            {
-                ss << T(L"comment_rva", L"// RVA: ") << L"0x" << std::hex << var.rva << L"\r\n";
-            }
-            if (var.virtualAddress != 0)
-            {
-                ss << T(L"comment_virtual_address", L"// Virtual Address: ") << L"0x" << std::hex << var.virtualAddress << L"\r\n";
-            }
-            if (var.size != 0)
-            {
-                ss << T(L"comment_size", L"// Size: ") << std::dec << var.size << T(L"comment_bytes", L" bytes") + L"\r\n";
-            }
-            content = ss.str();
+            content = PDBHeaderGenerator::GenerateGlobalVariableHeaderViewDocument(
+                var, g_numberMode, declarationSpans);
         }
     }
 

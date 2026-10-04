@@ -45,6 +45,19 @@ public:
         NumberDisplayMode numberMode, bool expandBaseClasses,
         const ModuleInfo* moduleInfo, std::vector<EmittedSpan>& spans);
 
+    // Header-view documents for enums, functions, and global variables. Like
+    // the class document, each reports a span for every token whose kind the
+    // parsed record already knows, so those views colour from data too.
+    static std::wstring GenerateEnumHeaderViewDocument(
+        const EnumInfo& enumInfo, const ExportSettings& settings,
+        NumberDisplayMode numberMode, std::vector<EmittedSpan>& spans);
+    static std::wstring GenerateFunctionHeaderViewDocument(
+        const FunctionInfo& func, NumberDisplayMode numberMode,
+        std::vector<EmittedSpan>& spans);
+    static std::wstring GenerateGlobalVariableHeaderViewDocument(
+        const GlobalVariableInfo& var, NumberDisplayMode numberMode,
+        std::vector<EmittedSpan>& spans);
+
     static bool WriteTextFileUtf8(const std::wstring& filePath, const std::wstring& content);
     static bool GenerateClassHeader(const ClassInfo& classInfo, const std::wstring& filePath, NumberDisplayMode numberMode = NUMBER_HEX, bool expandBaseClasses = false, const ModuleInfo* moduleInfo = nullptr);
     static bool GenerateAllHeaders(const ModuleInfo& moduleInfo, const std::wstring& directoryPath, NumberDisplayMode numberMode = NUMBER_HEX, bool expandBaseClasses = false);

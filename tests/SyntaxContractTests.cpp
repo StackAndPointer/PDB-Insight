@@ -263,6 +263,40 @@ int main() {
         return 19;
     }
 
+    // The enum header-view document must classify the enum name, underlying
+    // type, and numeric values without a text pass.
+    EnumInfo enumDocInfo;
+    enumDocInfo.name = L"Mode2D";
+    enumDocInfo.underlyingType = L"std::uint8_t";
+    enumDocInfo.values.push_back({ L"Mode0", 0 });
+    enumDocInfo.values.push_back({ L"Mode2D", 2 });
+    ExportSettings enumDocSettings;
+    std::vector<PDBHeaderGenerator::EmittedSpan> enumDocSpans;
+    const std::wstring enumDocText =
+        PDBHeaderGenerator::GenerateEnumHeaderViewDocument(
+            enumDocInfo, enumDocSettings, NUMBER_HEX, enumDocSpans);
+    auto enumDocContains = [&](const std::wstring& text, SyntaxKind kind) {
+        for (const auto& span : enumDocSpans) {
+            if (span.kind != kind || span.end > enumDocText.size()) continue;
+            if (enumDocText.substr(span.begin, span.end - span.begin) == text) {
+                return true;
+            }
+        }
+        return false;
+    };
+    if (!enumDocContains(L"Mode2D", SyntaxKind::Type)) {
+        std::wcerr << L"Enum document must classify the enum name as a type.\n";
+        return 20;
+    }
+    if (!enumDocContains(L"std::uint8_t", SyntaxKind::Type)) {
+        std::wcerr << L"Enum document must classify the underlying type.\n";
+        return 21;
+    }
+    if (!enumDocContains(L"0x2", SyntaxKind::Literal)) {
+        std::wcerr << L"Enum document must classify numeric values as literals.\n";
+        return 22;
+    }
+
     std::wcout << L"Syntax contract checks passed.\n";
     return 0;
 }
