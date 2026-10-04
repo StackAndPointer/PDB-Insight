@@ -93,9 +93,10 @@ void AppendLayoutMembers(std::wostringstream& ss,
                          LONG offsetBase);
 void AppendLayoutMemberDeclaration(std::wostringstream& ss, const TypeLayoutMember& member,
                                    NumberDisplayMode numberMode, int indentLevel,
-                                   bool includeOffset, const ExportSettings& settings) {
+                                   bool includeOffset, const ExportSettings& settings,
+                                   int extraIndent = 0) {
     auto& lang = LanguageManager::GetInstance();
-    const std::wstring indent(indentLevel * 4, L' ');
+    const std::wstring indent((indentLevel + extraIndent) * 4, L' ');
     if (member.anonymousLayout && settings.expandAnonymousAggregates) {
         const ClassInfo& aggregate = *member.anonymousLayout;
         const AccessType defaultAccess = aggregate.isStruct || aggregate.isUnion
@@ -175,6 +176,7 @@ void AppendLayoutMembers(std::wostringstream& ss,
                         LONG offsetBase) {
     AccessType currentAccess = PDB_ACCESS_UNKNOWN;
     std::wstring activeBaseClass;
+    bool unionEmitted = false;
     for (const auto& member : members) {
         if (member.fromBaseClass && member.baseClassName != activeBaseClass) {
             if (!activeBaseClass.empty()) {
@@ -192,6 +194,21 @@ void AppendLayoutMembers(std::wostringstream& ss,
                << activeBaseClass << L"\r\n";
         }
 
+        if (member.isUnionMember && !unionEmitted) {
+            const std::wstring unionIndent((indentLevel + 1) * 4, L' ');
+            ss << unionIndent
+               << LanguageManager::GetInstance().GetString(
+                      L"comment_flattened_anonymous_union",
+                      L"// Flattened anonymous union restored from PDB offsets")
+               << L"\r\n";
+            ss << unionIndent << L"union\r\n";
+            ss << unionIndent << L"{\r\n";
+            unionEmitted = true;
+        } else if (!member.isUnionMember && unionEmitted) {
+            ss << std::wstring((indentLevel + 1) * 4, L' ') << L"};\r\n";
+            unionEmitted = false;
+        }
+
         TypeLayoutMember adjusted = member;
         if (adjusted.offsetKnown && offsetBase != 0) {
             adjusted.offset = PDBHeaderGenerator::ResolveOffset(adjusted.offset, offsetBase);
@@ -204,7 +221,11 @@ void AppendLayoutMembers(std::wostringstream& ss,
             currentAccess = adjusted.access;
         }
         AppendLayoutMemberDeclaration(ss, adjusted, numberMode, indentLevel + 1,
-                                      includeOffset, settings);
+                                      includeOffset, settings,
+                                      member.isUnionMember ? 1 : 0);
+    }
+    if (unionEmitted) {
+        ss << std::wstring((indentLevel + 1) * 4, L' ') << L"};\r\n";
     }
     if (!activeBaseClass.empty()) {
         ss << std::wstring(indentLevel * 4, L' ')

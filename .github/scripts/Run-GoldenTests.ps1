@@ -72,7 +72,7 @@ if (Test-Path -LiteralPath $configPath) {
 $configLines = @(
     'language=en-US'
     'numberMode=0'
-    'expandBaseClasses=0'
+    'expandBaseClasses=1'
     'exportFlattenNamespaces=0'
     'exportExpandAnonymousAggregates=1'
     'exportRemoveVoidParams=1'
@@ -225,6 +225,7 @@ Assert-Contains $anonymousHeader 'float asFloat; // 0x0' 'GoldenAnonymous must k
 Assert-Contains $anonymousHeader 'int nestedX; // 0x4' 'GoldenAnonymous nested struct must follow the union'
 Assert-Contains $anonymousHeader 'int nestedY; // 0x8' 'GoldenAnonymous nested struct must advance normally'
 Assert-NotContains $anonymousHeader '(reconstructed)' 'GoldenAnonymous offsets come from the PDB and must not be reconstructed'
+Assert-Contains $anonymousHeader 'union' 'GoldenAnonymous flattened union group must be rendered as a union'
 
 $bitfieldHeader = Get-Content -LiteralPath (Join-Path $exportRoot 'GoldenBitfield.h') -Raw -Encoding UTF8
 if ($bitfieldHeader -notmatch ':\s*3' -or $bitfieldHeader -notmatch ':\s*5') {
