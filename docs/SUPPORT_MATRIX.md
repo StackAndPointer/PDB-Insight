@@ -128,6 +128,30 @@ compilable. Pass `--no-base-types` to keep only the selected records.
 Filtering happens before layout and text generation, so it directly bounds the
 cost of `classes-csv`, `json`, `xml`, header, and cross-language exports on
 multi-hundred-megabyte PDBs.
+## Export Surfaces
+
+The same `PDBExporter` and `TemplateExporter` entry points back both command
+line and GUI exports. The File menu exposes CSV, classes CSV, functions CSV,
+XML, JSON, ABI diff JSON, IDL, Rust, C#, template, current-class header, all
+headers, and Enums.h, so a reconstruction feature added to the shared exporter
+is reachable from either surface. CLI formats remain the automation contract and
+the golden suite exercises them directly.
+
+JSON layout output, ABI diff JSON output, and the cross-language exports are all
+covered by the golden suite against the fixture PDBs. The ABI diff gate asserts
+type additions, member additions and removals, base-offset movement, member type
+changes, vtable slot additions, and vtable slot index movement, and verifies the
+`breaking` flag for each class of change.
+
+## Adjacent-Type Prefetch
+
+The lazy inventory materializes a selected record on demand and then queues a
+bounded low-priority window of adjacent records through the same serialized
+parser worker. The selected record always runs first; neighbors warm the module
+and grade caches so continued scrolling hits detail records that are already
+resolved instead of paying a fresh DIA detail walk per row. Prefetched results
+update the module without forcing a UI rebuild unless the user is actually
+looking at that row.
 
 ## ABI Diff Semantics
 
