@@ -832,6 +832,7 @@ Assert-Contains $formatJsonText '"schemaVersion": 4' 'CLI json export must expos
 Assert-Contains $formatJsonText '"unionGroup"' 'CLI json export schema must document union-group member metadata'
 Assert-Contains $formatJsonText '"bitPosition", "bitSize"' 'CLI json export schema must document bitfield member metadata'
 Assert-Contains $formatJsonText '"templateInstance": ["isInstance", "baseName", "arguments"]' 'CLI json export schema must document template instance metadata'
+Assert-Contains $formatJsonText '"compileability": ["blocksCompile", "requiresExternalDeclarations"]' 'CLI json export schema must document compileability metadata'
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['json'] -Raw -Encoding UTF8) '"enums"' 'CLI json export must include enum entries'
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['enums'] -Raw -Encoding UTF8) 'enum GoldenEnum' 'CLI enums export must include explicit enum declarations'
 $enumsFormatText = Get-Content -LiteralPath $formatOutputs['enums'] -Raw -Encoding UTF8

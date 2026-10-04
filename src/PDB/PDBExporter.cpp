@@ -476,7 +476,8 @@ bool PDBExporter::ExportToJson(const ModuleInfo& moduleInfo, const std::wstring&
     json << L"    \"member\": [\"name\", \"type\", \"offset\", \"size\", \"access\", \"isBase\", \"isAnonymous\", \"unionGroup\", \"isUnionMember\", \"isStatic\", \"bitPosition\", \"bitSize\"],\n";
     json << L"    \"base\": [\"name\", \"offset\", \"access\", \"virtual\"],\n";
     json << L"    \"templateInstance\": [\"isInstance\", \"baseName\", \"arguments\"],\n";
-    json << L"    \"virtualFunction\": [\"name\", \"returnType\", \"vtableIndex\", \"rva\", \"virtualAddress\", \"access\", \"pure\"]\n";
+    json << L"    \"virtualFunction\": [\"name\", \"returnType\", \"vtableIndex\", \"rva\", \"virtualAddress\", \"access\", \"pure\"],\n";
+    json << L"    \"compileability\": [\"blocksCompile\", \"requiresExternalDeclarations\"]\n";
     json << L"  },\n";
     json << L"  \"module\": \"" << EscapeJson(moduleInfo.name) << L"\",\n";
     // "types" is the ordered array that preserves duplicate UDT records.
@@ -499,6 +500,14 @@ bool PDBExporter::ExportToJson(const ModuleInfo& moduleInfo, const std::wstring&
             json << L"      \"size\": " << type.size << L",\n";
             json << L"      \"alignment\": " << type.alignment << L",\n";
             json << L"      \"grade\": \"" << TypeLayoutModel::GradeName(layout.grade) << L"\",\n";
+            bool blocksCompile = false;
+            for (const auto& issue : layout.issues) {
+                if (issue.blocksCompile) { blocksCompile = true; break; }
+            }
+            json << L"      \"compileability\": { \"blocksCompile\": "
+                 << (blocksCompile ? L"true" : L"false")
+                 << L", \"requiresExternalDeclarations\": "
+                 << (blocksCompile ? L"true" : L"false") << L" },\n";
             json << L"      \"templateInstance\": { \"isInstance\": "
                  << (layout.templateInfo.isInstance ? L"true" : L"false")
                  << L", \"baseName\": \"" << EscapeJson(layout.templateInfo.baseName)
@@ -568,6 +577,14 @@ bool PDBExporter::ExportToJson(const ModuleInfo& moduleInfo, const std::wstring&
                 typesByName << L"      \"size\": " << type.size << L",\n";
                 typesByName << L"      \"alignment\": " << type.alignment << L",\n";
                 typesByName << L"      \"grade\": \"" << TypeLayoutModel::GradeName(layout.grade) << L"\",\n";
+                bool blocksCompile = false;
+                for (const auto& issue : layout.issues) {
+                    if (issue.blocksCompile) { blocksCompile = true; break; }
+                }
+                typesByName << L"      \"compileability\": { \"blocksCompile\": "
+                            << (blocksCompile ? L"true" : L"false")
+                            << L", \"requiresExternalDeclarations\": "
+                            << (blocksCompile ? L"true" : L"false") << L" },\n";
                 typesByName << L"      \"templateInstance\": { \"isInstance\": "
                             << (layout.templateInfo.isInstance ? L"true" : L"false")
                             << L", \"baseName\": \"" << EscapeJson(layout.templateInfo.baseName)

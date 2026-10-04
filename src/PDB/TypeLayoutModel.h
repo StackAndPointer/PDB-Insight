@@ -43,6 +43,9 @@ struct TypeLayoutMember {
 struct TypeLayoutIssue {
     std::wstring code;
     std::wstring detail;
+    // True when this issue prevents the emitted declaration from compiling
+    // without an external declaration or include.
+    bool blocksCompile = false;
 };
 
 struct TemplateInstanceInfo {
