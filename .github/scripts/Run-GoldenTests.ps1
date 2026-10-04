@@ -543,6 +543,31 @@ if ($added.Count -ne 1) {
 if ($added[0].breaking -ne $false) {
     throw 'Adding a type must not be marked as an ABI-breaking change.'
 }
+# Member- and vtable-level changes must always name the affected symbol; only
+# whole-type additions/removals legitimately have no member detail.
+$memberChangeKinds = @('member-added','member-removed','member-offset-changed','member-size-changed','member-type-changed','virtual-function-added','virtual-function-removed','virtual-function-index-changed')
+$emptyDetail = @($abiDiff.changes | Where-Object {
+    $memberChangeKinds -contains $_.kind -and [string]::IsNullOrWhiteSpace([string]$_.detail)
+})
+if ($emptyDetail.Count -ne 0) {
+    throw "ABI diff must not report member changes with an empty detail; found $($emptyDetail.Count)."
+}
+$derivedSize = @($abiDiff.changes | Where-Object { $_.kind -eq 'type-size-changed' -and $_.type -eq 'GoldenDerived' })
+if ($derivedSize.Count -ne 1 -or $derivedSize[0].before -ne '0xc' -or $derivedSize[0].after -ne '0x10') {
+    throw 'ABI diff must report the GoldenDerived size change from 0xc to 0x10.'
+}
+$derivedMemberType = @($abiDiff.changes | Where-Object { $_.kind -eq 'member-type-changed' -and $_.type -eq 'GoldenDerived' -and $_.detail -eq 'derived' })
+if ($derivedMemberType.Count -ne 1 -or $derivedMemberType[0].after -ne 'long long') {
+    throw 'ABI diff must report the GoldenDerived member type change to long long.'
+}
+$vtableAdded = @($abiDiff.changes | Where-Object { $_.kind -eq 'virtual-function-added' -and $_.type -eq 'GoldenWithVTable' -and $_.detail -eq 'extraSlot' })
+if ($vtableAdded.Count -ne 1) {
+    throw 'ABI diff must report the added GoldenWithVTable virtual function.'
+}
+$bitfieldAdded = @($abiDiff.changes | Where-Object { $_.kind -eq 'member-added' -and $_.type -eq 'GoldenBitfield' -and $_.detail -eq 'extra' })
+if ($bitfieldAdded.Count -ne 1) {
+    throw 'ABI diff must report the added GoldenBitfield member.'
+}
 
 # Cross-surface consistency: the exported header text and the JSON layout model
 # must describe the same type. This guards against the layout model and the

@@ -1,8 +1,8 @@
 // Second golden PDB fixture used to exercise ABI diff reporting.
 //
-// It intentionally diverges from golden_types.cpp in a small, deterministic
-// set of ways so the harness can assert added types, removed members, shifted
-// offsets, changed sizes, and changed vtable slots.
+// It intentionally diverges from golden_types.cpp in a deterministic set of
+// ways so the harness can assert added types, member size changes, bitfield
+// layout changes, and added vtable slots.
 
 enum GoldenEnum : unsigned short
 {
@@ -23,7 +23,7 @@ struct GoldenBaseB
 
 struct GoldenDerived : GoldenBaseA, GoldenBaseB
 {
-    int derived;
+    long long derived;
 };
 
 struct GoldenAnonymous
@@ -45,6 +45,7 @@ struct GoldenBitfield
     unsigned int low : 3;
     unsigned int high : 5;
     unsigned int rest : 24;
+    unsigned int extra : 1;
 };
 
 struct GoldenNested
@@ -79,6 +80,7 @@ struct GoldenVirtualBase
 struct GoldenWithVTable : GoldenVirtualBase
 {
     int payload;
+    virtual int extraSlot() const { return 9; }
 };
 
 // Divergent type: the only ABI-visible addition in this fixture.
