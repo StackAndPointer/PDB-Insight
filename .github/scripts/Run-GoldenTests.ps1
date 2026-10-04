@@ -676,6 +676,15 @@ foreach ($gradedFormat in @('idl','rust','csharp')) {
     }
 }
 
+# Object exports must preserve the flattened anonymous-union semantics rather
+# than emitting overlapping members as if they were sequential fields.
+$idlText = Get-Content -LiteralPath $formatOutputs['idl'] -Raw -Encoding UTF8
+Assert-Contains $idlText 'float asFloat; // offset 0' 'IDL export must keep shared anonymous-union offsets'
+$rustText = Get-Content -LiteralPath $formatOutputs['rust'] -Raw -Encoding UTF8
+Assert-Contains $rustText 'Flattened anonymous union' 'Rust export must flag overlapping anonymous-union fields'
+$csharpText = Get-Content -LiteralPath $formatOutputs['csharp'] -Raw -Encoding UTF8
+Assert-Contains $csharpText '[FieldOffset(0)] public float asFloat;' 'C# export must preserve overlapping FieldOffset for the anonymous union'
+
 # All-headers export must keep instantiated templates readable inside the
 # generated files. The on-disk file name is sanitized, but the declaration text
 # must not regress to GoldenTemplate_int_.
