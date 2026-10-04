@@ -1,4 +1,4 @@
-﻿#include "PDBExporter.h"
+#include "PDBExporter.h"
 #include "PDBParser.h"
 #include "PDBHeaderGenerator.h"
 #include "TypeLayoutModel.h"
@@ -366,6 +366,33 @@ bool PDBExporter::ExportToXML(const ModuleInfo& moduleInfo, const std::wstring& 
     }
     file << L"    </Structs>\n";
 
+    file << L"    <Enums comment=\"\">\n";
+    for (const auto& enm : moduleInfo.enums) {
+        const EnumLayoutModel enumLayout = TypeLayoutModel::BuildEnum(enm);
+        file << L"      <Enum name=\"" << EscapeXML(enm.name)
+             << L"\" underlyingType=\"" << EscapeXML(enm.underlyingType)
+             << L"\" grade=\"" << TypeLayoutModel::GradeName(enumLayout.grade)
+             << L"\" valueCount=\"" << enm.values.size()
+             << L"\" comment=\"\">\n";
+        file << L"        <Values comment=\"\">\n";
+        for (const auto& value : enm.values) {
+            file << L"          <Value name=\"" << EscapeXML(value.name)
+                 << L"\" value=\"" << value.value << L"\" comment=\"\"/>\n";
+        }
+        file << L"        </Values>\n";
+        if (!enumLayout.issues.empty()) {
+            file << L"        <Issues comment=\"\">\n";
+            for (const auto& issue : enumLayout.issues) {
+                file << L"          <Issue code=\"" << EscapeXML(issue.code)
+                     << L"\" detail=\"" << EscapeXML(issue.detail)
+                     << L"\" comment=\"\"/>\n";
+            }
+            file << L"        </Issues>\n";
+        }
+        file << L"      </Enum>\n";
+    }
+    file << L"    </Enums>\n";
+
     file << L"    <GlobalVariables comment=\"\">\n";
     for (const auto& var : moduleInfo.globalVariables) {
         std::wstringstream ssRVA, ssVA, ssSize;
@@ -530,7 +557,33 @@ bool PDBExporter::ExportToJson(const ModuleInfo& moduleInfo, const std::wstring&
     json << L"\n  ],\n";
     json << L"  \"typesByName\": {\n";
     json << typesByName.str();
-    json << L"\n  }\n";
+    json << L"\n  },\n";
+    json << L"  \"enums\": [\n";
+    for (size_t i = 0; i < moduleInfo.enums.size(); ++i) {
+        if (i > 0) json << L",\n";
+        const auto& enm = moduleInfo.enums[i];
+        const EnumLayoutModel enumLayout = TypeLayoutModel::BuildEnum(enm);
+        json << L"    {\n";
+        json << L"      \"name\": \"" << EscapeJson(enm.name) << L"\",\n";
+        json << L"      \"underlyingType\": \"" << EscapeJson(enm.underlyingType) << L"\",\n";
+        json << L"      \"grade\": \"" << TypeLayoutModel::GradeName(enumLayout.grade) << L"\",\n";
+        json << L"      \"values\": [";
+        for (size_t j = 0; j < enm.values.size(); ++j) {
+            if (j > 0) json << L", ";
+            json << L"{ \"name\": \"" << EscapeJson(enm.values[j].name)
+                 << L"\", \"value\": " << enm.values[j].value << L" }";
+        }
+        json << L"],\n";
+        json << L"      \"issues\": [";
+        for (size_t j = 0; j < enumLayout.issues.size(); ++j) {
+            if (j > 0) json << L", ";
+            json << L"{ \"code\": \"" << EscapeJson(enumLayout.issues[j].code)
+                 << L"\", \"detail\": \"" << EscapeJson(enumLayout.issues[j].detail) << L"\" }";
+        }
+        json << L"]\n";
+        json << L"    }";
+    }
+    json << L"\n  ]\n";
     json << L"}\n";
     return WriteUtf8File(filePath, json.str());
 }

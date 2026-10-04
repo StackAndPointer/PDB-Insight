@@ -304,6 +304,15 @@ if ($xmlDerived -notmatch '<Issues') {
 if ($xmlDerived -notmatch 'code="alignment_inferred"') {
     throw 'XML export must expose structured issue codes, not only a grade attribute.'
 }
+$xmlEnumStart = $xmlText.IndexOf('<Enum name="GoldenEnum"')
+if ($xmlEnumStart -lt 0) {
+    throw 'XML export must include GoldenEnum.'
+}
+$xmlEnumLength = [Math]::Min(1200, $xmlText.Length - $xmlEnumStart)
+$xmlEnum = $xmlText.Substring($xmlEnumStart, $xmlEnumLength)
+if ($xmlEnum -notmatch 'grade="exact"') {
+    throw 'XML enum export must carry the exact reconstruction grade.'
+}
 
 $derivedHeader = Get-Content -LiteralPath (Join-Path $exportRoot 'GoldenDerived.h') -Raw -Encoding UTF8
 Assert-Contains $derivedHeader 'int derived; // 0x8' 'GoldenDerived must preserve the derived-member offset'
@@ -587,6 +596,7 @@ Assert-Contains (Get-Content -LiteralPath $formatOutputs['csv'] -Raw -Encoding U
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['classes-csv'] -Raw -Encoding UTF8) 'GoldenNested' 'CLI classes-csv export must include structs'
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['xml'] -Raw -Encoding UTF8) 'grade="' 'CLI xml export must include reconstruction grades'
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['json'] -Raw -Encoding UTF8) '"schema": "pdb-insight.layout/2"' 'CLI json export must use the layout schema'
+Assert-Contains (Get-Content -LiteralPath $formatOutputs['json'] -Raw -Encoding UTF8) '"enums"' 'CLI json export must include enum entries'
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['enums'] -Raw -Encoding UTF8) 'enum GoldenEnum' 'CLI enums export must include explicit enum declarations'
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['idl'] -Raw -Encoding UTF8) 'struct GoldenDerived' 'CLI idl export must include struct declarations'
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['rust'] -Raw -Encoding UTF8) '#[repr(C)]' 'CLI rust export must include repr(C) structs'
