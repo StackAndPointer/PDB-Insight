@@ -277,6 +277,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam) 
 
     case WM_DESTROY:
         LoadingManager::Shutdown();
+        ShutdownListViewManager();
         DragDropManager::Cleanup();
         FontManager::Cleanup();
         PostQuitMessage(0);
