@@ -87,6 +87,17 @@
       ]
     },
     {
+      "name": "GoldenNestedAnonymous",
+      "kind": "struct",
+      "size": 12,
+      "members": [
+        { "name": "nestedInt", "type": "int", "offset": 0, "isUnionMember": true },
+        { "name": "nestedFloat", "type": "float", "offset": 0, "isUnionMember": true },
+        { "name": "nestedTail", "type": "int", "offset": 4 },
+        { "name": "trailing", "type": "int", "offset": 8 }
+      ]
+    },
+    {
       "name": "GoldenBitfield",
       "kind": "struct",
       "size": 4,

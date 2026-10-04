@@ -180,10 +180,14 @@ $expectedPath = Join-Path $repoRoot 'tests\golden\expected\layout.json'
 $expected = Get-Content -LiteralPath $expectedPath -Raw -Encoding UTF8 | ConvertFrom-Json
 $formatRunStamp = [DateTime]::UtcNow.Ticks
 
-foreach ($typeName in @('GoldenDerived','GoldenAnonymous','GoldenFlattenedUnionTail','GoldenBitfield','GoldenNested','GoldenWithVTable')) {
+foreach ($typeName in @('GoldenDerived','GoldenAnonymous','GoldenFlattenedUnionTail','GoldenNestedAnonymous','GoldenBitfield','GoldenNested','GoldenWithVTable')) {
     $headerPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot "$typeName-$formatRunStamp.h"))
     Invoke-PdbInsight @('--no-cache', '-e', 'header', '-c', $typeName, '-o', $headerPath, $fixturePdb) | Out-Null
-    Start-Sleep -Milliseconds 250
+    $headerDeadline = (Get-Date).AddSeconds(10)
+    while ((Get-Date) -lt $headerDeadline -and
+           -not (Test-Path -LiteralPath $headerPath -PathType Leaf)) {
+        Start-Sleep -Milliseconds 100
+    }
     if (-not (Test-Path -LiteralPath $headerPath -PathType Leaf)) {
         $matches = @(Get-ChildItem -Path $exportRoot -Recurse -Filter "$typeName.h" -ErrorAction SilentlyContinue)
         if ($matches.Count -eq 0) {
@@ -235,6 +239,12 @@ Assert-Contains $flattenedTailHeader 'void *asGameObject; // 0x8' 'GoldenFlatten
 Assert-Contains $flattenedTailHeader 'int asGridY; // 0x8' 'GoldenFlattenedUnionTail overlapping tail must keep the shared offset'
 Assert-NotContains $flattenedTailHeader '(reconstructed)' 'GoldenFlattenedUnionTail offsets must not be reconstructed'
 Assert-Contains $flattenedTailHeader 'union' 'GoldenFlattenedUnionTail must render its overlapping tail as a union'
+
+$nestedAnonymousHeader = Get-Content -LiteralPath (Join-Path $exportRoot "GoldenNestedAnonymous-$formatRunStamp.h") -Raw -Encoding UTF8
+Assert-Contains $nestedAnonymousHeader 'union' 'GoldenNestedAnonymous must preserve the nested anonymous union'
+Assert-Contains $nestedAnonymousHeader 'int nestedTail; // 0x4' 'GoldenNestedAnonymous must advance after the nested union'
+Assert-Contains $nestedAnonymousHeader 'int trailing; // 0x8' 'GoldenNestedAnonymous trailing member must stay at 0x8'
+Assert-NotContains $nestedAnonymousHeader '(reconstructed)' 'GoldenNestedAnonymous offsets come from the PDB and must not be reconstructed'
 
 $bitfieldHeader = Get-Content -LiteralPath (Join-Path $exportRoot "GoldenBitfield-$formatRunStamp.h") -Raw -Encoding UTF8
 if ($bitfieldHeader -notmatch ':\s*3' -or $bitfieldHeader -notmatch ':\s*5') {
@@ -851,10 +861,13 @@ foreach ($gradedFormat in @('idl','rust','csharp')) {
 # than emitting overlapping members as if they were sequential fields.
 $idlText = Get-Content -LiteralPath $formatOutputs['idl'] -Raw -Encoding UTF8
 Assert-Contains $idlText 'float asFloat; // offset 0' 'IDL export must keep shared anonymous-union offsets'
+Assert-Contains $idlText '// layout: size=12 members=4' 'IDL export must carry the shared layout model summary'
 $rustText = Get-Content -LiteralPath $formatOutputs['rust'] -Raw -Encoding UTF8
 Assert-Contains $rustText 'Flattened anonymous union' 'Rust export must flag overlapping anonymous-union fields'
+Assert-Contains $rustText '// layout: size=12 members=4' 'Rust export must carry the shared layout model summary'
 $csharpText = Get-Content -LiteralPath $formatOutputs['csharp'] -Raw -Encoding UTF8
 Assert-Contains $csharpText '[FieldOffset(0)] public float asFloat;' 'C# export must preserve overlapping FieldOffset for the anonymous union'
+Assert-Contains $csharpText '// layout: size=12 members=4' 'C# export must carry the shared layout model summary'
 
 # All-headers export must keep instantiated templates readable inside the
 # generated files. The on-disk file name is sanitized, but the declaration text

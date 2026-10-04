@@ -682,6 +682,8 @@ bool PDBExporter::ExportToIdl(const ModuleInfo& moduleInfo, const std::wstring& 
             const TypeLayoutModel layout = TypeLayoutModel::Build(type, &moduleInfo, expandBaseClasses, false);
             out << lang.GetString(L"comment_export_grade_prefix", L"// grade: ")
                 << TypeLayoutModel::GradeName(layout.grade) << L"\r\n";
+            out << L"// layout: size=" << type.size
+                << L" members=" << layout.members.size() << L"\r\n";
             out << keyword << L" " << identifier << L"\r\n{\r\n";
             ExportSettings idlSettings;
             for (const auto& member : layout.members) {
@@ -710,6 +712,8 @@ bool PDBExporter::ExportToRust(const ModuleInfo& moduleInfo, const std::wstring&
             const TypeLayoutModel layout = TypeLayoutModel::Build(type, &moduleInfo, expandBaseClasses, false);
             out << lang.GetString(L"comment_export_grade_prefix", L"// grade: ")
                 << TypeLayoutModel::GradeName(layout.grade) << L"\r\n";
+            out << L"// layout: size=" << type.size
+                << L" members=" << layout.members.size() << L"\r\n";
             out << L"#[repr(C)]\r\n";
             out << L"pub struct " << identifier << L" {\r\n";
             bool inUnionGroup = false;
@@ -758,6 +762,8 @@ bool PDBExporter::ExportToCSharp(const ModuleInfo& moduleInfo, const std::wstrin
             const TypeLayoutModel layout = TypeLayoutModel::Build(type, &moduleInfo, expandBaseClasses, false);
             out << lang.GetString(L"comment_export_grade_prefix", L"// grade: ")
                 << TypeLayoutModel::GradeName(layout.grade) << L"\r\n";
+            out << L"// layout: size=" << type.size
+                << L" members=" << layout.members.size() << L"\r\n";
             out << L"[StructLayout(LayoutKind.Explicit, Size = " << type.size << L")]\r\n";
             out << L"public struct " << identifier << L"\r\n{\r\n";
             for (const auto& member : layout.members) {

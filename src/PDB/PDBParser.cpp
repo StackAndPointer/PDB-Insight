@@ -1259,49 +1259,39 @@ void PDBParser::DetectFlattenedAnonymousUnionMembers(
 }
 void PDBParser::ReconstructMemberOffsetsIfNeeded(std::vector<MemberVariableInfo>& members,
                                                  bool ownerIsUnion) {
-    // Some PDBs report 0 for every non-static member of a class (for example
-    // the RenderItem layout produced by PlantsVsZombies.pdb). Detect both
-    // conflicts and the all-zero signature, then rebuild offsets in declaration
-    // order using the type's size and alignment.
-    bool hasLayoutConflict = false;
-    bool allZeroOffsets = true;
-    size_t instanceMemberCount = 0;
-    LONG nextOffset = -1;
-    for (size_t index = 0; index < members.size(); ++index) {
-        MemberVariableInfo& member = members[index];
-        if (member.isStatic || member.offset < 0) continue;
-        ++instanceMemberCount;
-        if (member.offset != 0) allZeroOffsets = false;
-        if (nextOffset >= 0 && member.offset < nextOffset) {
-            hasLayoutConflict = true;
-        }
-        if (member.typeSizeKnown && member.typeSize > 0) {
-            const ULONGLONG end = static_cast<ULONGLONG>(member.offset) + member.typeSize;
-            nextOffset = end <= static_cast<ULONGLONG>(LONG_MAX)
-                ? static_cast<LONG>(end) : -1;
-        } else {
-            nextOffset = -1;
-        }
-    }
-
-    // Repeated offsets are the norm for union members, including the members
-    // an anonymous union contributes to its enclosing class. Treating those as
-    // a layout conflict invents offsets that do not exist in the PDB.
+    // Some PDBs report 0 for every non-static member of a class. Other broken
+    // layouts report 0 for a leading run of ordinary members before real
+    // offsets appear.
+    // Repeated offsets are also the norm for flattened anonymous unions, so
+    // only rebuild the unambiguous all-zero prefix and stop before any member
+    // that already has a real offset or belongs to a detected union group.
     if (ownerIsUnion) {
         return;
     }
-    // Repeated offsets inside a non-union record identify a flattened
-    // anonymous union. Reconstructing them in declaration order would invent
-    // offsets the PDB never contained.
-    for (const auto& member : members) {
-        if (member.isUnionMember) return;
+
+    size_t zeroPrefixEnd = 0;
+    while (zeroPrefixEnd < members.size()) {
+        const MemberVariableInfo& member = members[zeroPrefixEnd];
+        if (member.isStatic || member.offset < 0) break;
+        if (member.isUnionMember) break;
+        if (member.offset != 0 || !member.typeSizeKnown || member.typeSize == 0) {
+            break;
+        }
+        ++zeroPrefixEnd;
     }
-    if (!hasLayoutConflict && !(instanceMemberCount > 1 && allZeroOffsets)) {
+    if (zeroPrefixEnd < 2) {
         return;
     }
 
+    // If the zero run is the entire record, it is the classic all-zero PDB
+    // signature and can still be rebuilt. If real offsets follow, only rebuild
+    // the broken prefix and leave the rest of the PDB layout untouched.
+    bool rebuildWholeRecord = zeroPrefixEnd == members.size();
+
     LONG runningOffset = 0;
-    for (auto& member : members) {
+    for (size_t index = 0; index < (rebuildWholeRecord ? members.size() : zeroPrefixEnd);
+         ++index) {
+        MemberVariableInfo& member = members[index];
         if (member.isStatic || member.offset < 0) continue;
 
         if (!member.typeSizeKnown || member.typeSize == 0) {
