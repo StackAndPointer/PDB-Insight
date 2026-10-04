@@ -54,7 +54,9 @@ std::wstring ExportEnhancer::GenerateIDACompatibleHeader(const ModuleInfo& modul
     
     ss << T(L"comment_enums", L"// Enums") << L"\r\n";
     for (const auto& enm : moduleInfo.enums) {
-        ss << PDBHeaderGenerator::GenerateEnumDeclaration(enm, NUMBER_HEX);
+        ExportSettings enumSettings;
+        enumSettings.flattenNamespaces = options.flattenNamespaces;
+        ss << PDBHeaderGenerator::GenerateEnumDeclaration(enm, enumSettings, NUMBER_HEX);
         ss << L"\r\n";
     }
     

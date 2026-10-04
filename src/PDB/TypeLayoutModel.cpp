@@ -57,6 +57,12 @@ void AddIssue(std::vector<TypeLayoutIssue>& issues,
 
 void InspectTypeRef(const TypeRef& type, const ModuleInfo* module,
                     std::vector<TypeLayoutIssue>& issues) {
+    if (type.isUnresolved) {
+        // The renderer will emit a /* template-param */ placeholder for this
+        // position. Any declaration containing it cannot be treated as exact.
+        AddIssue(issues, L"unresolved_type", type.name);
+        return;
+    }
     switch (type.kind) {
     case TypeRefKind::Named:
         if (ContainsTemplateSyntax(type.name)) {
@@ -90,23 +96,35 @@ void InspectTypeRef(const TypeRef& type, const ModuleInfo* module,
 void ClassifyGrade(std::vector<TypeLayoutIssue>& issues,
                    ReconstructionGrade* grade) {
     if (!grade) return;
+    // A declaration that contains an unresolved type identity can never be
+    // classified as merely partial, regardless of issue order. Track the
+    // strongest signal explicitly so an unresolved member is not overwritten
+    // by a later template-instance issue.
+    bool unresolved = false;
+    bool partial = false;
+    bool layoutOnly = false;
     for (const auto& issue : issues) {
         if (issue.code == L"external_type" || issue.code == L"external_base" ||
-            issue.code == L"anonymous_type") {
-            *grade = ReconstructionGrade::Unresolved;
-            return;
+            issue.code == L"anonymous_type" ||
+            issue.code == L"unresolved_type") {
+            unresolved = true;
         }
         if (issue.code == L"template_instance") {
-            *grade = ReconstructionGrade::Partial;
+            partial = true;
         } else if (issue.code == L"offset_unknown" ||
                    issue.code == L"offset_reconstructed" ||
                    issue.code == L"virtual_base" ||
                    issue.code == L"bitfield" ||
                    issue.code == L"vtable_slot") {
-            if (*grade == ReconstructionGrade::Exact) {
-                *grade = ReconstructionGrade::LayoutOnly;
-            }
+            layoutOnly = true;
         }
+    }
+    if (unresolved) {
+        *grade = ReconstructionGrade::Unresolved;
+    } else if (partial) {
+        *grade = ReconstructionGrade::Partial;
+    } else if (layoutOnly) {
+        *grade = ReconstructionGrade::LayoutOnly;
     }
 }
 
@@ -252,6 +270,7 @@ TypeLayoutModel TypeLayoutModel::Build(const ClassInfo& type,
             layout.isStatic = member.isStatic;
             layout.isBitfield = member.isBitfield;
             layout.isAnonymous = member.isAnonymous;
+            layout.isUnionMember = member.isUnionMember;
             layout.fromBaseClass = fromBase || member.fromBaseClass;
             layout.fromExpandedBase = fromBase;
             layout.baseClassName = fromBase ? baseName : member.baseClassName;

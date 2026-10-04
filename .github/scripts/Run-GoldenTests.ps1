@@ -48,6 +48,7 @@ function Assert-NotContains {
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $fixtureSource = Join-Path $repoRoot 'tests\golden\fixtures\golden_types.cpp'
+$fixtureV2Source = Join-Path $repoRoot 'tests\golden\fixtures\golden_types_v2.cpp'
 $syntaxFixtureSource = Join-Path $repoRoot 'tests\golden\fixtures\syntax_contract.cpp'
 $artifactRoot = Join-Path $repoRoot ".tmp-build\golden\$Configuration"
 $exportRoot = Join-Path $artifactRoot 'exports'
@@ -55,7 +56,11 @@ New-Item -ItemType Directory -Path $artifactRoot -Force | Out-Null
 New-Item -ItemType Directory -Path $exportRoot -Force | Out-Null
 
 $fixtureDll = Join-Path $artifactRoot 'golden_types.dll'
+$fixtureV2Dll = Join-Path $artifactRoot 'golden_types_v2.dll'
 $syntaxFixtureDll = Join-Path $artifactRoot 'syntax_contract.dll'
+$fixtureCache = Join-Path $artifactRoot 'golden_types.pdb.pdbcache'
+$fixtureV2Cache = Join-Path $artifactRoot 'golden_types_v2.pdb.pdbcache'
+$syntaxFixtureCache = Join-Path $artifactRoot 'syntax_contract.pdb.pdbcache'
 
 # Use a hermetic configuration so the suite does not depend on whatever
 # config.ini the developer's x64\Release directory happens to contain.
@@ -67,7 +72,7 @@ if (Test-Path -LiteralPath $configPath) {
 $configLines = @(
     'language=en-US'
     'numberMode=0'
-    'expandBaseClasses=0'
+    'expandBaseClasses=1'
     'exportFlattenNamespaces=0'
     'exportExpandAnonymousAggregates=1'
     'exportRemoveVoidParams=1'
@@ -82,11 +87,19 @@ $staleArtifacts = @(
     (Join-Path $artifactRoot 'golden_types.lib'),
     (Join-Path $artifactRoot 'golden_types.obj'),
     (Join-Path $artifactRoot 'golden_types.pdb'),
+    $fixtureCache,
+    (Join-Path $artifactRoot 'golden_types_v2.dll'),
+    (Join-Path $artifactRoot 'golden_types_v2.exp'),
+    (Join-Path $artifactRoot 'golden_types_v2.lib'),
+    (Join-Path $artifactRoot 'golden_types_v2.obj'),
+    (Join-Path $artifactRoot 'golden_types_v2.pdb'),
+    $fixtureV2Cache,
     (Join-Path $artifactRoot 'syntax_contract.dll'),
     (Join-Path $artifactRoot 'syntax_contract.exp'),
     (Join-Path $artifactRoot 'syntax_contract.lib'),
     (Join-Path $artifactRoot 'syntax_contract.obj'),
-    (Join-Path $artifactRoot 'syntax_contract.pdb')
+    (Join-Path $artifactRoot 'syntax_contract.pdb'),
+    $syntaxFixtureCache
 )
 foreach ($staleArtifact in $staleArtifacts) {
     if (Test-Path -LiteralPath $staleArtifact) {
@@ -117,6 +130,16 @@ if ($LASTEXITCODE -ne 0) {
 $fixturePdb = Join-Path $artifactRoot 'golden_types.pdb'
 if (-not (Test-Path $fixturePdb)) {
     throw "Golden fixture PDB was not produced: $fixturePdb"
+}
+
+$v2BuildCommand = "call `"$vcvars`" >nul && cl.exe /nologo /std:c++17 /EHsc /LD /Zi /FS /Fd`"$artifactRoot\golden_types_v2.pdb`" /Fo`"$artifactRoot\\`" `"$fixtureV2Source`" /link /OUT:`"$fixtureV2Dll`" /DEBUG"
+cmd.exe /d /s /c $v2BuildCommand
+if ($LASTEXITCODE -ne 0) {
+    throw "Failed to build golden v2 fixture (exit code $LASTEXITCODE)."
+}
+$fixtureV2Pdb = Join-Path $artifactRoot 'golden_types_v2.pdb'
+if (-not (Test-Path $fixtureV2Pdb)) {
+    throw "Golden v2 fixture PDB was not produced: $fixtureV2Pdb"
 }
 
 $syntaxBuildCommand = "call `"$vcvars`" >nul && cl.exe /nologo /std:c++17 /EHsc /LD /Zi /FS /Fd`"$artifactRoot\syntax_contract.pdb`" /Fo`"$artifactRoot\\`" `"$syntaxFixtureSource`" /link /OUT:`"$syntaxFixtureDll`" /DEBUG"
@@ -158,7 +181,7 @@ $expected = Get-Content -LiteralPath $expectedPath -Raw -Encoding UTF8 | Convert
 
 foreach ($typeName in @('GoldenDerived','GoldenAnonymous','GoldenBitfield','GoldenNested','GoldenWithVTable')) {
     $headerPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot "$typeName.h"))
-    Invoke-PdbInsight @('-e', 'header', '-c', $typeName, '-o', $headerPath, $fixturePdb) | Out-Null
+    Invoke-PdbInsight @('--no-cache', '-e', 'header', '-c', $typeName, '-o', $headerPath, $fixturePdb) | Out-Null
     Start-Sleep -Milliseconds 250
     if (-not (Test-Path -LiteralPath $headerPath -PathType Leaf)) {
         $matches = @(Get-ChildItem -Path $exportRoot -Recurse -Filter "$typeName.h" -ErrorAction SilentlyContinue)
@@ -198,9 +221,11 @@ foreach ($typeName in @('GoldenDerived','GoldenAnonymous','GoldenBitfield','Gold
 }
 
 $anonymousHeader = Get-Content -LiteralPath (Join-Path $exportRoot 'GoldenAnonymous.h') -Raw -Encoding UTF8
-Assert-NotContains $anonymousHeader 'nestedY; // 0x8' 'GoldenAnonymous must not reuse a stale offset for anonymous members'
-if ($anonymousHeader -notmatch '\(reconstructed\)|\(重建偏移\)') { throw 'GoldenAnonymous must mark reconstructed anonymous member offsets' }
-Assert-Contains $anonymousHeader 'float asFloat; // 0x4' 'GoldenAnonymous must reconstruct the anonymous union member offset'
+Assert-Contains $anonymousHeader 'float asFloat; // 0x0' 'GoldenAnonymous must keep the union member at its true shared offset'
+Assert-Contains $anonymousHeader 'int nestedX; // 0x4' 'GoldenAnonymous nested struct must follow the union'
+Assert-Contains $anonymousHeader 'int nestedY; // 0x8' 'GoldenAnonymous nested struct must advance normally'
+Assert-NotContains $anonymousHeader '(reconstructed)' 'GoldenAnonymous offsets come from the PDB and must not be reconstructed'
+Assert-Contains $anonymousHeader 'union' 'GoldenAnonymous flattened union group must be rendered as a union'
 
 $bitfieldHeader = Get-Content -LiteralPath (Join-Path $exportRoot 'GoldenBitfield.h') -Raw -Encoding UTF8
 if ($bitfieldHeader -notmatch ':\s*3' -or $bitfieldHeader -notmatch ':\s*5') {
@@ -211,7 +236,7 @@ if ($bitfieldHeader -notmatch ':\s*3' -or $bitfieldHeader -notmatch ':\s*5') {
 # forces the enum into the PDB by using it as a pointer parameter; otherwise the
 # linker can omit an otherwise unreferenced enum type.
 $enumsHeaderPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot 'enums.h'))
-Invoke-PdbInsight @('-q', '-e', 'enums', '-o', $enumsHeaderPath, $fixturePdb) | Out-Null
+Invoke-PdbInsight @('-q', '--no-cache', '-e', 'enums', '-o', $enumsHeaderPath, $fixturePdb) | Out-Null
 $enumsDeadline = (Get-Date).AddSeconds(30)
 while ((Get-Date) -lt $enumsDeadline) {
     if (Test-Path -LiteralPath $enumsHeaderPath -PathType Leaf) {
@@ -233,7 +258,7 @@ Assert-Contains $enumsHeader 'GoldenEnum_Zero = 0x0' 'Enum export must preserve 
 # CSV and XML are consumed by external tools; they must carry the same grade
 # information as the header and JSON surfaces.
 $classesCsvPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot 'classes.csv'))
-Invoke-PdbInsight @('-q', '-e', 'classes-csv', '-o', $classesCsvPath, $fixturePdb) | Out-Null
+Invoke-PdbInsight @('-q', '--no-cache', '-e', 'classes-csv', '-o', $classesCsvPath, $fixturePdb) | Out-Null
 $csvDeadline = (Get-Date).AddSeconds(30)
 while ((Get-Date) -lt $csvDeadline) {
     if (Test-Path -LiteralPath $classesCsvPath -PathType Leaf) {
@@ -248,14 +273,17 @@ if (-not (Test-Path -LiteralPath $classesCsvPath -PathType Leaf)) {
 $classesCsv = Get-Content -LiteralPath $classesCsvPath -Raw -Encoding UTF8
 Assert-Contains $classesCsv 'Class Name,Grade,Issues,Member Name' 'CSV export must include grade and issue columns'
 Assert-Contains $classesCsv 'GoldenDerived' 'CSV export must include GoldenDerived in the class list'
+Assert-Contains $classesCsv 'GoldenNested' 'Classes CSV export must include structs in the same inventory file'
 
 $xmlPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot 'export.xml'))
-Invoke-PdbInsight @('-q', '-e', 'xml', '-o', $xmlPath, $fixturePdb) | Out-Null
+Invoke-PdbInsight @('-q', '--no-cache', '-e', 'xml', '-o', $xmlPath, $fixturePdb) | Out-Null
 $xmlDeadline = (Get-Date).AddSeconds(30)
+$lastXmlLength = -1
 while ((Get-Date) -lt $xmlDeadline) {
     if (Test-Path -LiteralPath $xmlPath -PathType Leaf) {
         $xmlText = Get-Content -LiteralPath $xmlPath -Raw -Encoding UTF8
-        if ($xmlText -match 'GoldenDerived') { break }
+        if ($xmlText -match 'GoldenDerived' -and $xmlText.Length -eq $lastXmlLength) { break }
+        $lastXmlLength = $xmlText.Length
     }
     Start-Sleep -Milliseconds 150
 }
@@ -264,7 +292,28 @@ if (-not (Test-Path -LiteralPath $xmlPath -PathType Leaf)) {
 }
 $xmlText = Get-Content -LiteralPath $xmlPath -Raw -Encoding UTF8
 if ($xmlText -notmatch 'grade="(exact|partial|layout-only|unresolved)"') {
-    throw 'XML export must attach a reconstruction grade to each type record.' 
+    throw 'XML export must attach a reconstruction grade to each type record.'
+}
+$xmlDerivedOffset = $xmlText.IndexOf('name="GoldenDerived"')
+if ($xmlDerivedOffset -lt 0) {
+    throw 'XML export must include GoldenDerived for structured issue checks.'
+}
+$xmlDerivedLength = [Math]::Min(1800, $xmlText.Length - $xmlDerivedOffset)
+$xmlDerived = $xmlText.Substring($xmlDerivedOffset, $xmlDerivedLength)
+if ($xmlDerived -notmatch '<Issues') {
+    throw 'XML export must carry reconstruction issues for GoldenDerived.'
+}
+if ($xmlDerived -notmatch 'code="alignment_inferred"') {
+    throw 'XML export must expose structured issue codes, not only a grade attribute.'
+}
+$xmlEnumStart = $xmlText.IndexOf('<Enum name="GoldenEnum"')
+if ($xmlEnumStart -lt 0) {
+    throw 'XML export must include GoldenEnum.'
+}
+$xmlEnumLength = [Math]::Min(1200, $xmlText.Length - $xmlEnumStart)
+$xmlEnum = $xmlText.Substring($xmlEnumStart, $xmlEnumLength)
+if ($xmlEnum -notmatch 'grade="exact"') {
+    throw 'XML enum export must carry the exact reconstruction grade.'
 }
 
 $derivedHeader = Get-Content -LiteralPath (Join-Path $exportRoot 'GoldenDerived.h') -Raw -Encoding UTF8
@@ -282,7 +331,7 @@ $layoutJsonPath = Join-Path $exportRoot 'layout.json'
 $layout = $null
 for ($exportAttempt = 0; $exportAttempt -lt 3 -and -not $layout; ++$exportAttempt) {
     if (Test-Path -LiteralPath $layoutJsonPath) { Remove-Item -LiteralPath $layoutJsonPath -Force }
-    Invoke-PdbInsight @('-q', '-e', 'json', '-o', $layoutJsonPath, $fixturePdb) | Out-Null
+    Invoke-PdbInsight @('-q', '--no-cache', '-e', 'json', '-o', $layoutJsonPath, $fixturePdb) | Out-Null
     $deadline = (Get-Date).AddSeconds(20)
     while ((Get-Date) -lt $deadline) {
         try {
@@ -322,6 +371,33 @@ if ($derivedLayout.bases[1].name -ne 'GoldenBaseB' -or $derivedLayout.bases[1].o
     throw 'GoldenDerived second base must be GoldenBaseB at offset 4.'
 }
 
+$anonymousLayout = $typesByName['GoldenAnonymous']
+if (-not $anonymousLayout) { throw 'JSON layout is missing GoldenAnonymous.' }
+if ($anonymousLayout.grade -ne 'exact') {
+    throw "GoldenAnonymous grade was '$($anonymousLayout.grade)', expected 'exact'."
+}
+$anonymousOffsets = @{}
+$anonymousUnionFlags = @{}
+foreach ($member in @($anonymousLayout.members)) {
+    $anonymousOffsets[[string]$member.name] = $member.offset
+    $anonymousUnionFlags[[string]$member.name] = [bool]$member.isUnionMember
+}
+foreach ($pair in @{ asInt = 0; asFloat = 0; nestedX = 4; nestedY = 8 }.GetEnumerator()) {
+    if (-not $anonymousOffsets.ContainsKey($pair.Key) -or $anonymousOffsets[$pair.Key] -ne $pair.Value) {
+        throw "GoldenAnonymous member '$($pair.Key)' must sit at offset $($pair.Value)."
+    }
+}
+foreach ($memberName in @('asInt', 'asFloat')) {
+    if (-not $anonymousUnionFlags[$memberName]) {
+        throw "GoldenAnonymous member '$memberName' must be marked as a flattened union member."
+    }
+}
+foreach ($memberName in @('nestedX', 'nestedY')) {
+    if ($anonymousUnionFlags[$memberName]) {
+        throw "GoldenAnonymous member '$memberName' must not be marked as a union member."
+    }
+}
+
 $bitfieldLayout = $typesByName['GoldenBitfield']
 if (-not $bitfieldLayout) { throw 'JSON layout is missing GoldenBitfield.' }
 $bitfieldMembers = @{}
@@ -334,6 +410,43 @@ if ($bitfieldMembers['high'].bitSize -ne 5 -or $bitfieldMembers['high'].bitPosit
 }
 if ($bitfieldMembers['rest'].bitSize -ne 24 -or $bitfieldMembers['rest'].bitPosition -ne 8) {
     throw 'GoldenBitfield rest must be bit 8 width 24.'
+}
+
+$nestedLayout = $typesByName['GoldenNested']
+if (-not $nestedLayout) { throw 'JSON layout is missing GoldenNested.' }
+$nestedMembers = @{}
+foreach ($member in @($nestedLayout.members)) { $nestedMembers[$member.name] = $member }
+if ($nestedMembers['inner'].type -ne 'GoldenNested::Inner' -or $nestedMembers['inner'].offset -ne 0) {
+    throw 'GoldenNested inner must preserve its nested type spelling and offset 0.'
+}
+if ($nestedMembers['pointer'].type -ne 'GoldenNested::Inner *' -or $nestedMembers['pointer'].offset -ne 8) {
+    throw 'GoldenNested pointer must preserve its nested type spelling and offset 8.'
+}
+
+$virtualBaseLayout = $typesByName['GoldenVirtualBase']
+if (-not $virtualBaseLayout) { throw 'JSON layout is missing GoldenVirtualBase.' }
+if ($virtualBaseLayout.size -ne 8) {
+    throw "GoldenVirtualBase size was $($virtualBaseLayout.size), expected 8."
+}
+$expectedVirtualSlots = @{ '~GoldenVirtualBase' = 0; value = 1; __vecDelDtor = 2 }
+$virtualSlotMap = @{}
+foreach ($function in @($virtualBaseLayout.virtualFunctions)) {
+    $virtualSlotMap[[string]$function.name] = $function.vtableIndex
+}
+foreach ($entry in $expectedVirtualSlots.GetEnumerator()) {
+    if (-not $virtualSlotMap.ContainsKey($entry.Key) -or
+        $virtualSlotMap[$entry.Key] -ne $entry.Value) {
+        throw "GoldenVirtualBase virtual function '$($entry.Key)' must be at vtable slot $($entry.Value)."
+    }
+}
+
+$withVTableLayout = $typesByName['GoldenWithVTable']
+if (-not $withVTableLayout) { throw 'JSON layout is missing GoldenWithVTable.' }
+if ($withVTableLayout.grade -ne 'layout-only') {
+    throw "GoldenWithVTable grade was '$($withVTableLayout.grade)', expected 'layout-only'."
+}
+if ($withVTableLayout.bases[0].name -ne 'GoldenVirtualBase' -or $withVTableLayout.bases[0].offset -ne 0) {
+    throw 'GoldenWithVTable must preserve GoldenVirtualBase at offset 0.'
 }
 
 $vtableLayout = $typesByName['GoldenWithVTable']
@@ -350,7 +463,7 @@ Assert-Contains $derivedHeader 'int derived; // 0x8' 'GoldenDerived must preserv
 # Instantiated templates must survive with a readable specialization name and a
 # partial grade instead of a flattened synthetic identifier.
 $templateHeaderPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot 'GoldenTemplate.h'))
-Invoke-PdbInsight @('-e', 'header', '-c', 'GoldenTemplate<int>', '-o', $templateHeaderPath, $fixturePdb) | Out-Null
+Invoke-PdbInsight @('--no-cache', '-e', 'header', '-c', 'GoldenTemplate<int>', '-o', $templateHeaderPath, $fixturePdb) | Out-Null
 Start-Sleep -Milliseconds 250
 if (-not (Test-Path -LiteralPath $templateHeaderPath -PathType Leaf)) {
     throw "Template header export failed: $templateHeaderPath"
@@ -363,15 +476,55 @@ if ($templateHeader -notmatch 'partial') {
 if ($templateHeader -match 'GoldenTemplate_int_') {
     throw 'Instantiated template header must not flatten to a synthetic identifier.'
 }
+if ($templateHeader -notmatch 'source-level template parameters') {
+    throw 'Partial template headers must explain how template information is represented.'
+}
 
 $usesTemplateLayout = $typesByName['GoldenUsesTemplate']
 if (-not $usesTemplateLayout) { throw 'JSON layout is missing GoldenUsesTemplate.' }
 if ($usesTemplateLayout.grade -ne 'partial') {
     throw "GoldenUsesTemplate grade was '$($usesTemplateLayout.grade)', expected 'partial'."
 }
+
+# A type that combines a template instantiation with an external pointer target
+# must stay partial: the instantiation is readable, but the target UDT is not
+# defined here. This guards against either over-claiming exact or collapsing to
+# layout-only.
+$mixedLayout = $typesByName['GoldenTemplateWithExternal']
+if (-not $mixedLayout) { throw 'JSON layout is missing GoldenTemplateWithExternal.' }
+if ($mixedLayout.grade -ne 'partial') {
+    throw "GoldenTemplateWithExternal grade was '$($mixedLayout.grade)', expected 'partial'."
+}
+$mixedHeaderPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot 'GoldenTemplateWithExternal.h'))
+Invoke-PdbInsight @('--no-cache', '-e', 'header', '-c', 'GoldenTemplateWithExternal', '-o', $mixedHeaderPath, $fixturePdb) | Out-Null
+$mixedDeadline = (Get-Date).AddSeconds(20)
+while ((Get-Date) -lt $mixedDeadline) {
+    if (Test-Path -LiteralPath $mixedHeaderPath -PathType Leaf) { break }
+    Start-Sleep -Milliseconds 150
+}
+if (-not (Test-Path -LiteralPath $mixedHeaderPath -PathType Leaf)) {
+    throw "Mixed template/external header export failed: $mixedHeaderPath"
+}
+$mixedHeader = Get-Content -LiteralPath $mixedHeaderPath -Raw -Encoding UTF8
+Assert-Contains $mixedHeader 'struct GoldenTemplateWithExternal' 'Mixed type must keep its readable name'
+Assert-Contains $mixedHeader 'GoldenTemplate<int>' 'Mixed type must keep the readable template instantiation'
+if ($mixedHeader -notmatch 'partial') {
+    throw 'A type with a readable template instantiation and an external pointer target must be graded partial.'
+}
+
+# Grade precedence: a type carrying any unresolved/external issue must never be
+# downgraded to partial, regardless of issue order or additional template data.
+foreach ($type in @($layout.types)) {
+    $codes = @($type.issues | ForEach-Object { $_.code })
+    $hasUnresolved = $codes -contains 'unresolved_type' -or $codes -contains 'external_type' -or $codes -contains 'anonymous_type' -or $codes -contains 'external_base'
+    if ($hasUnresolved -and $type.grade -ne 'unresolved') {
+        throw "Type '$($type.name)' has unresolved issues but was graded '$($type.grade)'."
+    }
+}
+
 $templatePath = Join-Path $repoRoot 'tests\golden\templates\inventory.tpl'
 $templateOutput = Join-Path $exportRoot 'template-inventory.txt'
-Invoke-PdbInsight @('-e', 'template', '--template', $templatePath, '-o', $templateOutput, $fixturePdb) | Out-Null
+Invoke-PdbInsight @('--no-cache', '-e', 'template', '--template', $templatePath, '-o', $templateOutput, $fixturePdb) | Out-Null
 Start-Sleep -Milliseconds 250
 if (-not (Test-Path -LiteralPath $templateOutput -PathType Leaf)) {
     throw "Template export failed: $templateOutput"
@@ -400,6 +553,59 @@ if ($layout.typesByName.GoldenDerived.grade -ne 'exact') {
     throw 'typesByName must preserve the GoldenDerived grade.'
 }
 
+# ABI diff must be part of the reconstruction contract, not a manual-only
+# feature. The v2 fixture adds one type and otherwise mirrors the baseline.
+$abiDiffPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot 'abi-diff.json'))
+if (Test-Path -LiteralPath $abiDiffPath) { Remove-Item -LiteralPath $abiDiffPath -Force }
+Invoke-PdbInsight @('-q', '--no-cache', '--diff', $fixturePdb, '--diff-output', $abiDiffPath, $fixtureV2Pdb) | Out-Null
+$abiDeadline = (Get-Date).AddSeconds(30)
+while ((Get-Date) -lt $abiDeadline) {
+    if (Test-Path -LiteralPath $abiDiffPath -PathType Leaf) {
+        $abiText = Get-Content -LiteralPath $abiDiffPath -Raw -Encoding UTF8
+        if ($abiText -match 'GoldenAdded') { break }
+    }
+    Start-Sleep -Milliseconds 150
+}
+if (-not (Test-Path -LiteralPath $abiDiffPath -PathType Leaf)) {
+    throw "ABI diff export failed: $abiDiffPath"
+}
+$abiDiff = Get-Content -LiteralPath $abiDiffPath -Raw -Encoding UTF8 | ConvertFrom-Json
+if ($abiDiff.schema -ne 'pdb-insight.abi-diff/1') {
+    throw "Unexpected ABI diff schema: $($abiDiff.schema)"
+}
+$added = @($abiDiff.changes | Where-Object { $_.kind -eq 'type-added' -and $_.type -eq 'GoldenAdded' })
+if ($added.Count -ne 1) {
+    throw 'ABI diff must report GoldenAdded as a type addition.'
+}
+if ($added[0].breaking -ne $false) {
+    throw 'Adding a type must not be marked as an ABI-breaking change.'
+}
+# Member- and vtable-level changes must always name the affected symbol; only
+# whole-type additions/removals legitimately have no member detail.
+$memberChangeKinds = @('member-added','member-removed','member-offset-changed','member-size-changed','member-type-changed','virtual-function-added','virtual-function-removed','virtual-function-index-changed')
+$emptyDetail = @($abiDiff.changes | Where-Object {
+    $memberChangeKinds -contains $_.kind -and [string]::IsNullOrWhiteSpace([string]$_.detail)
+})
+if ($emptyDetail.Count -ne 0) {
+    throw "ABI diff must not report member changes with an empty detail; found $($emptyDetail.Count)."
+}
+$derivedSize = @($abiDiff.changes | Where-Object { $_.kind -eq 'type-size-changed' -and $_.type -eq 'GoldenDerived' })
+if ($derivedSize.Count -ne 1 -or $derivedSize[0].before -ne '0xc' -or $derivedSize[0].after -ne '0x10') {
+    throw 'ABI diff must report the GoldenDerived size change from 0xc to 0x10.'
+}
+$derivedMemberType = @($abiDiff.changes | Where-Object { $_.kind -eq 'member-type-changed' -and $_.type -eq 'GoldenDerived' -and $_.detail -eq 'derived' })
+if ($derivedMemberType.Count -ne 1 -or $derivedMemberType[0].after -ne 'long long') {
+    throw 'ABI diff must report the GoldenDerived member type change to long long.'
+}
+$vtableAdded = @($abiDiff.changes | Where-Object { $_.kind -eq 'virtual-function-added' -and $_.type -eq 'GoldenWithVTable' -and $_.detail -eq 'extraSlot' })
+if ($vtableAdded.Count -ne 1) {
+    throw 'ABI diff must report the added GoldenWithVTable virtual function.'
+}
+$bitfieldAdded = @($abiDiff.changes | Where-Object { $_.kind -eq 'member-added' -and $_.type -eq 'GoldenBitfield' -and $_.detail -eq 'extra' })
+if ($bitfieldAdded.Count -ne 1) {
+    throw 'ABI diff must report the added GoldenBitfield member.'
+}
+
 # Cross-surface consistency: the exported header text and the JSON layout model
 # must describe the same type. This guards against the layout model and the
 # RichEdit/header rendering path drifting apart.
@@ -424,6 +630,42 @@ function Assert-HeaderMatchesLayout {
     }
 }
 
+# Pure-C (IDA-compatible) flattening is selected by configuration, so flip
+# the hermetic config for this one export and restore it afterwards.
+$idaConfigLines = Get-Content -LiteralPath $configPath -Encoding UTF8
+$idaConfigLines = $idaConfigLines -replace '^exportIDACompatible=0$', 'exportIDACompatible=1'
+Set-Content -LiteralPath $configPath -Value $idaConfigLines -Encoding UTF8
+$pureCHeaderPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot 'GoldenDerived_ida.h'))
+Invoke-PdbInsight @('-q', '--no-cache', '-e', 'header', '-c', 'GoldenDerived', '-o', $pureCHeaderPath, $fixturePdb) | Out-Null
+Start-Sleep -Milliseconds 250
+if (-not (Test-Path -LiteralPath $pureCHeaderPath -PathType Leaf)) {
+    throw "Pure-C header export failed: $pureCHeaderPath"
+}
+$pureCText = Get-Content -LiteralPath $pureCHeaderPath -Raw -Encoding UTF8
+Assert-Contains $pureCText 'struct GoldenDerived' 'Pure-C header must declare the struct'
+Assert-Contains $pureCText 'baseA' 'Pure-C header must flatten base-class members'
+Assert-Contains $pureCText 'baseB' 'Pure-C header must flatten all non-virtual bases'
+Assert-Contains $pureCText 'derived' 'Pure-C header must keep derived members'
+if ($pureCText -notmatch 'int baseA; // 0x0') {
+    throw 'Pure-C header must preserve flattened base member offsets.'
+}
+if ($pureCText -notmatch 'int derived; // 0x8') {
+    throw 'Pure-C header must preserve derived member offsets.'
+}
+$pureCAnonymousPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot 'GoldenAnonymous_ida.h'))
+Invoke-PdbInsight @('-q', '--no-cache', '-e', 'header', '-c', 'GoldenAnonymous', '-o', $pureCAnonymousPath, $fixturePdb) | Out-Null
+Start-Sleep -Milliseconds 250
+if (-not (Test-Path -LiteralPath $pureCAnonymousPath -PathType Leaf)) {
+    throw "Pure-C anonymous header export failed: $pureCAnonymousPath"
+}
+$pureCAnonymousText = Get-Content -LiteralPath $pureCAnonymousPath -Raw -Encoding UTF8
+Assert-Contains $pureCAnonymousText 'union' 'Pure-C header must restore the flattened anonymous union'
+Assert-Contains $pureCAnonymousText 'float asFloat; // 0x0' 'Pure-C header must preserve shared anonymous-union offsets'
+Assert-NotContains $pureCAnonymousText 'float asFloat; // 0x4' 'Pure-C header must not rebuild sequential anonymous-union offsets'
+
+$idaConfigLines = $idaConfigLines -replace '^exportIDACompatible=1$', 'exportIDACompatible=0'
+Set-Content -LiteralPath $configPath -Value $idaConfigLines -Encoding UTF8
+
 foreach ($consistencyType in @('GoldenDerived','GoldenNested')) {
     $consistencyLayout = $typesByName[$consistencyType]
     if (-not $consistencyLayout) { throw "JSON layout is missing $consistencyType for consistency checks." }
@@ -433,12 +675,100 @@ foreach ($consistencyType in @('GoldenDerived','GoldenNested')) {
     }
     Assert-HeaderMatchesLayout -TypeName $consistencyType -HeaderPath $consistencyHeader -Layout $consistencyLayout
 }
+$cacheRoundTripPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot 'GoldenAnonymous_cache.h'))
+Invoke-PdbInsight @('-q', '--no-cache', '-e', 'header', '-c', 'GoldenAnonymous', '-o', (Join-Path $exportRoot 'GoldenAnonymous_cache_warm.h'), $fixturePdb) | Out-Null
+Invoke-PdbInsight @('-q', '-e', 'header', '-c', 'GoldenAnonymous', '-o', $cacheRoundTripPath, $fixturePdb) | Out-Null
+$cacheDeadline = (Get-Date).AddSeconds(30)
+while ((Get-Date) -lt $cacheDeadline) {
+    if (Test-Path -LiteralPath $cacheRoundTripPath -PathType Leaf) { break }
+    Start-Sleep -Milliseconds 150
+}
+if (-not (Test-Path -LiteralPath $cacheRoundTripPath -PathType Leaf)) {
+    throw "Cached header export failed: $cacheRoundTripPath"
+}
+$cacheRoundTripText = Get-Content -LiteralPath $cacheRoundTripPath -Raw -Encoding UTF8
+Assert-Contains $cacheRoundTripText 'union' 'Cached layout must preserve flattened anonymous-union grouping'
+Assert-Contains $cacheRoundTripText 'float asFloat; // 0x0' 'Cached layout must preserve shared anonymous-union offsets'
+
+# CLI and GUI share the same exporters, but the CLI has its own format
+# routing. Exercise every non-scripted export surface here so format
+# regressions fail in CI even when the graphical paths are not touched.
+$formatOutputs = [ordered]@{
+    csv = Join-Path $exportRoot 'formats\export.csv'
+    'classes-csv' = Join-Path $exportRoot 'formats\classes.csv'
+    xml = Join-Path $exportRoot 'formats\export.xml'
+    json = Join-Path $exportRoot 'formats\layout.json'
+    enums = Join-Path $exportRoot 'formats\enums.h'
+    idl = Join-Path $exportRoot 'formats\export.idl'
+    rust = Join-Path $exportRoot 'formats\layout.rs'
+    csharp = Join-Path $exportRoot 'formats\layout.cs'
+}
+foreach ($format in $formatOutputs.Keys) {
+    $formatPath = $formatOutputs[$format]
+    $formatDir = Split-Path -Parent $formatPath
+    New-Item -ItemType Directory -Path $formatDir -Force | Out-Null
+    if (Test-Path -LiteralPath $formatPath) { Remove-Item -LiteralPath $formatPath -Force }
+    Invoke-PdbInsight @('-q', '--no-cache', '-e', $format, '-o', $formatPath, $fixturePdb) | Out-Null
+    $formatDeadline = (Get-Date).AddSeconds(30)
+    while ((Get-Date) -lt $formatDeadline) {
+        if (Test-Path -LiteralPath $formatPath -PathType Leaf) { break }
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not (Test-Path -LiteralPath $formatPath -PathType Leaf)) {
+        throw "CLI export format '$format' did not produce $formatPath."
+    }
+}
+Assert-Contains (Get-Content -LiteralPath $formatOutputs['csv'] -Raw -Encoding UTF8) '=== Functions ===' 'CLI csv export must produce the full inventory'
+Assert-Contains (Get-Content -LiteralPath $formatOutputs['classes-csv'] -Raw -Encoding UTF8) 'GoldenNested' 'CLI classes-csv export must include structs'
+$classesCsvText = Get-Content -LiteralPath $formatOutputs['classes-csv'] -Raw -Encoding UTF8
+if ($classesCsvText -notmatch 'Member Type,Size,Offset') {
+    throw 'CLI classes-csv export must expose member size in the member inventory.'
+}
+if ($classesCsvText -notmatch 'Is Union Member') {
+    throw 'CLI classes-csv export must expose the union-member flag.'
+}
+$anonymousCsvLine = @($classesCsvText -split "`r?`n" | Where-Object { $_ -match '^GoldenAnonymous,' -and $_ -match 'asFloat' })
+if ($anonymousCsvLine.Count -eq 0) {
+    throw 'CLI classes-csv export is missing the GoldenAnonymous union member row.'
+}
+if ($anonymousCsvLine[0] -notmatch ',true\s*$' -and $anonymousCsvLine[0] -notmatch ',true,') {
+    throw 'CLI classes-csv export must mark flattened anonymous-union members as union members.'
+}
+Assert-Contains (Get-Content -LiteralPath $formatOutputs['xml'] -Raw -Encoding UTF8) 'grade="' 'CLI xml export must include reconstruction grades'
+Assert-Contains (Get-Content -LiteralPath $formatOutputs['xml'] -Raw -Encoding UTF8) 'isUnionMember="true"' 'CLI xml export must expose flattened anonymous-union member flags'
+Assert-Contains (Get-Content -LiteralPath $formatOutputs['xml'] -Raw -Encoding UTF8) 'isAnonymous="' 'CLI xml export must expose anonymity flags'
+Assert-Contains (Get-Content -LiteralPath $formatOutputs['json'] -Raw -Encoding UTF8) '"schema": "pdb-insight.layout/2"' 'CLI json export must use the layout schema'
+Assert-Contains (Get-Content -LiteralPath $formatOutputs['json'] -Raw -Encoding UTF8) '"enums"' 'CLI json export must include enum entries'
+Assert-Contains (Get-Content -LiteralPath $formatOutputs['enums'] -Raw -Encoding UTF8) 'enum GoldenEnum' 'CLI enums export must include explicit enum declarations'
+$enumsFormatText = Get-Content -LiteralPath $formatOutputs['enums'] -Raw -Encoding UTF8
+if ($enumsFormatText -notmatch 'Reconstruction grade:') {
+    throw 'Combined enums export must keep per-type reconstruction banners.'
+}
+Assert-Contains (Get-Content -LiteralPath $formatOutputs['idl'] -Raw -Encoding UTF8) 'struct GoldenDerived' 'CLI idl export must include struct declarations'
+Assert-Contains (Get-Content -LiteralPath $formatOutputs['rust'] -Raw -Encoding UTF8) '#[repr(C)]' 'CLI rust export must include repr(C) structs'
+Assert-Contains (Get-Content -LiteralPath $formatOutputs['csharp'] -Raw -Encoding UTF8) '[StructLayout' 'CLI csharp export must include StructLayout attributes'
+foreach ($gradedFormat in @('idl','rust','csharp')) {
+    $gradedText = Get-Content -LiteralPath $formatOutputs[$gradedFormat] -Raw -Encoding UTF8
+    if ($gradedText -notmatch '// grade: (exact|partial|layout-only|unresolved)') {
+        throw "CLI $gradedFormat export must carry a reconstruction grade comment."
+    }
+}
+
+# Object exports must preserve the flattened anonymous-union semantics rather
+# than emitting overlapping members as if they were sequential fields.
+$idlText = Get-Content -LiteralPath $formatOutputs['idl'] -Raw -Encoding UTF8
+Assert-Contains $idlText 'float asFloat; // offset 0' 'IDL export must keep shared anonymous-union offsets'
+$rustText = Get-Content -LiteralPath $formatOutputs['rust'] -Raw -Encoding UTF8
+Assert-Contains $rustText 'Flattened anonymous union' 'Rust export must flag overlapping anonymous-union fields'
+$csharpText = Get-Content -LiteralPath $formatOutputs['csharp'] -Raw -Encoding UTF8
+Assert-Contains $csharpText '[FieldOffset(0)] public float asFloat;' 'C# export must preserve overlapping FieldOffset for the anonymous union'
+
 # All-headers export must keep instantiated templates readable inside the
 # generated files. The on-disk file name is sanitized, but the declaration text
 # must not regress to GoldenTemplate_int_.
 $allHeadersRoot = Join-Path $exportRoot 'allheaders'
 if (Test-Path -LiteralPath $allHeadersRoot) { Remove-Item -LiteralPath $allHeadersRoot -Recurse -Force }
-Invoke-PdbInsight @('-e', 'header', '-a', '-o', $allHeadersRoot, $fixturePdb) | Out-Null
+Invoke-PdbInsight @('--no-cache', '-e', 'header', '-a', '-o', $allHeadersRoot, $fixturePdb) | Out-Null
 $templateHeaders = @()
 $allHeadersDeadline = (Get-Date).AddSeconds(30)
 while ((Get-Date) -lt $allHeadersDeadline) {

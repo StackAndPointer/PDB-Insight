@@ -1,4 +1,4 @@
-﻿#include "PDBParser.h"
+#include "PDBParser.h"
 #include "PDBHeaderGenerator.h"
 #include "diaCreate.h"
 #include "cvConst.h"
@@ -1145,7 +1145,8 @@ void PDBParser::ParseClassDetails(IDiaSymbol* pClass, ClassInfo& classInfo) {
     DeriveClassAlignment(classInfo);
 }
 
-void PDBParser::ParseMemberVariables(IDiaSymbol* owner, std::vector<MemberVariableInfo>& members, int depth) {
+void PDBParser::ParseMemberVariables(IDiaSymbol* owner, std::vector<MemberVariableInfo>& members,
+                                     int depth, bool ownerIsUnion) {
     if (!owner || depth > 32) return;
     IDiaEnumSymbols* enumData = nullptr;
     if (FAILED(owner->findChildren(SymTagData, nullptr, nsNone, &enumData)) || !enumData) return;
@@ -1182,7 +1183,8 @@ void PDBParser::ParseMemberVariables(IDiaSymbol* owner, std::vector<MemberVariab
                 aggregate->isUnion = udtKind == UdtUnion;
                 aggregate->isStruct = udtKind == UdtStruct;
                 type->get_length(&aggregate->size);
-                ParseMemberVariables(type, aggregate->members, depth + 1);
+                ParseMemberVariables(type, aggregate->members, depth + 1,
+                                     udtKind == UdtUnion);
                 member.anonymousType = std::move(aggregate);
             }
             type->Release();
@@ -1217,7 +1219,8 @@ void PDBParser::ParseMemberVariables(IDiaSymbol* owner, std::vector<MemberVariab
     }
     enumData->Release();
 
-    ReconstructMemberOffsetsIfNeeded(members);
+    DetectFlattenedAnonymousUnionMembers(members);
+    ReconstructMemberOffsetsIfNeeded(members, ownerIsUnion);
 }
 
 bool PDBParser::IsAnonymousTypeName(const std::wstring& name) const {
@@ -1226,7 +1229,33 @@ bool PDBParser::IsAnonymousTypeName(const std::wstring& name) const {
            name.find(L"<unnamed") != std::wstring::npos;
 }
 
-void PDBParser::ReconstructMemberOffsetsIfNeeded(std::vector<MemberVariableInfo>& members) {
+void PDBParser::DetectFlattenedAnonymousUnionMembers(
+    std::vector<MemberVariableInfo>& members) {
+    // DIA can flatten an anonymous union into its enclosing record: the union's
+    // members all keep the union offset and appear as consecutive siblings.
+    size_t groupBegin = 0;
+    while (groupBegin < members.size()) {
+        if (members[groupBegin].isStatic || members[groupBegin].offset < 0) {
+            ++groupBegin;
+            continue;
+        }
+        size_t groupEnd = groupBegin + 1;
+        while (groupEnd < members.size() &&
+               !members[groupEnd].isStatic &&
+               members[groupEnd].offset == members[groupBegin].offset) {
+            ++groupEnd;
+        }
+        if (groupEnd - groupBegin >= 2) {
+            for (size_t i = groupBegin; i < groupEnd; ++i) {
+                members[i].isUnionMember = true;
+                members[i].offsetReconstructed = false;
+            }
+        }
+        groupBegin = groupEnd;
+    }
+}
+void PDBParser::ReconstructMemberOffsetsIfNeeded(std::vector<MemberVariableInfo>& members,
+                                                 bool ownerIsUnion) {
     // Some PDBs report 0 for every non-static member of a class (for example
     // a layout encountered in a real PDB). Detect both
     // conflicts and the all-zero signature, then rebuild offsets in declaration
@@ -1252,6 +1281,18 @@ void PDBParser::ReconstructMemberOffsetsIfNeeded(std::vector<MemberVariableInfo>
         }
     }
 
+    // Repeated offsets are the norm for union members, including the members
+    // an anonymous union contributes to its enclosing class. Treating those as
+    // a layout conflict invents offsets that do not exist in the PDB.
+    if (ownerIsUnion) {
+        return;
+    }
+    // Repeated offsets inside a non-union record identify a flattened
+    // anonymous union. Reconstructing them in declaration order would invent
+    // offsets the PDB never contained.
+    for (const auto& member : members) {
+        if (member.isUnionMember) return;
+    }
     if (!hasLayoutConflict && !(instanceMemberCount > 1 && allZeroOffsets)) {
         return;
     }
@@ -1340,6 +1381,7 @@ TypeRef PDBParser::BuildTypeRef(IDiaSymbol* pType, int depth) {
     TypeRef result;
     if (!pType || depth > 64) {
         result.kind = TypeRefKind::Named;
+        result.isUnresolved = true;
         return result;
     }
 
@@ -1404,6 +1446,12 @@ TypeRef PDBParser::BuildTypeRef(IDiaSymbol* pType, int depth) {
     } else {
         result.name = GetSymbolName(pType);
         if (result.name.empty()) result.name = GetTypeName(pType);
+        if (result.name.empty()) {
+            // DIA kept the symbol but did not expose any readable identity for
+            // it. Let the renderer emit a deliberate placeholder instead of a
+            // blank declaration.
+            result.isUnresolved = true;
+        }
     }
     return result;
 }

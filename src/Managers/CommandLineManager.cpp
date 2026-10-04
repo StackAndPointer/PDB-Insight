@@ -316,7 +316,7 @@ int CommandLineManager::RunCommandLine() const {
         }
         baseline.module.pdbFileName = m_options.diffPdbPath;
 
-        AbiDiffResult diff = AbiDiffer::Compare(module, baseline.module);
+        AbiDiffResult diff = AbiDiffer::Compare(baseline.module, module);
         std::wstring diffOutput = m_options.diffOutputPath;
         if (diffOutput.empty()) {
             diffOutput = m_options.exportPath.empty() ? L"abi-diff.json" : m_options.exportPath;
@@ -377,9 +377,16 @@ int CommandLineManager::RunCommandLine() const {
         success = PDBExporter::ExportToCSV(module, outputPath, expandBaseClasses, language);
     } else if (m_options.exportFormat == L"classes-csv") {
         outputPath = ResolveCommandLineFile(outputPath, L"classes.csv");
-        success = PDBExporter::ExportClassesToCSV(module.classes, outputPath,
-            expandBaseClasses, language, &module) &&
-            PDBExporter::ExportClassesToCSV(module.structs, outputPath,
+        // The separate class/struct/union lists must share one export so the
+        // later groups do not overwrite the earlier ones. This also matches the
+        // GUI path, which merges the three groups before writing the file.
+        std::vector<ClassInfo> orderedTypes;
+        orderedTypes.reserve(module.classes.size() + module.structs.size() +
+                             module.unions.size());
+        orderedTypes.insert(orderedTypes.end(), module.classes.begin(), module.classes.end());
+        orderedTypes.insert(orderedTypes.end(), module.structs.begin(), module.structs.end());
+        orderedTypes.insert(orderedTypes.end(), module.unions.begin(), module.unions.end());
+        success = PDBExporter::ExportClassesToCSV(orderedTypes, outputPath,
             expandBaseClasses, language, &module);
     } else if (m_options.exportFormat == L"xml") {
         outputPath = ResolveCommandLineFile(outputPath, L"export.xml");

@@ -64,6 +64,16 @@ struct GoldenTemplate
     T *pointer;
 };
 
+// Instantiates a template while also holding a member whose type identity is
+// only reachable through a pointer. DIA keeps the pointer spelling readable but
+// the target UDT is external, so the header must stay partial (readable
+// instantiation) rather than silently becoming exact.
+struct GoldenTemplateWithExternal
+{
+    GoldenTemplate<int> concrete;
+    struct GoldenOpaqueExternal* opaque;
+};
+
 struct GoldenUsesTemplate
 {
     GoldenTemplate<int> concrete;
@@ -87,11 +97,13 @@ extern "C" __declspec(dllexport) int GoldenFixtureAnchor(GoldenDerived *d,
                                                          GoldenNested *n,
                                                          GoldenWithVTable *v,
                                                          GoldenUsesTemplate *t,
+                                                         GoldenTemplateWithExternal *te,
                                                          GoldenTemplate<int> *ti,
                                                          GoldenTemplate<float> *tf,
                                                          GoldenEnum *e)
 {
     return d->derived + a->asInt + static_cast<int>(b->low) + n->inner.value +
            v->payload + static_cast<int>(t->concrete.value) +
-           ti->value + static_cast<int>(tf->value) + static_cast<int>(*e);
+           static_cast<int>(te->concrete.value) + ti->value +
+           static_cast<int>(tf->value) + static_cast<int>(*e);
 }

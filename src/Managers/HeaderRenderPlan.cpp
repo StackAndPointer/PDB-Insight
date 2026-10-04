@@ -67,11 +67,16 @@ bool ApplyHeaderRenderPlan(HWND hRichEdit, const HeaderRenderPlan& plan) {
     }
 
     const LONG textLength = static_cast<LONG>(plan.text.size());
-    previousSelection.cpMin = max(0L, min(previousSelection.cpMin, textLength));
-    previousSelection.cpMax = max(previousSelection.cpMin,
-                                  min(previousSelection.cpMax, textLength));
-    SendMessageW(hRichEdit, EM_EXSETSEL, 0,
-                 reinterpret_cast<LPARAM>(&previousSelection));
+    // Do not overwrite an active selection. Applying colors moves the internal
+    // selection as a side effect; restoring blindly would cancel a drag-select
+    // that the user just performed.
+    if (previousSelection.cpMin == previousSelection.cpMax) {
+        previousSelection.cpMin = max(0L, min(previousSelection.cpMin, textLength));
+        previousSelection.cpMax = max(previousSelection.cpMin,
+                                      min(previousSelection.cpMax, textLength));
+        SendMessageW(hRichEdit, EM_EXSETSEL, 0,
+                     reinterpret_cast<LPARAM>(&previousSelection));
+    }
     SendMessageW(hRichEdit, WM_SETREDRAW, TRUE, 0);
     InvalidateRect(hRichEdit, nullptr, TRUE);
     return true;

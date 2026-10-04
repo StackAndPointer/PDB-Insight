@@ -4,6 +4,7 @@
 #include "LanguageManager.h"
 #include "TreeNodeHelper.h"
 #include "TreeViewManager.h"
+#include "TypeLayoutModel.h"
 namespace {
 enum class ListViewContentMode {
     Empty,
@@ -46,7 +47,28 @@ void GetVirtualClassText(const std::vector<ClassInfo>& classes, size_t index,
         case 1: text = std::to_wstring(cls.size); break;
         case 2: text = std::to_wstring(cls.members.size()); break;
         case 3: text = std::to_wstring(cls.baseClasses.size()); break;
+        case 4: {
+            const TypeLayoutModel layout = TypeLayoutModel::Build(
+                cls, &g_moduleInfo, g_expandBaseClasses, false);
+            text = TypeLayoutModel::GradeName(layout.grade);
+            break;
+        }
     }
+}
+
+std::wstring DescribeLayoutIssues(const TypeLayoutModel& layout) {
+    std::wstring description;
+    auto& lang = LanguageManager::GetInstance();
+    for (const auto& issue : layout.issues) {
+        if (!description.empty()) description += L"; ";
+        description += lang.GetString(std::wstring(L"comment_issue_") + issue.code,
+                                      issue.code);
+        if (!issue.detail.empty()) description += L": " + issue.detail;
+    }
+    if (description.empty()) {
+        description = lang.GetString(L"prop_no_issues", L"(none)");
+    }
+    return description;
 }
 
 void GetVirtualEnumText(size_t index, size_t subItem, std::wstring& text) {
@@ -184,6 +206,7 @@ void PopulateListView(HTREEITEM hItem)
             AddListViewColumn(1, LanguageManager::GetInstance().GetString(L"col_size", L"大小"), 80);
             AddListViewColumn(2, LanguageManager::GetInstance().GetString(L"col_member_count", L"成员数量"), 100);
             AddListViewColumn(3, LanguageManager::GetInstance().GetString(L"col_base_count", L"基类数量"), 100);
+            AddListViewColumn(4, LanguageManager::GetInstance().GetString(L"col_grade", L"等级"), 100);
 
             ListView_SetItemCountEx(hListView, static_cast<int>(pClasses->size()),
                 LVSICF_NOINVALIDATEALL | LVSICF_NOSCROLL);
@@ -300,6 +323,12 @@ void PopulateListView(HTREEITEM hItem)
             if (pClass->isStruct) typeName = LanguageManager::GetInstance().GetString(L"type_struct", L"结构体");
             else if (pClass->isUnion) typeName = LanguageManager::GetInstance().GetString(L"type_union", L"联合体");
             addItem(LanguageManager::GetInstance().GetString(L"prop_type", L"类型"), typeName);
+            const TypeLayoutModel classLayout = TypeLayoutModel::Build(
+                *pClass, &g_moduleInfo, g_expandBaseClasses, false);
+            addItem(LanguageManager::GetInstance().GetString(L"prop_reconstruction", L"重建"),
+                    TypeLayoutModel::GradeName(classLayout.grade));
+            addItem(LanguageManager::GetInstance().GetString(L"prop_reconstruction_issues", L"重建问题"),
+                    DescribeLayoutIssues(classLayout));
             
             addItem(LanguageManager::GetInstance().GetString(L"col_size", L"大小"), PDBHeaderGenerator::FormatNumber(pClass->size, g_numberMode));
             
@@ -314,7 +343,8 @@ void PopulateListView(HTREEITEM hItem)
                 addItem(LanguageManager::GetInstance().GetString(L"prop_base_classes", L"基类"), baseStr);
             }
             
-            addItem(LanguageManager::GetInstance().GetString(L"prop_member_count", L"成员数量"), std::to_wstring(pClass->members.size()));
+            addItem(LanguageManager::GetInstance().GetString(L"prop_member_count", L"成员数量"),
+                    std::to_wstring(classLayout.members.size()));
             addItem(LanguageManager::GetInstance().GetString(L"col_virtual_function_count", L"虚函数数量"), std::to_wstring(pClass->virtualFunctions.size()));
             addItem(L"", L"");
             
@@ -344,11 +374,8 @@ void PopulateListView(HTREEITEM hItem)
             
             if (g_expandBaseClasses && !pClass->baseClasses.empty())
             {
-                std::vector<MemberVariableInfo> allMembers;
-                PDBHeaderGenerator::CollectAllMembersFromOffsetZero(
-                    *pClass, &g_moduleInfo, L"", allMembers);
                 std::wstring activeBaseClass;
-                for (const auto& member : allMembers)
+                for (const auto& member : classLayout.members)
                 {
                     if (member.fromBaseClass && member.baseClassName != activeBaseClass)
                     {
@@ -359,13 +386,21 @@ void PopulateListView(HTREEITEM hItem)
                                 activeBaseClass + L" ---", L"");
                     }
                     std::wstringstream ssMember;
+                    if (member.isUnionMember)
+                    {
+                        ssMember << LanguageManager::GetInstance().GetString(
+                                        L"prop_flattened_union_member", L"[anonymous union] ")
+                                 << L" ";
+                    }
                     ssMember << PDBParser::AccessTypeToString(member.access) << L" "
                              << (member.isStatic ? L"static " : L"")
-                             << member.type << L" " << member.name;
+                             << PDBHeaderGenerator::RenderDeclaration(member.typeRef, member.name, true);
                     std::wstringstream ssOffset;
                     ssOffset << LanguageManager::GetInstance().GetString(L"col_offset", L"偏移: ")
-                             << PDBHeaderGenerator::FormatOffset(member.offset, g_numberMode, member.offsetReconstructed);
-                    if (member.bitSize > 0)
+                             << PDBHeaderGenerator::FormatOffset(
+                                    member.offsetKnown ? member.offset : -1,
+                                    g_numberMode, member.offsetReconstructed);
+                    if (member.isBitfield && member.bitSize > 0)
                     {
                         ssOffset << L", " << LanguageManager::GetInstance().GetString(L"col_bit_position", L"位位置: ") << member.bitPosition
                                  << L", " << LanguageManager::GetInstance().GetString(L"col_bit_size", L"位大小: ") << member.bitSize;
@@ -377,17 +412,24 @@ void PopulateListView(HTREEITEM hItem)
             else
             {
                 addItem(LanguageManager::GetInstance().GetString(L"prop_members_list", L"--- 成员列表 ---"), L"");
-                for (size_t i = 0; i < pClass->members.size(); ++i)
+                for (const auto& member : classLayout.members)
                 {
-                    const auto& member = pClass->members[i];
                     std::wstringstream ssMember;
+                    if (member.isUnionMember)
+                    {
+                        ssMember << LanguageManager::GetInstance().GetString(
+                                        L"prop_flattened_union_member", L"[anonymous union] ")
+                                 << L" ";
+                    }
                     ssMember << PDBParser::AccessTypeToString(member.access) << L" "
                              << (member.isStatic ? L"static " : L"")
-                             << member.type << L" " << member.name;
+                             << PDBHeaderGenerator::RenderDeclaration(member.typeRef, member.name, true);
                     std::wstringstream ssOffset;
                     ssOffset << LanguageManager::GetInstance().GetString(L"col_offset", L"偏移: ")
-                             << PDBHeaderGenerator::FormatOffset(member.offset, g_numberMode, member.offsetReconstructed);
-                    if (member.bitSize > 0)
+                             << PDBHeaderGenerator::FormatOffset(
+                                    member.offsetKnown ? member.offset : -1,
+                                    g_numberMode, member.offsetReconstructed);
+                    if (member.isBitfield && member.bitSize > 0)
                     {
                         ssOffset << L", " << LanguageManager::GetInstance().GetString(L"col_bit_position", L"位位置: ") << member.bitPosition
                                  << L", " << LanguageManager::GetInstance().GetString(L"col_bit_size", L"位大小: ") << member.bitSize;
@@ -410,10 +452,26 @@ void PopulateListView(HTREEITEM hItem)
             auto addItem = [&](const std::wstring& name, const std::wstring& value) {
                 g_detailRows.push_back({name, value});
             };
-            
+
+            const EnumLayoutModel enumLayout = TypeLayoutModel::BuildEnum(enm);
+
             addItem(LanguageManager::GetInstance().GetString(L"prop_name", L"名称"), enm.name);
             addItem(LanguageManager::GetInstance().GetString(L"col_type", L"底层类型"), enm.underlyingType);
             addItem(LanguageManager::GetInstance().GetString(L"col_member_count", L"值数量"), std::to_wstring(enm.values.size()));
+            addItem(LanguageManager::GetInstance().GetString(L"prop_reconstruction", L"重建"),
+                    TypeLayoutModel::GradeName(enumLayout.grade));
+            std::wstring enumIssues;
+            for (const auto& issue : enumLayout.issues) {
+                if (!enumIssues.empty()) enumIssues += L"; ";
+                enumIssues += LanguageManager::GetInstance().GetString(
+                    std::wstring(L"comment_issue_") + issue.code, issue.code);
+                if (!issue.detail.empty()) enumIssues += L": " + issue.detail;
+            }
+            if (enumIssues.empty()) {
+                enumIssues = LanguageManager::GetInstance().GetString(L"prop_no_issues", L"(none)");
+            }
+            addItem(LanguageManager::GetInstance().GetString(L"prop_reconstruction_issues", L"重建问题"),
+                    enumIssues);
             addItem(L"", L"");
             addItem(LanguageManager::GetInstance().GetString(L"prop_members_list", L"--- 枚举值列表 ---"), L"");
             

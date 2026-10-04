@@ -18,6 +18,11 @@ The golden test suite renders the fixture PDB and asserts grades, sizes, member
 offsets, base offsets, bitfield positions, and vtable slots against
 `tests/golden/expected/layout.json`.
 
+Grade precedence is conservative: any unresolved or external type issue keeps a
+type at `unresolved`, even when the same declaration also contains a readable
+template instantiation. A type is only `partial` when its remaining gaps are
+limited to template spelling or anonymous naming.
+
 ## Type Coverage
 
 | Type or feature | Reconstruction | Notes |
@@ -27,10 +32,10 @@ offsets, base offsets, bitfield positions, and vtable slots against
 | Multiple inheritance | `partial` | Base offsets are emitted. Some base-class members can require expansion to preserve the full layout. |
 | Virtual inheritance | `layout-only` | The PDB exposes layout details, but source-level base declarations cannot always be reconstructed exactly. |
 | Bitfields | `exact` or `partial` | Bit position and width are preserved when available. Bitfield names are sometimes synthetic. |
-| Anonymous unions and structs | `partial` | Optional expansion preserves member visibility. Synthetic names are clearly marked as generated. |
+| Anonymous unions and structs | `exact` or `partial` | Optional expansion preserves member visibility when DIA exposes an anonymous UDT wrapper. Some toolchains flatten anonymous members into the enclosing record before the PDB is written; PDB Insight detects repeated-offset groups, preserves the real shared offsets, and regroups them as a `union` instead of reconstructing sequential offsets. Anonymous struct groups are emitted as inline fields because DIA does not retain the source-level wrapper name. |
 | Enums | `exact` or `partial` | Underlying type and values are emitted. Scoped and anonymous names can differ from source. |
 | Instantiated templates | `partial` | Concrete instantiations keep the readable specialization name, such as `GoldenTemplate<int>`, and are graded partial because original template parameter names are generally unavailable. |
-| Uninstantiated templates | `unresolved` | PDBs usually do not contain enough source information to reconstruct these. |
+| Uninstantiated templates | `unresolved` | PDBs usually do not contain enough source information to reconstruct these. If DIA gives no usable type spelling, the declaration carries a `/* template-param */` placeholder instead of a guessed name. |
 | External or forward-declared types | `layout-only` or `unresolved` | Output may need user-provided declarations or include files. |
 | Function pointer and complex declarators | `partial` | Structured type references preserve arrays, pointers, references, and calling conventions; spelling can still require review. |
 
@@ -60,6 +65,11 @@ the PDB signature derived from its GUID and Age, so a regenerated PDB with a
 different identity will not reuse stale type data. The default cache path is
 the PDB path with a `.pdbcache` suffix.
 
+Cache records include the flattened anonymous-union member flag. The cache
+schema version is bumped whenever a field that affects reconstruction semantics
+is added, so old `.pdbcache` files are ignored instead of silently loading an
+outdated layout.
+
 ## Export Formats
 
 | Format | Intended use |
@@ -82,6 +92,10 @@ and virtual-function additions, removals, and index changes.
 Breaking changes are marked conservatively. Removing a type or member, changing
 an offset or size, changing a base class, and changing a vtable slot are treated
 as breaking. Adding a type is non-breaking.
+
+Unnamed members are not matched by name during diffing; they are omitted from
+member comparisons rather than compared against unrelated anonymous members.
+This avoids false reports with empty member details.
 
 ## Known Limitations
 
