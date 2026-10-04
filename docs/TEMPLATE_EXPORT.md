@@ -40,7 +40,11 @@ marker. The following variables are available:
 | `{{type.members}}` | Expanded member lines. |
 | `{{type.bases}}` | Expanded base-class lines. |
 | `{{type.vtable}}` | Expanded virtual-function lines. |
-| `{{type.issues}}` | Reconstruction issues as `code: detail` lines. |
+| {{type.issues}} | Reconstruction issues as code: detail lines. |
+| {{type.template.isInstance}} | 	rue when the record is an instantiated template. |
+| {{type.template.baseName}} | Template base name, such as GoldenTemplate. |
+| {{type.template.argumentCount}} | Number of recovered template arguments. |
+| {{type.template.arguments}} | Recovered template arguments, one per line. |
 
 Example template:
 

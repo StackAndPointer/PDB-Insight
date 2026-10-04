@@ -126,6 +126,7 @@ bool TemplateExporter::BuildContext(const ModuleInfo& moduleInfo,
             output.nestedTypes = layout.nestedTypes;
             output.displaySections = layout.displaySections;
             output.virtualFunctions = type.virtualFunctions;
+            output.templateInfo = layout.templateInfo;
             for (const auto& issue : layout.issues) {
                 output.issues.push_back({issue.code, issue.detail});
             }
@@ -266,6 +267,10 @@ bool TemplateExporter::Export(const TemplateExportContext& context,
             line = ReplaceAll(line, L"{{vtable.access}}", AccessName(function.access));
             virtualFunctions << line << L"\n";
         }
+        std::wostringstream templateArguments;
+        for (const auto& argument : type.templateInfo.arguments) {
+            templateArguments << argument << L"\n";
+        }
         std::wostringstream issues;
         for (const auto& issue : type.issues) {
             std::wstring line = L"{{issue.code}}: {{issue.detail}}";
@@ -294,6 +299,14 @@ bool TemplateExporter::Export(const TemplateExportContext& context,
         block = ReplaceAll(block, L"{{type.members}}", members.str());
         block = ReplaceAll(block, L"{{type.bases}}", bases.str());
         block = ReplaceAll(block, L"{{type.vtable}}", virtualFunctions.str());
+        block = ReplaceAll(block, L"{{type.template.isInstance}}",
+                           type.templateInfo.isInstance ? L"true" : L"false");
+        block = ReplaceAll(block, L"{{type.template.baseName}}",
+                           type.templateInfo.baseName);
+        block = ReplaceAll(block, L"{{type.template.argumentCount}}",
+                           std::to_wstring(type.templateInfo.arguments.size()));
+        block = ReplaceAll(block, L"{{type.template.arguments}}",
+                           templateArguments.str());
         block = ReplaceAll(block, L"{{type.issues}}", issues.str());
         types << block << L"\n";
     }

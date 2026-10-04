@@ -22,6 +22,7 @@ struct TemplateExportType {
     std::vector<std::wstring> displaySections;
     std::vector<VirtualFunctionInfo> virtualFunctions;
     std::vector<TemplateExportIssue> issues;
+    TemplateInstanceInfo templateInfo;
 };
 
 struct TemplateExportContext {
