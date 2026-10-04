@@ -153,6 +153,34 @@ int main() {
         return 11;
     }
 
+    // Model-derived spans must be produced from the parsed record rather than
+    // by re-lexing the rendered text.
+    const std::wstring modelHeader =
+        L"enum SexyColor : DWORD\r\n"
+        L"{\r\n"
+        L"    DRAWMODE_NORMAL = 0x0\r\n"
+        L"};\r\n";
+    const auto modelSpans = BuildModelSyntaxSpans(modelHeader, enumInfo);
+    if (modelSpans.empty()) {
+        std::wcerr << L"Model-derived syntax spans were empty.\n";
+        return 12;
+    }
+    auto modelContains = [&](const std::wstring& text, SyntaxKind kind) {
+        for (const auto& span : modelSpans) {
+            if (span.kind != kind || span.end > modelHeader.size()) continue;
+            if (modelHeader.substr(span.begin, span.end - span.begin) == text) return true;
+        }
+        return false;
+    };
+    if (!modelContains(L"SexyColor", SyntaxKind::Type)) {
+        std::wcerr << L"Model-derived spans must classify the enum name as a type.\n";
+        return 13;
+    }
+    if (!modelContains(L"DWORD", SyntaxKind::Type)) {
+        std::wcerr << L"Model-derived spans must classify the underlying type as a type.\n";
+        return 14;
+    }
+
     std::wcout << L"Syntax contract checks passed.\n";
     return 0;
 }

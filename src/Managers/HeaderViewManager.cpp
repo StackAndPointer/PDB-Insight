@@ -366,8 +366,15 @@ void ShowHeaderView(HTREEITEM hItem)
             }
         }
         ApplyHeaderRenderPlan(hRichEdit,
-                              BuildHeaderRenderPlan(content, knownTypeNames,
-                                                    knownFunctionNames));
+                              (TreeNodeParamHelper::IsClassNode(param) ||
+                               TreeNodeParamHelper::IsStructNode(param) ||
+                               TreeNodeParamHelper::IsUnionNode(param) ||
+                               TreeNodeParamHelper::IsEnumNode(param) ||
+                               TreeNodeParamHelper::IsFunctionNode(param) ||
+                               TreeNodeParamHelper::IsGlobalVarNode(param))
+                                  ? BuildHeaderRenderPlan(content, knownTypeNames,
+                                                          knownFunctionNames)
+                                  : BuildHeaderRenderPlan(content));
     }
 }
 
