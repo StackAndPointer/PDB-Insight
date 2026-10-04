@@ -4,8 +4,8 @@
 #include "LayoutDetailRows.h"
 #include <algorithm>
 #include <iostream>
+#include <memory>
 #include <string>
-
 std::vector<SyntaxSpan> BuildSyntaxSpansForTest(const std::wstring& sourceText);
 std::vector<SyntaxSpan> BuildSyntaxSpansForTest(
     const std::wstring& sourceText,
@@ -296,6 +296,75 @@ int main() {
     if (!enumDocContains(L"0x2", SyntaxKind::Literal)) {
         std::wcerr << L"Enum document must classify numeric values as literals.\n";
         return 22;
+    }
+
+
+    // The function header view must classify the return type, parameter
+    // types, and the function name from the parsed TypeRef, including a
+    // compound declarator, rather than re-finding names in the text.
+    FunctionInfo funcDocInfo;
+    funcDocInfo.name = L"Resolve";
+    funcDocInfo.returnType = L"int";
+    funcDocInfo.returnTypeRef.kind = TypeRefKind::Named;
+    funcDocInfo.returnTypeRef.name = L"int";
+    ParameterInfo funcDocParam;
+    funcDocParam.name = L"callback";
+    funcDocParam.type = L"void (*)(char *)";
+    funcDocParam.typeRef.kind = TypeRefKind::Pointer;
+    funcDocParam.typeRef.name = L"void";
+    funcDocParam.typeRef.child = std::make_shared<TypeRef>();
+    funcDocParam.typeRef.child->kind = TypeRefKind::Function;
+    funcDocParam.typeRef.child->name = L"char";
+    funcDocInfo.parameters.push_back(funcDocParam);
+    std::vector<PDBHeaderGenerator::EmittedSpan> funcDocSpans;
+    const std::wstring funcDocText =
+        PDBHeaderGenerator::GenerateFunctionHeaderViewDocument(
+            funcDocInfo, NUMBER_HEX, funcDocSpans);
+    auto funcDocContains = [&](const std::wstring& text, SyntaxKind kind) {
+        for (const auto& span : funcDocSpans) {
+            if (span.kind != kind || span.end > funcDocText.size()) continue;
+            if (funcDocText.substr(span.begin, span.end - span.begin) == text) return true;
+        }
+        return false;
+    };
+    if (!funcDocContains(L"Resolve", SyntaxKind::Function)) {
+        std::wcerr << L"Function document must classify the function name.\n";
+        return 23;
+    }
+    if (!funcDocContains(L"int", SyntaxKind::Type)) {
+        std::wcerr << L"Function document must classify the return type.\n";
+        return 24;
+    }
+    if (!funcDocContains(L"callback", SyntaxKind::Identifier)) {
+        std::wcerr << L"Function document must classify the callback declarator.\n";
+        return 25;
+    }
+
+    // The global-variable header view must classify the variable type and name
+    // from the parsed TypeRef rather than by re-lexing the declaration text.
+    GlobalVariableInfo globalDocInfo;
+    globalDocInfo.name = L"g_state";
+    globalDocInfo.type = L"unsigned int";
+    globalDocInfo.typeRef.kind = TypeRefKind::Named;
+    globalDocInfo.typeRef.name = L"unsigned int";
+    std::vector<PDBHeaderGenerator::EmittedSpan> globalDocSpans;
+    const std::wstring globalDocText =
+        PDBHeaderGenerator::GenerateGlobalVariableHeaderViewDocument(
+            globalDocInfo, NUMBER_HEX, globalDocSpans);
+    auto globalDocContains = [&](const std::wstring& text, SyntaxKind kind) {
+        for (const auto& span : globalDocSpans) {
+            if (span.kind != kind || span.end > globalDocText.size()) continue;
+            if (globalDocText.substr(span.begin, span.end - span.begin) == text) return true;
+        }
+        return false;
+    };
+    if (!globalDocContains(L"unsigned int", SyntaxKind::Type)) {
+        std::wcerr << L"Global document must classify the variable type.\n";
+        return 26;
+    }
+    if (!globalDocContains(L"g_state", SyntaxKind::Identifier)) {
+        std::wcerr << L"Global document must classify the variable name.\n";
+        return 27;
     }
 
     // The details table must be built from the same structured layout the

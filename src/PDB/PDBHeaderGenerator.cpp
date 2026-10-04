@@ -82,6 +82,45 @@ std::wstring RenderDeclarationImpl(const TypeRef& type, const std::wstring& name
     }
 }
 
+// Emit `type.name` and record, while writing, the exact range of the type
+// spelling and the declarator name. This lets the function/global header views
+// colour from the parsed TypeRef instead of re-finding names in the finished
+// text.
+void AppendDeclarationAnnotated(std::wostringstream& ss, const TypeRef& type,
+                                const std::wstring& name,
+                                std::vector<PDBHeaderGenerator::EmittedSpan>* spans) {
+    if (!spans) {
+        ss << PDBHeaderGenerator::RenderDeclaration(type, name);
+        return;
+    }
+    const std::wstring rendered = PDBHeaderGenerator::RenderDeclaration(type, name);
+    const size_t begin = ss.str().size();
+    ss << rendered;
+    const std::wstring typeSpelling = PDBHeaderGenerator::RenderDeclaration(type, L"");
+    if (!typeSpelling.empty()) {
+        const size_t pos = rendered.find(typeSpelling);
+        if (pos != std::wstring::npos) {
+            spans->push_back({ begin + pos, begin + pos + typeSpelling.size(),
+                               SyntaxKind::Type });
+        }
+    }
+    if (!name.empty()) {
+        const size_t pos = rendered.rfind(name);
+        if (pos != std::wstring::npos) {
+            spans->push_back({ begin + pos, begin + pos + name.size(),
+                               SyntaxKind::Identifier });
+        }
+    }
+    if (type.kind == TypeRefKind::Function && !name.empty()) {
+        // A function pointer parameter is a function kind: keep the declarator
+        // highlighted as a function instead of a plain identifier.
+        const size_t pos = rendered.rfind(name);
+        if (pos != std::wstring::npos) {
+            spans->push_back({ begin + pos, begin + pos + name.size(),
+                               SyntaxKind::Function });
+        }
+    }
+}
 void AppendAccessLabel(std::wostringstream& ss, AccessType access, int indentLevel) {
     const std::wstring label = PDBHeaderGenerator::AccessTypeToString(access);
     if (label.empty()) return;
@@ -1447,25 +1486,44 @@ std::wstring PDBHeaderGenerator::GenerateFunctionHeaderViewDocument(
     ss << lang.GetString(L"comment_function_decl", L"// Function Declaration")
        << L"\r\n\r\n";
     const size_t signatureBegin = ss.str().size();
-    ss << PDBParser::GenerateFunctionSignature(func) << L";\r\n\r\n";
-    const std::wstring text = ss.str();
-    if (!func.name.empty()) {
-        RecordWholeWordOccurrences(text, func.name, SyntaxKind::Function,
-                                   signatureBegin, spans);
+    if (!func.returnType.empty()) {
+        AppendDeclarationAnnotated(ss, func.returnTypeRef, L"", &spans);
+        ss << L" ";
     }
-    if (!func.undecoratedName.empty()) {
-        RecordWholeWordOccurrences(text, func.undecoratedName,
-                                   SyntaxKind::Function, signatureBegin, spans);
+    if (func.isMemberFunction && !func.className.empty()) {
+        const size_t classBegin = ss.str().size();
+        ss << func.className;
+        spans.push_back({ classBegin, classBegin + func.className.size(),
+                          SyntaxKind::Type });
+        ss << L"::";
     }
-    std::vector<std::wstring> typeNames;
-    CollectTypeRefNames(func.returnTypeRef, typeNames);
-    for (const auto& parameter : func.parameters) {
-        CollectTypeRefNames(parameter.typeRef, typeNames);
+    std::wstring functionName = func.undecoratedName.empty() ? func.name
+                                                             : func.undecoratedName;
+    const size_t paren = functionName.find(L'(');
+    if (paren != std::wstring::npos) functionName = functionName.substr(0, paren);
+    const size_t nameBegin = ss.str().size();
+    ss << functionName;
+    if (!functionName.empty()) {
+        spans.push_back({ nameBegin, nameBegin + functionName.size(),
+                          SyntaxKind::Function });
     }
-    for (const auto& name : typeNames) {
-        RecordWholeWordOccurrences(text, name, SyntaxKind::Type,
-                                   signatureBegin, spans);
+    ss << L"(";
+    for (size_t i = 0; i < func.parameters.size(); ++i) {
+        if (i > 0) ss << L", ";
+        const auto& parameter = func.parameters[i];
+        if (parameter.typeRef.kind == TypeRefKind::Named &&
+            parameter.typeRef.name.empty()) {
+            const size_t paramBegin = ss.str().size();
+            ss << parameter.name;
+            if (!parameter.name.empty()) {
+                spans.push_back({ paramBegin, paramBegin + parameter.name.size(),
+                                  SyntaxKind::Identifier });
+            }
+        } else {
+            AppendDeclarationAnnotated(ss, parameter.typeRef, parameter.name, &spans);
+        }
     }
+    ss << L");\r\n\r\n";
 
     const size_t infoBegin = ss.str().size();
     ss << lang.GetString(L"comment_additional_info", L"// Additional Information:")
@@ -1499,7 +1557,6 @@ std::wstring PDBHeaderGenerator::GenerateFunctionHeaderViewDocument(
     }
     return ss.str();
 }
-
 std::wstring PDBHeaderGenerator::GenerateGlobalVariableHeaderViewDocument(
     const GlobalVariableInfo& var, NumberDisplayMode numberMode,
     std::vector<EmittedSpan>& spans) {
@@ -1509,19 +1566,8 @@ std::wstring PDBHeaderGenerator::GenerateGlobalVariableHeaderViewDocument(
     ss << lang.GetString(L"comment_global_variable_decl",
                          L"// Global Variable Declaration")
        << L"\r\n\r\n";
-    const size_t declarationBegin = ss.str().size();
-    ss << RenderDeclaration(var.typeRef, var.name) << L";\r\n\r\n";
-    const std::wstring text = ss.str();
-    if (!var.name.empty()) {
-        RecordWholeWordOccurrences(text, var.name, SyntaxKind::Identifier,
-                                   declarationBegin, spans);
-    }
-    std::vector<std::wstring> typeNames;
-    CollectTypeRefNames(var.typeRef, typeNames);
-    for (const auto& name : typeNames) {
-        RecordWholeWordOccurrences(text, name, SyntaxKind::Type,
-                                   declarationBegin, spans);
-    }
+    AppendDeclarationAnnotated(ss, var.typeRef, var.name, &spans);
+    ss << L";\r\n\r\n";
 
     const size_t infoBegin = ss.str().size();
     ss << lang.GetString(L"comment_additional_info", L"// Additional Information:")
