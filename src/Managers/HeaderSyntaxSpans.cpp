@@ -140,11 +140,13 @@ bool IsQualifiedSeparator(const std::wstring& text, size_t pos) {
 bool IsFunctionSyntaxCandidate(const std::wstring& sourceText,
                                const std::vector<LexedIdentifier>& identifiers,
                                size_t index,
-                               const std::unordered_set<std::wstring>& keywords) {
+                               const std::unordered_set<std::wstring>& keywords,
+                               const std::unordered_set<std::wstring>& knownFunctions) {
     const auto& identifier = identifiers[index];
     if (identifier.text.empty() || keywords.find(identifier.text) != keywords.end()) {
         return false;
     }
+    if (knownFunctions.find(identifier.text) != knownFunctions.end()) return true;
     const size_t after = SkipWhitespace(sourceText, identifier.end);
     if (after >= sourceText.size() || sourceText[after] != L'(') return false;
     return true;
@@ -154,12 +156,18 @@ std::vector<SyntaxKind> ClassifyIdentifiers(
     const std::wstring& sourceText,
     const std::vector<LexedIdentifier>& identifiers,
     const std::unordered_set<std::wstring>& keywords,
-    const std::unordered_set<std::wstring>& typeNames) {
+    const std::unordered_set<std::wstring>& typeNames,
+    const std::unordered_set<std::wstring>& knownFunctions) {
     std::vector<SyntaxKind> kinds(identifiers.size(), SyntaxKind::Identifier);
 
     for (size_t i = 0; i < identifiers.size(); ++i) {
         if (keywords.find(identifiers[i].text) != keywords.end()) {
             kinds[i] = SyntaxKind::Keyword;
+        } else if (knownFunctions.find(identifiers[i].text) != knownFunctions.end() &&
+                   typeNames.find(identifiers[i].text) == typeNames.end()) {
+            // A name the parser reported as a function wins over the
+            // "looks like a type" guess, but never over a real type name.
+            kinds[i] = SyntaxKind::Function;
         } else if (typeNames.find(identifiers[i].text) != typeNames.end()) {
             kinds[i] = SyntaxKind::Type;
         }
@@ -196,7 +204,8 @@ std::vector<SyntaxKind> ClassifyIdentifiers(
         const bool nameCandidate = kinds[i] == SyntaxKind::Identifier ||
             kinds[i] == SyntaxKind::QualifiedIdentifier;
         if (nameCandidate &&
-            IsFunctionSyntaxCandidate(sourceText, identifiers, i, keywords)) {
+            IsFunctionSyntaxCandidate(sourceText, identifiers, i, keywords,
+                                      knownFunctions)) {
             kinds[i] = SyntaxKind::Function;
         }
     }
@@ -207,7 +216,8 @@ std::vector<SyntaxKind> ClassifyIdentifiers(
 
 std::vector<SyntaxSpan> BuildSyntaxSpans(
     const std::wstring& sourceText,
-    const std::vector<std::wstring>& knownTypeNames) {
+    const std::vector<std::wstring>& knownTypeNames,
+    const std::vector<std::wstring>& knownFunctionNames) {
     std::vector<SyntaxSpan> spans;
     if (sourceText.empty()) return spans;
 
@@ -245,6 +255,21 @@ std::vector<SyntaxSpan> BuildSyntaxSpans(
         }
     };
     for (const auto& name : knownTypeNames) addType(name);
+
+    std::unordered_set<std::wstring> knownFunctions;
+    auto addFunction = [&knownFunctions](const std::wstring& name) {
+        if (name.empty()) return;
+        knownFunctions.insert(name);
+        const size_t scopePos = name.rfind(L"::");
+        if (scopePos != std::wstring::npos) {
+            knownFunctions.insert(name.substr(scopePos + 2));
+        }
+        const size_t parenPos = name.find(L'(');
+        if (parenPos != std::wstring::npos) {
+            knownFunctions.insert(name.substr(0, parenPos));
+        }
+    };
+    for (const auto& name : knownFunctionNames) addFunction(name);
 
     const auto isIdentStart = IsIdentStart;
     const auto isIdentChar = IsIdentChar;
@@ -332,7 +357,7 @@ std::vector<SyntaxSpan> BuildSyntaxSpans(
     }
     spans.swap(literalSpans);
     const std::vector<SyntaxKind> kinds = ClassifyIdentifiers(
-        sourceText, identifiers, keywords, typeNames);
+        sourceText, identifiers, keywords, typeNames, knownFunctions);
     for (size_t i = 0; i < identifiers.size(); ++i) {
         if (kinds[i] == SyntaxKind::Identifier) continue;
         size_t end = identifiers[i].end;
@@ -358,11 +383,19 @@ std::vector<SyntaxSpan> BuildSyntaxSpans(
 }
 
 std::vector<SyntaxSpan> BuildSyntaxSpansForTest(const std::wstring& sourceText) {
-    return BuildSyntaxSpans(sourceText, {});
+    return BuildSyntaxSpans(sourceText, {}, {});
+}
+
+std::vector<SyntaxSpan> BuildSyntaxSpansForTest(
+    const std::wstring& sourceText,
+    const std::vector<std::wstring>& knownTypeNames,
+    const std::vector<std::wstring>& knownFunctionNames) {
+    return BuildSyntaxSpans(sourceText, knownTypeNames, knownFunctionNames);
 }
 
 std::vector<SyntaxSpan> BuildSyntaxSpans(const std::wstring& sourceText) {
     std::vector<std::wstring> knownTypeNames;
+    std::vector<std::wstring> knownFunctionNames;
     if (g_pdbLoaded) {
         auto addType = [&knownTypeNames](const std::wstring& name) {
             if (!name.empty()) knownTypeNames.push_back(name);
@@ -371,8 +404,19 @@ std::vector<SyntaxSpan> BuildSyntaxSpans(const std::wstring& sourceText) {
         for (const auto& str : g_moduleInfo.structs) addType(str.name);
         for (const auto& uni : g_moduleInfo.unions) addType(uni.name);
         for (const auto& enm : g_moduleInfo.enums) addType(enm.name);
+        for (const auto& func : g_moduleInfo.functions) {
+            knownFunctionNames.push_back(func.name);
+            if (!func.undecoratedName.empty()) {
+                knownFunctionNames.push_back(func.undecoratedName);
+            }
+        }
+        for (const auto& cls : g_moduleInfo.classes) {
+            for (const auto& vfunc : cls.virtualFunctions) {
+                knownFunctionNames.push_back(vfunc.name);
+            }
+        }
     }
-    return BuildSyntaxSpans(sourceText, knownTypeNames);
+    return BuildSyntaxSpans(sourceText, knownTypeNames, knownFunctionNames);
 }
 
 std::wstring ReadRichEditText(HWND hRichEdit) {
