@@ -95,6 +95,42 @@ $configLines = @(
 )
 Set-Content -LiteralPath $configPath -Value $configLines -Encoding UTF8
 
+# Both language catalogs must stay valid, free of duplicate keys, and in parity
+# on key set. The header generator renders localized comments, so a missing
+# translation would silently fall back to the English default at runtime.
+$languageFiles = @(
+    (Join-Path $repoRoot 'i18n\en-US.json'),
+    (Join-Path $repoRoot 'i18n\zh-CN.json')
+)
+$languageKeys = @{}
+foreach ($languageFile in $languageFiles) {
+    if (-not (Test-Path -LiteralPath $languageFile -PathType Leaf)) {
+        throw "Language catalog is missing: $languageFile"
+    }
+    $languageRaw = Get-Content -LiteralPath $languageFile -Raw -Encoding UTF8
+    $parsed = $languageRaw | ConvertFrom-Json
+    $keys = @($parsed.PSObject.Properties.Name)
+    if ($keys.Count -eq 0) {
+        throw "Language catalog has no entries: $languageFile"
+    }
+    $allMatches = [regex]::Matches($languageRaw, '"([a-zA-Z0-9_]+)"\s*:')
+    $declaredKeys = @($allMatches | ForEach-Object { $_.Groups[1].Value })
+    $duplicates = @($declaredKeys | Group-Object | Where-Object { $_.Count -gt 1 })
+    if ($duplicates.Count -gt 0) {
+        $names = ($duplicates | ForEach-Object { $_.Name }) -join ', '
+        throw "Language catalog has duplicate keys ($languageFile): $names"
+    }
+    $languageKeys[$languageFile] = $keys
+}
+$keySets = @($languageKeys.Values)
+for ($i = 1; $i -lt $keySets.Count; ++$i) {
+    $missing = @($keySets[0] | Where-Object { $keySets[$i] -notcontains $_ })
+    if ($missing.Count -gt 0) {
+        throw ("Language catalogs are out of parity; keys missing in {0}: {1}" -f
+            $languageFiles[$i], ($missing -join ', '))
+    }
+}
+
 $staleArtifacts = @(
     (Join-Path $artifactRoot 'golden_types.dll'),
     (Join-Path $artifactRoot 'golden_types.exp'),
