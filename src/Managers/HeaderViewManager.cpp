@@ -14,6 +14,7 @@ void ShowHeaderView(HTREEITEM hItem)
 {
     if (!hRichEdit || !hItem || !g_pdbLoaded) return;
     
+    g_headerViewTypeName.clear();
     std::wstring content;
     TVITEM tvi;
     tvi.hItem = hItem;
@@ -177,6 +178,7 @@ void ShowHeaderView(HTREEITEM hItem)
         }
 
         if (pClass) {
+            g_headerViewTypeName = pClass->name;
             ExportSettings settings = ConfigManager::GetInstance().GetExportSettings();
             settings.flattenNamespaces = false;
             settings.idaCompatible = false;

@@ -7,6 +7,9 @@ public:
     static SettingsManager& GetInstance();
     void ShowSettingsWindow(HWND parent);
     void CloseSettingsWindow();
+    // Writes the current TypeOverrideStore contents back to the configured
+    // override profile so in-app corrections survive a restart.
+    void PersistOverrideProfile();
 
 private:
     SettingsManager();

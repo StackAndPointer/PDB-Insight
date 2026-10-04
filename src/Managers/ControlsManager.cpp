@@ -1,4 +1,5 @@
 #include "ControlsManager.h"
+#include "TypeRecoveryManager.h"
 #include "TreeViewManager.h"
 #include "ListViewManager.h"
 #include "HeaderViewManager.h"
@@ -414,6 +415,10 @@ void CreateControls(HWND hWnd) {
         WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON, 0, 0, 0, 0, hWnd,
         reinterpret_cast<HMENU>(static_cast<UINT_PTR>(ID_BUTTON_COPY_HEADER)), hInst, nullptr);
     ShowWindow(hButtonCopyHeader, SW_HIDE);
+    hButtonRecoverType = CreateWindowExW(0, L"BUTTON", LANG_STR(L"button_recover_type").c_str(),
+        WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON, 0, 0, 0, 0, hWnd,
+        reinterpret_cast<HMENU>(static_cast<UINT_PTR>(ID_BUTTON_RECOVER_TYPE)), hInst, nullptr);
+    ShowWindow(hButtonRecoverType, SW_HIDE);
 
     ListView_SetExtendedListViewStyle(hListView, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES | LVS_EX_DOUBLEBUFFER);
     SetWindowTheme(hTreeView, L"Explorer", nullptr);
@@ -439,7 +444,7 @@ void ApplyApplicationFonts() {
     HFONT uiFont = FontManager::GetDefaultFont();
     HWND controls[] = {
         hEditSearch, hButtonClearSearch, hButtonSearch, hButtonSearchHistory,
-        hButtonCopyHeader,
+        hButtonCopyHeader, hButtonRecoverType,
         hButtonCancelTask, hTreeView, hTabCtrl, hListView, hStatusBar
     };
     for (HWND control : controls) {
@@ -543,9 +548,13 @@ void LayoutMainWindow(HWND hWnd) {
     ClientToScreen(hTabCtrl, &tabOrigin);
     ScreenToClient(hWnd, &tabOrigin);
     const int copyButtonWidth = DPIManager::ScaleX(76);
+    const int recoverButtonWidth = DPIManager::ScaleX(96);
     SetWindowPos(hButtonCopyHeader, nullptr,
         tabOrigin.x + max(0, tabClient.right - copyButtonWidth - DPIManager::ScaleX(4)),
         tabOrigin.y + DPIManager::ScaleY(3), copyButtonWidth, DPIManager::ScaleY(24), SWP_NOZORDER);
+    SetWindowPos(hButtonRecoverType, nullptr,
+        tabOrigin.x + max(0, tabClient.right - copyButtonWidth - recoverButtonWidth - DPIManager::ScaleX(12)),
+        tabOrigin.y + DPIManager::ScaleY(3), recoverButtonWidth, DPIManager::ScaleY(24), SWP_NOZORDER);
 
     ResizeListViewColumns();
     UpdateTabViews(false);
@@ -561,6 +570,7 @@ void UpdateTabViews(bool refreshContent) {
     ShowWindow(hListView, tabIndex == 0 ? SW_SHOW : SW_HIDE);
     ShowWindow(hRichEdit, tabIndex == 0 ? SW_HIDE : SW_SHOW);
     if (hButtonCopyHeader) ShowWindow(hButtonCopyHeader, tabIndex == 0 ? SW_HIDE : SW_SHOW);
+    if (hButtonRecoverType) ShowWindow(hButtonRecoverType, tabIndex == 0 ? SW_HIDE : SW_SHOW);
     if (!refreshContent) return;
 
     HTREEITEM selected = TreeView_GetSelection(hTreeView);

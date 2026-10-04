@@ -15,6 +15,7 @@ HWND hButtonSearch = nullptr;
 HWND hButtonSearchHistory = nullptr;
 HWND hButtonClearSearch = nullptr;
 HWND hButtonCopyHeader = nullptr;
+HWND hButtonRecoverType = nullptr;
 HWND hButtonCancelTask = nullptr;
 HWND hProgressTask = nullptr;
 HWND hTooltip = nullptr;
@@ -32,6 +33,7 @@ bool g_pdbLoaded = false;
 NumberDisplayMode g_numberMode = NUMBER_HEX;
 bool g_expandBaseClasses = false;
 std::wstring g_currentLanguage = L"zh-CN";
+std::wstring g_headerViewTypeName;
 
 WNDPROC g_pOldEditProc = nullptr;
 WNDPROC g_pOldClearButtonProc = nullptr;

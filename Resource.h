@@ -65,6 +65,7 @@
 #define ID_BUTTON_SEARCH                1007
 #define ID_BUTTON_SEARCH_HISTORY        3011
 #define ID_BUTTON_COPY_HEADER           1110
+#define ID_BUTTON_RECOVER_TYPE          1111
 
 #define ID_EXPAND_BASE_CLASSES          3004
 #define ID_LANGUAGE_ZH_CN               3005

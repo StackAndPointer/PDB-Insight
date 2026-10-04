@@ -192,6 +192,11 @@ void SettingsManager::UpdateMirrorControls() {
     EnableWindow(m_editMirrorUrl, enabled);
 }
 
+void SettingsManager::PersistOverrideProfile() {
+    const std::wstring configured = ConfigManager::GetInstance().GetOverrideProfilePath();
+    if (configured.empty()) return;
+    TypeOverrideStore::GetInstance().Save(configured);
+}
 bool SettingsManager::SaveSettings(HWND owner) {
     bool useMirror = SendMessageW(m_checkUseMirror, BM_GETCHECK, 0, 0) == BST_CHECKED;
     int length = GetWindowTextLengthW(m_editMirrorUrl) + 1;

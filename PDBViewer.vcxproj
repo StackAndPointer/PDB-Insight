@@ -166,6 +166,7 @@
     <ClInclude Include="src\Managers\SettingsManager.h" />
     <ClInclude Include="src\Managers\TreeNodeHelper.h" />
     <ClInclude Include="src\Managers\TreeViewManager.h" />
+    <ClInclude Include="src\Managers\TypeRecoveryManager.h" />
     <ClInclude Include="src\PDB\cvConst.h" />
     <ClInclude Include="src\PDB\dia2.h" />
     <ClInclude Include="src\PDB\diaCreate.h" />
@@ -210,6 +211,7 @@
     <ClCompile Include="src\Managers\SettingsManager.cpp" />
     <ClCompile Include="src\Managers\TreeNodeHelper.cpp" />
     <ClCompile Include="src\Managers\TreeViewManager.cpp" />
+    <ClCompile Include="src\Managers\TypeRecoveryManager.cpp" />
     <ClCompile Include="src\PDB\diaCreate.cpp" />
     <ClCompile Include="src\PDB\PDBExporter.cpp" />
     <ClCompile Include="src\PDB\PDBHeaderGenerator.cpp" />

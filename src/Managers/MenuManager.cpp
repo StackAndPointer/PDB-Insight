@@ -98,6 +98,7 @@ void RebuildMenu(HWND hWnd)
     
     HMENU hToolsMenu = CreatePopupMenu();
     AppendMenuW(hToolsMenu, MF_STRING, ID_MENU_SETTINGS, LanguageManager::GetInstance().GetString(L"menu_settings", L"导出头文件设置(&S)...").c_str());
+    AppendMenuW(hToolsMenu, MF_STRING, ID_BUTTON_RECOVER_TYPE, LanguageManager::GetInstance().GetString(L"button_recover_type", L"修正类型...").c_str());
     AppendMenuW(hToolsMenu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(hToolsMenu, MF_STRING, ID_ASSOCIATE_PDB, LanguageManager::GetInstance().GetString(L"menu_associate_pdb", L"关联 PDB 文件(&A)").c_str());
     AppendMenuW(hToolsMenu, MF_STRING, ID_UNASSOCIATE_PDB, LanguageManager::GetInstance().GetString(L"menu_unassociate_pdb", L"取消关联 PDB 文件(&U)").c_str());
@@ -113,6 +114,7 @@ void RefreshLanguage(HWND hWnd)
     SetWindowTextW(hButtonSearch, LanguageManager::GetInstance().GetString(L"button_search", L"搜索").c_str());
     SetWindowTextW(hButtonSearchHistory, L"▼");
     if (hButtonCopyHeader) SetWindowTextW(hButtonCopyHeader, LANG_STR(L"menu_copy").c_str());
+    if (hButtonRecoverType) SetWindowTextW(hButtonRecoverType, LANG_STR(L"button_recover_type").c_str());
     SetWindowTextW(hButtonCancelTask, LANG_STR(L"button_cancel_task").c_str());
     SendMessageW(hEditSearch, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(LANG_STR(L"search_placeholder").c_str()));
     UpdateControlTooltips();

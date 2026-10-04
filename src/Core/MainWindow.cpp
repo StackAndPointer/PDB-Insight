@@ -13,6 +13,7 @@
 #include "CommandLineManager.h"
 #include "LoadingManager.h"
 #include "TypeOverrideStore.h"
+#include "TypeRecoveryManager.h"
 
 #pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "shell32.lib")
@@ -146,6 +147,9 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam) 
             return 0;
         case ID_EDIT_COPY:
             CopyFocusedContent();
+            return 0;
+        case ID_BUTTON_RECOVER_TYPE:
+            RecoverCurrentType(hWnd);
             return 0;
         case ID_BUTTON_COPY_HEADER:
             CopyHeaderText();
