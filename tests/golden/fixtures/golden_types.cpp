@@ -123,6 +123,16 @@ struct GoldenTemplateWithExternal
     struct GoldenOpaqueExternal* opaque;
 };
 
+struct GoldenExternalBase
+{
+    int baseValue;
+};
+
+struct GoldenInheritsExternal : GoldenExternalBase
+{
+    int payload;
+};
+
 struct GoldenUsesTemplate
 {
     GoldenTemplate<int> concrete;
@@ -182,6 +192,7 @@ extern "C" __declspec(dllexport) int GoldenFixtureAnchor(GoldenDerived *d,
                                                          GoldenWithVTable *v,
                                                          GoldenUsesTemplate *t,
                                                          GoldenTemplateWithExternal *te,
+                                                         GoldenInheritsExternal *ie,
                                                          GoldenTemplate<int> *ti,
                                                          GoldenTemplate<float> *tf,
                                                          GoldenEnum *e,
@@ -191,6 +202,7 @@ extern "C" __declspec(dllexport) int GoldenFixtureAnchor(GoldenDerived *d,
     return d->derived + a->asInt + ft->leading + ft->second + na->trailing + nwa->value.payload.asInt + static_cast<int>(b->low) + n->inner.value +
            v->payload + static_cast<int>(t->concrete.value) +
            static_cast<int>(te->concrete.value) + ti->value +
+           ie->payload +
            static_cast<int>(tf->value) + static_cast<int>(*e) +
            pd->tail + vd->bottom;
 }

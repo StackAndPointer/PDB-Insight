@@ -782,6 +782,43 @@ if (-not $mixedLayout) { throw 'JSON layout is missing GoldenTemplateWithExterna
 if ($mixedLayout.grade -ne 'partial') {
     throw "GoldenTemplateWithExternal grade was '$($mixedLayout.grade)', expected 'partial'."
 }
+if ($mixedLayout.compileability.blocksCompile -ne $false -or
+    $mixedLayout.compileability.requiresExternalDeclarations -ne $false) {
+    throw 'GoldenTemplateWithExternal must stay partial without treating a forward-declared pointer target as a compile block in this fixture.'
+}
+
+$templateLayout = $typesByName['GoldenTemplate<int>']
+if (-not $templateLayout) { throw 'JSON layout is missing GoldenTemplate<int>.' }
+if ($templateLayout.compileability.blocksCompile -ne $false -or
+    $templateLayout.compileability.requiresExternalDeclarations -ne $false) {
+    throw 'GoldenTemplate<int> must report that template readability alone does not block compilation or require external declarations.'
+}
+
+$externalBaseJsonPath = Join-Path $exportRoot 'external-base-json'
+New-Item -ItemType Directory -Path $externalBaseJsonPath -Force | Out-Null
+$externalBaseLayoutPath = Join-Path $externalBaseJsonPath 'layout.json'
+if (Test-Path -LiteralPath $externalBaseLayoutPath) {
+    Remove-Item -LiteralPath $externalBaseLayoutPath -Force
+}
+Invoke-PdbInsight @('-q', '--no-cache', '--type', 'GoldenInheritsExternal',
+    '--no-base-types', '-e', 'json', '-o', $externalBaseLayoutPath, $fixturePdb) | Out-Null
+$externalBaseDeadline = (Get-Date).AddSeconds(20)
+$externalBaseLayout = $null
+while ((Get-Date) -lt $externalBaseDeadline) {
+    try {
+        $candidate = Get-Content -LiteralPath $externalBaseLayoutPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($candidate.types.Count -gt 0) { $externalBaseLayout = $candidate; break }
+    } catch { }
+    Start-Sleep -Milliseconds 100
+}
+if (-not $externalBaseLayout) {
+    throw 'External-base JSON export produced no layout.'
+}
+$externalBaseType = @($externalBaseLayout.types | Where-Object { $_.name -eq 'GoldenInheritsExternal' })[0]
+if (-not $externalBaseType) {
+    throw 'External-base JSON export is missing GoldenInheritsExternal.'
+}
+
 $mixedHeaderPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot 'GoldenTemplateWithExternal.h'))
 Invoke-PdbInsight @('--no-cache', '-e', 'header', '-c', 'GoldenTemplateWithExternal', '-o', $mixedHeaderPath, $fixturePdb) | Out-Null
 $mixedDeadline = (Get-Date).AddSeconds(20)

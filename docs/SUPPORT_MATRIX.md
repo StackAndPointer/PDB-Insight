@@ -16,7 +16,11 @@ Every generated header starts with the grade and a list of known issues. JSON
 exports expose the same information in each type's `grade` and `issues` fields,
 plus structured `compileability` flags (`blocksCompile` and
 `requiresExternalDeclarations`) so automation can distinguish a readable layout
-from a declaration that should compile with local dependencies. The golden test
+from a declaration that should compile with local dependencies.
+`requiresExternalDeclarations` is true specifically when an external type or
+base spelling blocks compilation but could be unblocked by supplying a
+declaration; unresolved type identity leaves it false even when `blocksCompile`
+is true. The golden test
 suite renders the fixture PDB and asserts grades, sizes, member offsets, base
 offsets, bitfield positions, vtable slots, and structured compileability against
 `tests/golden/expected/layout.json`. Graded headers that claim they are not

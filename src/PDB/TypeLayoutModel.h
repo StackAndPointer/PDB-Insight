@@ -43,9 +43,13 @@ struct TypeLayoutMember {
 struct TypeLayoutIssue {
     std::wstring code;
     std::wstring detail;
-    // True when this issue prevents the emitted declaration from compiling
-    // without an external declaration or include.
+    // True when this issue prevents the emitted declaration from compiling.
     bool blocksCompile = false;
+    // True when the issue is specifically an external dependency that could
+    // compile once the caller supplies a declaration or include. Kept separate
+    // from blocksCompile so consumers can tell "needs a header" apart from
+    // "the PDB did not contain enough identity to spell the type".
+    bool requiresExternalDeclaration = false;
 };
 
 struct TemplateInstanceInfo {

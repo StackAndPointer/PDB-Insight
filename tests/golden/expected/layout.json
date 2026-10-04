@@ -164,6 +164,10 @@
       "kind": "struct",
       "size": 16,
       "grade": "partial",
+      "compileability": {
+        "blocksCompile": false,
+        "requiresExternalDeclarations": false
+      },
       "members": [
         { "name": "value", "type": "int", "offset": 0 },
         { "name": "pointer", "type": "int *", "offset": 8 }
@@ -184,9 +188,29 @@
       "kind": "struct",
       "size": 24,
       "grade": "partial",
+      "compileability": {
+        "blocksCompile": false,
+        "requiresExternalDeclarations": false
+      },
       "members": [
         { "name": "concrete", "type": "GoldenTemplate<int>", "offset": 0 },
         { "name": "pointer", "type": "GoldenTemplate<float> *", "offset": 16 }
+      ]
+    },
+    {
+      "name": "GoldenInheritsExternal",
+      "kind": "struct",
+      "size": 8,
+      "grade": "unresolved",
+      "compileability": {
+        "blocksCompile": true,
+        "requiresExternalDeclarations": true
+      },
+      "bases": [
+        { "name": "GoldenExternalBase", "offset": 0, "access": "public" }
+      ],
+      "members": [
+        { "name": "payload", "type": "int", "offset": 4 }
       ]
     },
     {

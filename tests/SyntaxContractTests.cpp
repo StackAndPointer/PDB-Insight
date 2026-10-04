@@ -491,6 +491,21 @@ int main() {
         return 26;
     }
 
+    // Compileability flags are part of the machine-readable contract, not a
+    // display detail. External type issues are the case where supplying a
+    // declaration can unblock compilation; unresolved identity is not.
+    TypeLayoutModel externalLayout;
+    externalLayout.issues.push_back(
+        { L"external_type", L"MissingType", true, true });
+    TypeLayoutModel unresolvedLayout;
+    unresolvedLayout.issues.push_back(
+        { L"unresolved_type", L"", true, false });
+    if (!externalLayout.issues.front().requiresExternalDeclaration ||
+        unresolvedLayout.issues.front().requiresExternalDeclaration) {
+        std::wcerr << L"Compileability must distinguish external declarations from unresolved identity.\n";
+        return 31;
+    }
+
     std::wcout << L"Syntax contract checks passed.\n";
     return 0;
 }

@@ -527,13 +527,18 @@ bool PDBExporter::ExportToJson(const ModuleInfo& moduleInfo, const std::wstring&
             json << L"      \"alignment\": " << type.alignment << L",\n";
             json << L"      \"grade\": \"" << TypeLayoutModel::GradeName(layout.grade) << L"\",\n";
             bool blocksCompile = false;
+            bool requiresExternalDeclarations = false;
             for (const auto& issue : layout.issues) {
-                if (issue.blocksCompile) { blocksCompile = true; break; }
+                if (issue.blocksCompile) blocksCompile = true;
+                if (issue.requiresExternalDeclaration) {
+                    requiresExternalDeclarations = true;
+                }
             }
             json << L"      \"compileability\": { \"blocksCompile\": "
                  << (blocksCompile ? L"true" : L"false")
                  << L", \"requiresExternalDeclarations\": "
-                 << (blocksCompile ? L"true" : L"false") << L" },\n";
+                 << (requiresExternalDeclarations ? L"true" : L"false")
+                 << L" },\n";
             json << L"      \"nestedTypes\": ";
             writeNestedTypes(json, layout.nestedTypes);
             json << L",\n";
@@ -614,13 +619,18 @@ bool PDBExporter::ExportToJson(const ModuleInfo& moduleInfo, const std::wstring&
                 typesByName << L"      \"alignment\": " << type.alignment << L",\n";
                 typesByName << L"      \"grade\": \"" << TypeLayoutModel::GradeName(layout.grade) << L"\",\n";
                 bool blocksCompile = false;
+                bool requiresExternalDeclarations = false;
                 for (const auto& issue : layout.issues) {
-                    if (issue.blocksCompile) { blocksCompile = true; break; }
+                    if (issue.blocksCompile) blocksCompile = true;
+                    if (issue.requiresExternalDeclaration) {
+                        requiresExternalDeclarations = true;
+                    }
                 }
                 typesByName << L"      \"compileability\": { \"blocksCompile\": "
                             << (blocksCompile ? L"true" : L"false")
                             << L", \"requiresExternalDeclarations\": "
-                            << (blocksCompile ? L"true" : L"false") << L" },\n";
+                            << (requiresExternalDeclarations ? L"true" : L"false")
+                            << L" },\n";
                 typesByName << L"      \"nestedTypes\": ";
                 writeNestedTypes(typesByName, layout.nestedTypes);
                 typesByName << L",\n";
