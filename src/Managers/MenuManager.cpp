@@ -68,6 +68,8 @@ void RebuildMenu(HWND hWnd)
     AppendMenuW(hFileMenu, MF_STRING, ID_MENU_EXPORT_FUNCTIONS_CSV, LanguageManager::GetInstance().GetString(L"menu_export_functions_csv", L"导出函数为 CSV(&F)...").c_str());
     AppendMenuW(hFileMenu, MF_STRING, ID_MENU_EXPORT_CLASSES_CSV, LanguageManager::GetInstance().GetString(L"menu_export_classes_csv", L"导出类为 CSV(&L)...").c_str());
     AppendMenuW(hFileMenu, MF_STRING, ID_MENU_EXPORT_XML, LanguageManager::GetInstance().GetString(L"menu_export_xml", L"导出为 XML(&X)...").c_str());
+    AppendMenuW(hFileMenu, MF_STRING, ID_MENU_EXPORT_JSON, LanguageManager::GetInstance().GetString(L"menu_export_json", L"导出为 JSON(&J)...").c_str());
+    AppendMenuW(hFileMenu, MF_STRING, ID_MENU_EXPORT_ABI_DIFF, LanguageManager::GetInstance().GetString(L"menu_export_abi_diff", L"导出 ABI 差异 JSON(&D)...").c_str());
     AppendMenuW(hFileMenu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(hFileMenu, MF_STRING, ID_MENU_EXPORT_HEADER, LanguageManager::GetInstance().GetString(L"menu_export_header", L"导出当前类头文件(&H)...").c_str());
     AppendMenuW(hFileMenu, MF_STRING, ID_MENU_EXPORT_ALL_HEADERS, LanguageManager::GetInstance().GetString(L"menu_export_all_headers", L"导出所有头文件(&A)...").c_str());

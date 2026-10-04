@@ -8,6 +8,8 @@
     "menu_export_functions_csv": "Export Functions as CSV(&F)...",
     "menu_export_classes_csv": "Export Classes as CSV(&L)...",
     "menu_export_xml": "Export as XML(&X)...",
+    "menu_export_json": "Export as JSON(&J)...",
+    "menu_export_abi_diff": "Export ABI Diff as JSON(&D)...",
     "menu_export_header": "Export Current Class Header(&H)...",
     "menu_export_all_headers": "Export All Headers(&A)...",
     "menu_export_enums_h": "Export All Classes to Enums.h(&E)...",
@@ -113,6 +115,7 @@
     "filter_all": "All Files (*.*)",
     "filter_csv": "CSV Files (*.csv)",
     "filter_xml": "XML Files (*.xml)",
+    "filter_json": "JSON Files (*.json)",
     "filter_header": "Header Files (*.h)",
     
     "dlg_save_header": "Select directory to save header files",

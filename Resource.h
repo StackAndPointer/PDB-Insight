@@ -46,6 +46,8 @@
 #define ID_MENU_OPEN_DLL                2011
 #define ID_MENU_SETTINGS                2012
 #define ID_EDIT_COPY                    2013
+#define ID_MENU_EXPORT_JSON             2014
+#define ID_MENU_EXPORT_ABI_DIFF         2015
 
 #define ID_BUTTON_CLEAR_SEARCH          1108
 #define ID_BUTTON_CANCEL_TASK           1109

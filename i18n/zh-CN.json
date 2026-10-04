@@ -8,6 +8,8 @@
     "menu_export_functions_csv": "导出函数为 CSV(&F)...",
     "menu_export_classes_csv": "导出类为 CSV(&L)...",
     "menu_export_xml": "导出为 XML(&X)...",
+    "menu_export_json": "导出为 JSON(&J)...",
+    "menu_export_abi_diff": "导出 ABI 差异 JSON(&D)...",
     "menu_export_header": "导出当前类头文件(&H)...",
     "menu_export_all_headers": "导出所有头文件(&A)...",
     "menu_export_enums_h": "导出所有类到 Enums.h(&E)...",
@@ -113,6 +115,7 @@
     "filter_all": "所有文件 (*.*)",
     "filter_csv": "CSV 文件 (*.csv)",
     "filter_xml": "XML 文件 (*.xml)",
+    "filter_json": "JSON 文件 (*.json)",
     "filter_header": "头文件 (*.h)",
     
     "dlg_save_header": "选择保存头文件的目录",
