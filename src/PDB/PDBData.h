@@ -121,6 +121,9 @@ struct MemberVariableInfo {
     bool typeAlignmentKnown = false;
     bool isBitfield = false;
     bool isAnonymous = false;
+    // True when this member belongs to a repeating-offset group that DIA
+    // flattened out of an anonymous union in the enclosing record.
+    bool isUnionMember = false;
     std::shared_ptr<ClassInfo> anonymousType;
 };
 

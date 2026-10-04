@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include "PDBData.h"
 #include "dia2.h"
@@ -59,8 +59,12 @@ private:
     void ParseEnums(IDiaSymbol* pGlobal, ModuleInfo& moduleInfo);
     void ParseGlobalVariables(IDiaSymbol* pGlobal, ModuleInfo& moduleInfo);
     void ParseClassDetails(IDiaSymbol* pClass, ClassInfo& classInfo);
-    void ParseMemberVariables(IDiaSymbol* owner, std::vector<MemberVariableInfo>& members, int depth = 0);
-    void ReconstructMemberOffsetsIfNeeded(std::vector<MemberVariableInfo>& members);
+    void ParseMemberVariables(IDiaSymbol* owner, std::vector<MemberVariableInfo>& members,
+                              int depth = 0, bool ownerIsUnion = false);
+    void ReconstructMemberOffsetsIfNeeded(std::vector<MemberVariableInfo>& members,
+                                          bool ownerIsUnion);
+    static void DetectFlattenedAnonymousUnionMembers(
+        std::vector<MemberVariableInfo>& members);
     void ParseFunctionDetails(IDiaSymbol* pFunction, FunctionInfo& funcInfo);
     void ParseParameters(IDiaSymbol* pFunction, std::vector<ParameterInfo>& params);
     TypeRef BuildTypeRef(IDiaSymbol* pType, int depth = 0);

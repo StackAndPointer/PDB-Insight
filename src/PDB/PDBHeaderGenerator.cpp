@@ -120,6 +120,7 @@ void AppendLayoutMemberDeclaration(std::wostringstream& ss, const TypeLayoutMemb
             layoutChild.isStatic = child.isStatic;
             layoutChild.isBitfield = child.isBitfield;
             layoutChild.isAnonymous = child.isAnonymous;
+            layoutChild.isUnionMember = child.isUnionMember;
             layoutChild.fromBaseClass = child.fromBaseClass;
             layoutChild.baseClassName = child.baseClassName;
             layoutChild.bitPosition = child.bitPosition;
@@ -170,8 +171,8 @@ void AppendLayoutMembers(std::wostringstream& ss,
                          NumberDisplayMode numberMode, int indentLevel,
                          bool includeOffset, AccessType defaultAccess,
                          const ExportSettings& settings,
-                         bool forceAccessLabels,
-                         LONG offsetBase) {
+                        bool forceAccessLabels,
+                        LONG offsetBase) {
     AccessType currentAccess = PDB_ACCESS_UNKNOWN;
     std::wstring activeBaseClass;
     for (const auto& member : members) {
@@ -226,6 +227,7 @@ void AppendMemberCollection(std::wostringstream& ss,
                             bool emitAccessLabels = true,
                             LONG offsetBase = 0, bool offsetKnown = true) {
     AccessType currentAccess = PDB_ACCESS_UNKNOWN;
+    bool unionEmitted = false;
     std::wstring activeBaseClass;
     for (const auto& member : members) {
         if (member.fromBaseClass && member.baseClassName != activeBaseClass) {
@@ -251,9 +253,17 @@ void AppendMemberCollection(std::wostringstream& ss,
             }
             currentAccess = member.access;
         }
+        if (!member.isUnionMember && unionEmitted) {
+            ss << std::wstring(indentLevel * 4, L' ') << L"};\r\n";
+            unionEmitted = false;
+        }
         AppendMemberDeclaration(ss, member, numberMode,
                                 indentLevel + (emitAccessLabels ? 1 : 0),
                                 includeOffset, settings, offsetBase, offsetKnown);
+    }
+    if (unionEmitted) {
+        unionEmitted = false;
+        ss << std::wstring(indentLevel * 4, L' ') << L"};\r\n";
     }
     if (!activeBaseClass.empty()) {
         ss << std::wstring(indentLevel * 4, L' ')
@@ -292,6 +302,7 @@ void AppendMemberDeclaration(std::wostringstream& ss, const MemberVariableInfo& 
         ss << L"\r\n";
         return;
     }
+
 
     if (member.anonymousType) {
         ss << indent << lang.GetString(
@@ -499,6 +510,7 @@ std::wstring PDBHeaderGenerator::GeneratePureCStructDeclaration(
         expanded.typeAlignmentKnown = member.alignmentKnown;
         expanded.isBitfield = member.isBitfield;
         expanded.isAnonymous = member.isAnonymous;
+        expanded.isUnionMember = member.isUnionMember;
         expanded.anonymousType = member.anonymousLayout;
         allMembers.push_back(std::move(expanded));
     }

@@ -221,9 +221,10 @@ foreach ($typeName in @('GoldenDerived','GoldenAnonymous','GoldenBitfield','Gold
 }
 
 $anonymousHeader = Get-Content -LiteralPath (Join-Path $exportRoot 'GoldenAnonymous.h') -Raw -Encoding UTF8
-Assert-NotContains $anonymousHeader 'nestedY; // 0x8' 'GoldenAnonymous must not reuse a stale offset for anonymous members'
-if ($anonymousHeader -notmatch '\(reconstructed\)|\(重建偏移\)') { throw 'GoldenAnonymous must mark reconstructed anonymous member offsets' }
-Assert-Contains $anonymousHeader 'float asFloat; // 0x4' 'GoldenAnonymous must reconstruct the anonymous union member offset'
+Assert-Contains $anonymousHeader 'float asFloat; // 0x0' 'GoldenAnonymous must keep the union member at its true shared offset'
+Assert-Contains $anonymousHeader 'int nestedX; // 0x4' 'GoldenAnonymous nested struct must follow the union'
+Assert-Contains $anonymousHeader 'int nestedY; // 0x8' 'GoldenAnonymous nested struct must advance normally'
+Assert-NotContains $anonymousHeader '(reconstructed)' 'GoldenAnonymous offsets come from the PDB and must not be reconstructed'
 
 $bitfieldHeader = Get-Content -LiteralPath (Join-Path $exportRoot 'GoldenBitfield.h') -Raw -Encoding UTF8
 if ($bitfieldHeader -notmatch ':\s*3' -or $bitfieldHeader -notmatch ':\s*5') {
@@ -371,14 +372,14 @@ if ($derivedLayout.bases[1].name -ne 'GoldenBaseB' -or $derivedLayout.bases[1].o
 
 $anonymousLayout = $typesByName['GoldenAnonymous']
 if (-not $anonymousLayout) { throw 'JSON layout is missing GoldenAnonymous.' }
-if ($anonymousLayout.grade -ne 'layout-only') {
-    throw "GoldenAnonymous grade was '$($anonymousLayout.grade)', expected 'layout-only'."
+if ($anonymousLayout.grade -ne 'exact') {
+    throw "GoldenAnonymous grade was '$($anonymousLayout.grade)', expected 'exact'."
 }
 $anonymousOffsets = @{}
 foreach ($member in @($anonymousLayout.members)) {
     $anonymousOffsets[[string]$member.name] = $member.offset
 }
-foreach ($pair in @{ asInt = 0; asFloat = 4; nestedX = 8; nestedY = 12 }.GetEnumerator()) {
+foreach ($pair in @{ asInt = 0; asFloat = 0; nestedX = 4; nestedY = 8 }.GetEnumerator()) {
     if (-not $anonymousOffsets.ContainsKey($pair.Key) -or $anonymousOffsets[$pair.Key] -ne $pair.Value) {
         throw "GoldenAnonymous member '$($pair.Key)' must sit at offset $($pair.Value)."
     }
