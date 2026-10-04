@@ -316,8 +316,14 @@ void ShowHeaderView(HTREEITEM hItem)
         }
     }
 
-    SetWindowTextW(hRichEdit, content.c_str());
-    ApplyHeaderRenderPlan(hRichEdit, BuildHeaderRenderPlan(content));
+    // Only touch the control when the text actually changed. Re-applying the
+    // render plan on every refresh resets EM_EXSETSEL and wipes out the range
+    // the user just drag-selected.
+    const std::wstring currentText = ReadRichEditText(hRichEdit);
+    if (currentText != content) {
+        SetWindowTextW(hRichEdit, content.c_str());
+        ApplyHeaderRenderPlan(hRichEdit, BuildHeaderRenderPlan(content));
+    }
 }
 
 void SetRichEditRangeBold(HWND hRichEdit, LONG start, LONG end)

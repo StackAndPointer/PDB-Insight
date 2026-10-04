@@ -239,8 +239,12 @@ LONG RichEditCharFromPoint(HWND hWnd, LPARAM lParam) {
 LRESULT CALLBACK RichEditProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam) {
     if (message == WM_KEYDOWN && GetKeyState(VK_CONTROL) < 0) {
         if (wParam == 'C') {
-            SendMessageW(hWnd, WM_COPY, 0, 0);
-            return 0;
+            CHARRANGE selection{};
+            SendMessageW(hWnd, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&selection));
+            if (selection.cpMin != selection.cpMax) {
+                SendMessageW(hWnd, WM_COPY, 0, 0);
+                return 0;
+            }
         }
         if (wParam == 'F') {
             CHARRANGE selection{};
@@ -254,8 +258,6 @@ LRESULT CALLBACK RichEditProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lPa
                     text.substr(selection.cpMin, selection.cpMax - selection.cpMin);
                 SetWindowTextW(hEditSearch, selected.c_str());
                 SearchItems(selected);
-            } else {
-                SetFocus(hEditSearch);
             }
             return 0;
         }
