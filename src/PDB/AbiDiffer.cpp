@@ -81,8 +81,15 @@ void CompareType(const ClassInfo& before, const ClassInfo& after,
 
     std::map<std::wstring, const MemberVariableInfo*> beforeMembers;
     std::map<std::wstring, const MemberVariableInfo*> afterMembers;
-    for (const auto& member : before.members) beforeMembers[member.name] = &member;
-    for (const auto& member : after.members) afterMembers[member.name] = &member;
+    // Anonymous members have no source name; keying them by an empty string
+    // makes unrelated unnamed members collide. Only compare named members so
+    // the ABI report never invents a change with an empty detail.
+    for (const auto& member : before.members) {
+        if (!member.name.empty()) beforeMembers[member.name] = &member;
+    }
+    for (const auto& member : after.members) {
+        if (!member.name.empty()) afterMembers[member.name] = &member;
+    }
     for (const auto& entry : beforeMembers) {
         auto it = afterMembers.find(entry.first);
         if (it == afterMembers.end()) {
@@ -114,8 +121,12 @@ void CompareType(const ClassInfo& before, const ClassInfo& after,
 
     std::map<std::wstring, const VirtualFunctionInfo*> beforeVirtual;
     std::map<std::wstring, const VirtualFunctionInfo*> afterVirtual;
-    for (const auto& function : before.virtualFunctions) beforeVirtual[function.name] = &function;
-    for (const auto& function : after.virtualFunctions) afterVirtual[function.name] = &function;
+    for (const auto& function : before.virtualFunctions) {
+        if (!function.name.empty()) beforeVirtual[function.name] = &function;
+    }
+    for (const auto& function : after.virtualFunctions) {
+        if (!function.name.empty()) afterVirtual[function.name] = &function;
+    }
     for (const auto& entry : beforeVirtual) {
         auto it = afterVirtual.find(entry.first);
         if (it == afterVirtual.end()) {
