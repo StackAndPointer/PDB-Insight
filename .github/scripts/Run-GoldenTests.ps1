@@ -1136,6 +1136,26 @@ Assert-Contains (Get-Content -LiteralPath $formatOutputs['xml'] -Raw -Encoding U
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['xml'] -Raw -Encoding UTF8) 'isUnionMember="true"' 'CLI xml export must expose flattened anonymous-union member flags'
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['xml'] -Raw -Encoding UTF8) 'unionGroup="1"' 'CLI xml export must expose flattened anonymous-union group identity'
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['xml'] -Raw -Encoding UTF8) 'isAnonymous="' 'CLI xml export must expose anonymity flags'
+
+# The XML export must also carry expanded base-class members with their origin
+# base and resolved offsets, so structured consumers see the same layout the
+# classes-csv export does.
+$xmlFullText = Get-Content -LiteralPath $formatOutputs['xml'] -Raw -Encoding UTF8
+$xmlDerivedStruct = $xmlFullText.IndexOf('<Struct name="GoldenDerived"')
+if ($xmlDerivedStruct -lt 0) {
+    throw 'XML export must include the GoldenDerived struct.'
+}
+$xmlDerivedStructText = $xmlFullText.Substring($xmlDerivedStruct,
+    [Math]::Min(1200, $xmlFullText.Length - $xmlDerivedStruct))
+if ($xmlDerivedStructText -notmatch '<Member name="GoldenBaseA::baseA" type="int" offset="0"') {
+    throw 'XML export must emit GoldenBaseA::baseA at offset 0 when base expansion is on.'
+}
+if ($xmlDerivedStructText -notmatch '<Member name="GoldenBaseB::baseB" type="int" offset="4"') {
+    throw 'XML export must emit GoldenBaseB::baseB at offset 4 when base expansion is on.'
+}
+if ($xmlDerivedStructText -notmatch 'isBaseClass="true"') {
+    throw 'XML export must mark expanded base-class members with isBaseClass.'
+}
 $formatJsonText = Get-Content -LiteralPath $formatOutputs['json'] -Raw -Encoding UTF8
 Assert-Contains $formatJsonText '"schema": "pdb-insight.layout/4"' 'CLI json export must use the layout schema'
 Assert-Contains $formatJsonText '"schemaVersion": 4' 'CLI json export must expose the numeric layout schema version'
