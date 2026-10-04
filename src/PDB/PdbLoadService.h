@@ -26,5 +26,6 @@ public:
         bool allowCache,
         bool saveCache,
         std::function<void(int, const std::wstring&)> progress = nullptr,
-        std::function<bool()> cancelled = nullptr);
+        std::function<bool()> cancelled = nullptr,
+        bool reconstructNestedTypes = true);
 };

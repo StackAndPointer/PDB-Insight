@@ -78,7 +78,8 @@ bool LoadingManager::StartTask(HWND owner, const std::wstring& path, bool downlo
             [task](int percent, const std::wstring& status) {
                 PostProgress(task, percent, status);
             },
-            [task]() { return task->cancelled.load(); });
+            [task]() { return task->cancelled.load(); },
+            ConfigManager::GetInstance().GetExportSettings().reconstructNestedTypes);
         result->openMs = loadResult.openMs;
         result->parseMs = loadResult.parseMs;
         result->fromCache = loadResult.fromCache;

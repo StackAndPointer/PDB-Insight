@@ -16,7 +16,8 @@ PdbLoadResult PdbLoadService::Load(
     bool allowCache,
     bool saveCache,
     std::function<void(int, const std::wstring&)> progress,
-    std::function<bool()> cancelled) {
+    std::function<bool()> cancelled,
+    bool reconstructNestedTypes) {
     PdbLoadResult result;
     result.pdbPath = pdbPath;
     if (cancelled && cancelled()) {
@@ -27,6 +28,7 @@ PdbLoadResult PdbLoadService::Load(
     PDBParser parser;
     parser.SetProgressCallback(std::move(progress));
     parser.SetCancellationCallback(std::move(cancelled));
+    parser.SetReconstructNestedTypes(reconstructNestedTypes);
 
     const auto openStart = std::chrono::steady_clock::now();
     if (!parser.LoadPDB(pdbPath)) {

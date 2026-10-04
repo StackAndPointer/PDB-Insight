@@ -292,7 +292,9 @@ int CommandLineManager::RunCommandLine() const {
             if (percent < 100 && percent - lastReportedProgress < 5) return;
             lastReportedProgress = percent;
             WriteCommandLineLine(errorOutput, L"Progress " + std::to_wstring(percent) + L"%: " + status);
-        });
+        },
+        nullptr,
+        ConfigManager::GetInstance().GetExportSettings().reconstructNestedTypes);
     if (!loadResult.success) {
         WriteCommandLineLine(errorOutput, L"Failed to open PDB: " + loadResult.errorMessage);
         return 3;
@@ -316,7 +318,9 @@ int CommandLineManager::RunCommandLine() const {
             L"",
             m_options.useCache && configCacheEnabled,
             m_options.useCache && configCacheEnabled,
-            nullptr);
+            nullptr,
+            nullptr,
+            ConfigManager::GetInstance().GetExportSettings().reconstructNestedTypes);
         if (!baseline.success) {
             WriteCommandLineLine(errorOutput,
                 L"Failed to open baseline PDB: " + baseline.errorMessage);

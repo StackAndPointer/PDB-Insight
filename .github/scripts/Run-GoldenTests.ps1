@@ -78,6 +78,7 @@ $configLines = @(
     'exportRemoveVoidParams=1'
     'exportIDACompatible=0'
     'exportIncludeEnumsInEnumsH=1'
+    'exportReconstructNestedTypes=1'
 )
 Set-Content -LiteralPath $configPath -Value $configLines -Encoding UTF8
 
@@ -486,6 +487,32 @@ if ($nestedTypeEntries.Count -lt 1) {
 if ($nestedTypeEntries[0].name -ne 'Inner' -or $nestedTypeEntries[0].kind -ne 'struct') {
     throw "GoldenNested nested type must be reported as struct Inner, got '$($nestedTypeEntries[0].name)'."
 }
+
+# The nested-type reconstruction can be disabled through configuration. When it
+# is off, the model must not claim nested types and the header must still parse.
+$nestedConfigLines = Get-Content -LiteralPath $configPath -Encoding UTF8
+$nestedConfigLines = $nestedConfigLines -replace '^exportReconstructNestedTypes=.*$', 'exportReconstructNestedTypes=0'
+if ($nestedConfigLines -notmatch '^exportReconstructNestedTypes=') {
+    $nestedConfigLines += 'exportReconstructNestedTypes=0'
+}
+Set-Content -LiteralPath $configPath -Value $nestedConfigLines -Encoding UTF8
+$nestedOffPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot 'GoldenNested_nested_off.json'))
+Invoke-PdbInsight @('-q', '--no-cache', '-e', 'json', '-o', $nestedOffPath, $fixturePdb) | Out-Null
+$nestedOffDeadline = (Get-Date).AddSeconds(20)
+$nestedOffLayout = $null
+while ((Get-Date) -lt $nestedOffDeadline) {
+    try {
+        $nestedOffLayout = Get-Content -LiteralPath $nestedOffPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($nestedOffLayout.types.Count -gt 0) { break }
+    } catch { }
+    Start-Sleep -Milliseconds 150
+}
+if (-not $nestedOffLayout) { throw 'Nested-disabled JSON export failed.' }
+if (@($nestedOffLayout.typesByName.GoldenNested.nestedTypes).Count -ne 0) {
+    throw 'Disabling nested-type reconstruction must clear GoldenNested nestedTypes.'
+}
+$nestedConfigLines = $nestedConfigLines -replace '^exportReconstructNestedTypes=0$', 'exportReconstructNestedTypes=1'
+Set-Content -LiteralPath $configPath -Value $nestedConfigLines -Encoding UTF8
 
 $virtualBaseLayout = $typesByName['GoldenVirtualBase']
 if (-not $virtualBaseLayout) { throw 'JSON layout is missing GoldenVirtualBase.' }

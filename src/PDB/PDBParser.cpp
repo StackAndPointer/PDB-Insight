@@ -1107,7 +1107,9 @@ void PDBParser::ParseClassDetails(IDiaSymbol* pClass, ClassInfo& classInfo) {
     // reachable from the global UDT enumeration, yet members refer to them via
     // the qualified spelling `Outer::Inner`. Parse them so generated headers can
     // define the nested aggregate before the member that uses it.
-    ParseNestedTypes(pClass, classInfo);
+    if (m_reconstructNestedTypes) {
+        ParseNestedTypes(pClass, classInfo);
+    }
     IDiaEnumSymbols* pEnumFunc = nullptr;
     if (SUCCEEDED(pClass->findChildren(SymTagFunction, nullptr, nsNone, &pEnumFunc)) && pEnumFunc) {
         IDiaSymbol* pFunc = nullptr;
