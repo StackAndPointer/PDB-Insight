@@ -18,6 +18,11 @@ The golden test suite renders the fixture PDB and asserts grades, sizes, member
 offsets, base offsets, bitfield positions, and vtable slots against
 `tests/golden/expected/layout.json`.
 
+Grade precedence is conservative: any unresolved or external type issue keeps a
+type at `unresolved`, even when the same declaration also contains a readable
+template instantiation. A type is only `partial` when its remaining gaps are
+limited to template spelling or anonymous naming.
+
 ## Type Coverage
 
 | Type or feature | Reconstruction | Notes |
@@ -60,6 +65,11 @@ the PDB signature derived from its GUID and Age, so a regenerated PDB with a
 different identity will not reuse stale type data. The default cache path is
 the PDB path with a `.pdbcache` suffix.
 
+Cache records include the flattened anonymous-union member flag. The cache
+schema version is bumped whenever a field that affects reconstruction semantics
+is added, so old `.pdbcache` files are ignored instead of silently loading an
+outdated layout.
+
 ## Export Formats
 
 | Format | Intended use |
@@ -82,6 +92,10 @@ and virtual-function additions, removals, and index changes.
 Breaking changes are marked conservatively. Removing a type or member, changing
 an offset or size, changing a base class, and changing a vtable slot are treated
 as breaking. Adding a type is non-breaking.
+
+Unnamed members are not matched by name during diffing; they are omitted from
+member comparisons rather than compared against unrelated anonymous members.
+This avoids false reports with empty member details.
 
 ## Known Limitations
 
