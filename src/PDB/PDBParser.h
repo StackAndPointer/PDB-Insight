@@ -59,6 +59,7 @@ private:
     void ParseEnums(IDiaSymbol* pGlobal, ModuleInfo& moduleInfo);
     void ParseGlobalVariables(IDiaSymbol* pGlobal, ModuleInfo& moduleInfo);
     void ParseClassDetails(IDiaSymbol* pClass, ClassInfo& classInfo);
+    void ParseNestedTypes(IDiaSymbol* pClass, ClassInfo& classInfo, int depth = 0);
     void ParseMemberVariables(IDiaSymbol* owner, std::vector<MemberVariableInfo>& members,
                               int depth = 0, bool ownerIsUnion = false);
     void ReconstructMemberOffsetsIfNeeded(std::vector<MemberVariableInfo>& members,

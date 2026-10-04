@@ -1103,6 +1103,11 @@ void PDBParser::ParseClassDetails(IDiaSymbol* pClass, ClassInfo& classInfo) {
         pEnumBase->Release();
     }
     ParseMemberVariables(pClass, classInfo.members);
+    // Nested UDTs (for example `struct Outer { struct Inner {}; };`) are not
+    // reachable from the global UDT enumeration, yet members refer to them via
+    // the qualified spelling `Outer::Inner`. Parse them so generated headers can
+    // define the nested aggregate before the member that uses it.
+    ParseNestedTypes(pClass, classInfo);
     IDiaEnumSymbols* pEnumFunc = nullptr;
     if (SUCCEEDED(pClass->findChildren(SymTagFunction, nullptr, nsNone, &pEnumFunc)) && pEnumFunc) {
         IDiaSymbol* pFunc = nullptr;
@@ -1143,6 +1148,42 @@ void PDBParser::ParseClassDetails(IDiaSymbol* pClass, ClassInfo& classInfo) {
         pEnumFunc->Release();
     }
     DeriveClassAlignment(classInfo);
+}
+
+void PDBParser::ParseNestedTypes(IDiaSymbol* pClass, ClassInfo& classInfo, int depth) {
+    if (!pClass || depth > 8) return;
+    IDiaEnumSymbols* enumNested = nullptr;
+    if (FAILED(pClass->findChildren(SymTagUDT, nullptr, nsNone, &enumNested)) || !enumNested) {
+        return;
+    }
+
+    IDiaSymbol* nested = nullptr;
+    ULONG count = 0;
+    while (!IsCancelled() && SUCCEEDED(enumNested->Next(1, &nested, &count)) && count == 1) {
+        const std::wstring name = GetSymbolName(nested);
+        // Skip anonymous aggregates: those are handled as anonymous member
+        // layouts, and an anonymous nested UDT has no name to reference.
+        if (!IsAnonymousTypeName(name)) {
+            DWORD udtKind = 0;
+            nested->get_udtKind(&udtKind);
+            if (udtKind == UdtClass || udtKind == UdtStruct || udtKind == UdtUnion) {
+                ClassInfo nestedInfo{};
+                nestedInfo.isStruct = udtKind == UdtStruct;
+                nestedInfo.isUnion = udtKind == UdtUnion;
+                ParseClassDetails(nested, nestedInfo);
+                ParseNestedTypes(nested, nestedInfo, depth + 1);
+                // Keep only the terminal name; the renderer emits it inside the
+                // enclosing record, where C++ resolves it unqualified.
+                const size_t scopePos = nestedInfo.name.rfind(L"::");
+                if (scopePos != std::wstring::npos) {
+                    nestedInfo.name = nestedInfo.name.substr(scopePos + 2);
+                }
+                classInfo.nestedTypes.push_back(std::move(nestedInfo));
+            }
+        }
+        nested->Release();
+    }
+    enumNested->Release();
 }
 
 void PDBParser::ParseMemberVariables(IDiaSymbol* owner, std::vector<MemberVariableInfo>& members,

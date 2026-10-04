@@ -745,7 +745,7 @@ foreach ($consistencyType in @('GoldenDerived','GoldenNested')) {
 # external declarations must compile when their local dependencies are present.
 $compileRoot = Join-Path $artifactRoot 'header-compile'
 New-Item -ItemType Directory -Path $compileRoot -Force | Out-Null
-foreach ($compileTypeName in @('GoldenBaseA','GoldenBaseB','GoldenDerived')) {
+foreach ($compileTypeName in @('GoldenBaseA','GoldenBaseB','GoldenDerived','GoldenNested')) {
     $compileLayout = $typesByName[$compileTypeName]
     if (-not $compileLayout) { continue }
     if ($compileLayout.grade -notin @('exact', 'partial')) { continue }

@@ -13,10 +13,15 @@ semantic reconstruction, not source-level restoration.
 | `unresolved` | The PDB does not contain enough information to reconstruct the type reliably. |
 
 Every generated header starts with the grade and a list of known issues. JSON
-exports expose the same information in each type's `grade` and `issues` fields.
-The golden test suite renders the fixture PDB and asserts grades, sizes, member
-offsets, base offsets, bitfield positions, and vtable slots against
-`tests/golden/expected/layout.json`.
+exports expose the same information in each type's `grade` and `issues` fields,
+plus structured `compileability` flags (`blocksCompile` and
+`requiresExternalDeclarations`) so automation can distinguish a readable layout
+from a declaration that should compile with local dependencies. The golden test
+suite renders the fixture PDB and asserts grades, sizes, member offsets, base
+offsets, bitfield positions, vtable slots, and structured compileability against
+`tests/golden/expected/layout.json`. Graded headers that claim they are not
+compile-blocked are also compiled with the local fixture headers as an
+independent gate.
 
 Grade precedence is conservative: any unresolved or external type issue keeps a
 type at `unresolved`, even when the same declaration also contains a readable
@@ -28,7 +33,7 @@ limited to template spelling or anonymous naming.
 | Type or feature | Reconstruction | Notes |
 | --- | --- | --- |
 | C structs and unions | `exact` or `partial` | Layout is reconstructed from DIA symbols. Anonymous aggregates can be expanded when enabled. |
-| C++ classes | `exact`, `partial`, or `layout-only` | Multiple inheritance, virtual bases, access control, and vtable slots are represented when DIA exposes them. |
+| C++ classes | `exact`, `partial`, or `layout-only` | Multiple inheritance, virtual bases, access control, and vtable slots are represented when DIA exposes them. Nested UDTs exposed under a class are emitted inline before members that reference them, so `Outer::Inner` declarations can compile. |
 | Multiple inheritance | `partial` | Base offsets are emitted. Some base-class members can require expansion to preserve the full layout. |
 | Virtual inheritance | `layout-only` | The PDB exposes layout details, but source-level base declarations cannot always be reconstructed exactly. |
 | Bitfields | `exact` or `partial` | Bit position and width are preserved when available. Bitfield names are sometimes synthetic. |
@@ -75,7 +80,7 @@ are ignored instead of silently loading an outdated layout.
 | Format | Intended use |
 | --- | --- |
 | C++ header | Human-readable reconstruction and SDK bootstrapping. |
-| JSON | Automation, regression checks, and custom tooling. Uses schema `pdb-insight.layout/4`, emits both an ordered `types` array and a strict `typesByName` dictionary, includes a `schemaFields` descriptor for member/base/template/vtable metadata, and exposes `templateInstance` for instantiated template UDTs. |
+| JSON | Automation, regression checks, and custom tooling. Uses schema `pdb-insight.layout/4`, emits both an ordered `types` array and a strict `typesByName` dictionary, includes a `schemaFields` descriptor for member/base/template/vtable metadata, exposes `templateInstance` for instantiated template UDTs, and includes `compileability` so callers can tell whether a declaration is blocked by unresolved or external type information. |
 | Template / scripted | Sandboxed text templates with type filters, base/vtable/issue expansion, and custom naming rules. |
 | CSV / XML | Spreadsheet and symbol inventory workflows. CSV emits a `Union Group` column and XML emits `unionGroup`; both retain `isUnionMember` for flattened anonymous-union rows. |
 | IDL | COM-oriented interop stubs. Header and grade comments use the active language resources. |

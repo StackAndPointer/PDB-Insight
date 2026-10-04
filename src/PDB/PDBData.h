@@ -156,6 +156,12 @@ struct ClassInfo {
     bool alignmentKnown = false;
     std::vector<BaseClassInfo> baseClasses;
     std::vector<MemberVariableInfo> members;
+    // Nested UDTs declared inside this record (for example `Outer::Inner`).
+    // DIA exposes these only through the enclosing symbol's children, not via
+    // the global UDT enumeration, so they are captured explicitly. They are
+    // rendered inline inside the enclosing declaration so members that use the
+    // qualified name compile.
+    std::vector<ClassInfo> nestedTypes;
     std::vector<std::wstring> memberFunctions;
     std::vector<VirtualFunctionInfo> virtualFunctions;
     bool isStruct = false;

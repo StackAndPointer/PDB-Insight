@@ -72,6 +72,7 @@ struct TypeLayoutModel {
     bool alignmentKnown = false;
     TemplateInstanceInfo templateInfo;
     std::vector<BaseClassInfo> bases;
+    std::vector<ClassInfo> nestedTypes;
     std::vector<TypeLayoutMember> members;
     std::vector<VirtualFunctionInfo> virtualFunctions;
     ReconstructionGrade grade = ReconstructionGrade::Unresolved;

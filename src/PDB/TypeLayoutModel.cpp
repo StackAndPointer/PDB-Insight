@@ -241,6 +241,7 @@ TypeLayoutModel TypeLayoutModel::Build(const ClassInfo& type,
     model.alignmentKnown = type.alignmentKnown;
     model.templateInfo = ParseTemplateInstance(type.name);
     model.bases = type.baseClasses;
+    model.nestedTypes = type.nestedTypes;
     model.virtualFunctions = type.virtualFunctions;
     model.expandBaseClasses = expandBaseClasses;
     model.flattenForC = flattenForC;
