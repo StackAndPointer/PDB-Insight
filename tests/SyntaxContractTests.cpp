@@ -3,6 +3,10 @@
 #include <string>
 
 std::vector<SyntaxSpan> BuildSyntaxSpansForTest(const std::wstring& sourceText);
+std::vector<SyntaxSpan> BuildSyntaxSpansForTest(
+    const std::wstring& sourceText,
+    const std::vector<std::wstring>& knownTypeNames,
+    const std::vector<std::wstring>& knownFunctionNames);
 
 int main() {
     const std::wstring source =
@@ -53,6 +57,37 @@ int main() {
         !containsText(L"vector", SyntaxKind::QualifiedIdentifier)) {
         std::wcerr << L"Qualified identifier highlighting regressed for template types.\n";
         return 5;
+    }
+
+    // Semantic hints must be able to override the text heuristic: a name the
+    // parser reported as a function has to highlight as a function even when
+    // the surrounding text would not make the heuristic pick it, and a name
+    // reported as a type must never be downgraded to a function.
+    const std::wstring hinted =
+        L"struct RenderItem\r\n"
+        L"{\r\n"
+        L"    GameObject *mGameObject;\r\n"
+        L"    void update(RenderItem *item);\r\n"
+        L"};\r\n";
+    const auto hintedSpans = BuildSyntaxSpansForTest(
+        hinted, { L"RenderItem", L"GameObject" }, { L"update" });
+    auto hintedKind = [&](const std::wstring& text) -> SyntaxKind {
+        for (const auto& span : hintedSpans) {
+            if (span.end <= hinted.size() &&
+                hinted.substr(span.begin, span.end - span.begin) == text) {
+                return span.kind;
+            }
+        }
+        return SyntaxKind::Identifier;
+    };
+    if (hintedKind(L"RenderItem") != SyntaxKind::Type ||
+        hintedKind(L"GameObject") != SyntaxKind::Type) {
+        std::wcerr << L"Semantic type hints were not applied.\n";
+        return 6;
+    }
+    if (hintedKind(L"update") != SyntaxKind::Function) {
+        std::wcerr << L"Semantic function hints were not applied.\n";
+        return 7;
     }
     std::wcout << L"Syntax contract checks passed.\n";
     return 0;
