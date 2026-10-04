@@ -175,6 +175,7 @@
     "comment_auto_generated_all": "// Auto-generated header file with all classes/structs/unions",
     "comment_anonymous_aggregate_disabled": "// Anonymous struct/union member (expansion disabled)",
     "comment_flattened_anonymous_union": "// Flattened anonymous union restored from PDB offsets",
+    "prop_flattened_union_member": "[anonymous union] ",
     "comment_ida_compatible_header": "// IDA Compatible Header File",
     "comment_type_definitions": "// Type Definitions",
     "comment_enums": "// Enums",

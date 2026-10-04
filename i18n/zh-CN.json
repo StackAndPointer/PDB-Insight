@@ -175,6 +175,7 @@
     "comment_auto_generated_all": "// 自动生成的包含所有类/结构体/联合体的头文件",
     "comment_anonymous_aggregate_disabled": "// 匿名 struct/union 成员（未展开）",
     "comment_flattened_anonymous_union": "// 根据 PDB 偏移还原的扁平匿名联合体",
+    "prop_flattened_union_member": "[匿名联合体] ",
     "comment_ida_compatible_header": "// IDA 兼容头文件",
     "comment_type_definitions": "// 类型定义",
     "comment_enums": "// 枚举",

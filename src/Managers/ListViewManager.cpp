@@ -386,6 +386,12 @@ void PopulateListView(HTREEITEM hItem)
                                 activeBaseClass + L" ---", L"");
                     }
                     std::wstringstream ssMember;
+                    if (member.isUnionMember)
+                    {
+                        ssMember << LanguageManager::GetInstance().GetString(
+                                        L"prop_flattened_union_member", L"[anonymous union] ")
+                                 << L" ";
+                    }
                     ssMember << PDBParser::AccessTypeToString(member.access) << L" "
                              << (member.isStatic ? L"static " : L"")
                              << PDBHeaderGenerator::RenderDeclaration(member.typeRef, member.name, true);
@@ -409,6 +415,12 @@ void PopulateListView(HTREEITEM hItem)
                 for (const auto& member : classLayout.members)
                 {
                     std::wstringstream ssMember;
+                    if (member.isUnionMember)
+                    {
+                        ssMember << LanguageManager::GetInstance().GetString(
+                                        L"prop_flattened_union_member", L"[anonymous union] ")
+                                 << L" ";
+                    }
                     ssMember << PDBParser::AccessTypeToString(member.access) << L" "
                              << (member.isStatic ? L"static " : L"")
                              << PDBHeaderGenerator::RenderDeclaration(member.typeRef, member.name, true);
