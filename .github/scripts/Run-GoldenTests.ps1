@@ -542,7 +542,7 @@ if (-not (Test-Path -LiteralPath $deepNestedHeaderPath -PathType Leaf)) {
     throw "Deep nested header export failed: $deepNestedHeaderPath"
 }
 $deepNestedHeaderText = Get-Content -LiteralPath $deepNestedHeaderPath -Raw -Encoding UTF8
-$payloadDeclarations = [regex]::Matches($deepNestedHeaderText, 'struct\s+Payload\s*\r?\n\s*\{').Count
+$payloadDeclarations = [regex]::Matches($deepNestedHeaderText, 'struct\s+Payload[\s\S]*?\{').Count
 if ($payloadDeclarations -ne 1) {
     throw "GoldenNestedWithAnonymous header must emit exactly one Payload declaration, got $payloadDeclarations."
 }

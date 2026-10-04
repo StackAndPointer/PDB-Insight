@@ -75,6 +75,18 @@ declaration-order union group id. The cache schema version is bumped whenever a
 field that affects reconstruction semantics is added, so old `.pdbcache` files
 are ignored instead of silently loading an outdated layout.
 
+## Lazy Type Inventory
+
+The GUI publishes a symbol inventory before full layout reconstruction
+finishes. The inventory contains type names, sizes, and kinds plus function,
+enum, and global summaries; member, base, vtable, and nested-type details
+continue on the background loader and replace the inventory when complete.
+
+The CLI exposes the same inventory path through `--lazy-types` for diagnostics
+and batch probing. It is not a general export mode: targeted exports still
+materialize full records and retain base classes according to the existing
+`--type` compilability contract.
+
 ## Export Formats
 
 | Format | Intended use |

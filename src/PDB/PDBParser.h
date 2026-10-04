@@ -4,6 +4,7 @@
 #include "dia2.h"
 #include <atomic>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -42,6 +43,19 @@ public:
     // PDBs whose nested-type graph is too large or unreliable.
     void SetReconstructNestedTypes(bool enabled) { m_reconstructNestedTypes = enabled; }
 
+    // Build the UDT inventory only. Records are named, sized, and classified,
+    // but members, bases, vtables, and nested types are resolved later through
+    // MaterializeType. This is the fast path used for large-PDB UI startup.
+    ModuleInfo ParseModuleInventory();
+
+    // Resolve the full record details for one inventory entry. The lookup is
+    // first-wins by name because DIA can expose duplicate UDT records for
+    // templates and injected class names. Returns false when no matching UDT
+    // exists or the record has already been materialized.
+    bool MaterializeType(const std::wstring& qualifiedName, ClassInfo& classInfo);
+
+    bool HasMaterializationIndex() const { return m_inventorySymbolsLoaded; }
+
     static std::wstring AccessTypeToString(AccessType access);
     static std::wstring CallingConventionToString(CallingConvention cc);
     static std::wstring GenerateFunctionSignature(const FunctionInfo& funcInfo);
@@ -59,6 +73,7 @@ private:
     void ParseFunctions(IDiaSymbol* pGlobal, ModuleInfo& moduleInfo);
     void RenderFunctionSignatures(ModuleInfo& moduleInfo);
     void ParseUdtSymbols(IDiaSymbol* pGlobal, ModuleInfo& moduleInfo);
+    void ParseUdtInventory(IDiaSymbol* pGlobal, ModuleInfo& moduleInfo);
     void ParseUdtSymbolsSingleSession(IDiaSymbol* pGlobal, ModuleInfo& moduleInfo);
     void ParseEnums(IDiaSymbol* pGlobal, ModuleInfo& moduleInfo);
     void ParseGlobalVariables(IDiaSymbol* pGlobal, ModuleInfo& moduleInfo);
@@ -91,6 +106,8 @@ private:
     std::function<void(int, const std::wstring&)> m_progressCallback;
     std::function<bool()> m_cancellationCallback;
     std::function<void(const std::wstring&)> m_stageTimingCallback;
+    std::map<std::wstring, IDiaSymbol*> m_inventorySymbols;
+    bool m_inventorySymbolsLoaded = false;
     bool m_cancelled = false;
     bool m_reconstructNestedTypes = true;
     bool m_comInitialized = false;

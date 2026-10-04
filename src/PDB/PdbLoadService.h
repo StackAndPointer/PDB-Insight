@@ -27,5 +27,6 @@ public:
         bool saveCache,
         std::function<void(int, const std::wstring&)> progress = nullptr,
         std::function<bool()> cancelled = nullptr,
-        bool reconstructNestedTypes = true);
+        bool reconstructNestedTypes = true,
+        bool lazyTypeInventory = false);
 };

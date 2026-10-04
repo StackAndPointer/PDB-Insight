@@ -17,7 +17,8 @@ PdbLoadResult PdbLoadService::Load(
     bool saveCache,
     std::function<void(int, const std::wstring&)> progress,
     std::function<bool()> cancelled,
-    bool reconstructNestedTypes) {
+    bool reconstructNestedTypes,
+    bool lazyTypeInventory) {
     PdbLoadResult result;
     result.pdbPath = pdbPath;
     if (cancelled && cancelled()) {
@@ -42,6 +43,24 @@ PdbLoadResult PdbLoadService::Load(
     const std::wstring key = parser.GetPdbSignature();
     result.cachePath = requestedCachePath.empty()
         ? PDBCache::GetDefaultCachePath(pdbPath) : requestedCachePath;
+    // The inventory path intentionally bypasses the full-module cache: its
+    // records carry names and sizes only, so reusing a complete cache entry
+    // would silently turn a lazy load into a detailed load.
+    if (lazyTypeInventory) {
+        const auto parseStart = std::chrono::steady_clock::now();
+        result.module = parser.ParseModuleInventory();
+        result.parseMs = ElapsedMs(parseStart);
+        result.cancelled = parser.WasCancelled();
+        if (!result.cancelled && (!result.module.classes.empty() ||
+                                  !result.module.structs.empty() ||
+                                  !result.module.unions.empty() ||
+                                  !result.module.enums.empty() ||
+                                  !result.module.functions.empty())) {
+            result.module.pdbFileName = pdbPath;
+            result.success = true;
+        }
+        return result;
+    }
     if (allowCache && !result.cachePath.empty() && PDBCache::IsEnabled()) {
         const auto cacheStart = std::chrono::steady_clock::now();
         if (PDBCache::Load(result.cachePath, key, result.module)) {

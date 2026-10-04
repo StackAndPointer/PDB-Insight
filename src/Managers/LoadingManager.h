@@ -6,6 +6,7 @@
 
 constexpr UINT WM_APP_LOADING_PROGRESS = WM_APP + 40;
 constexpr UINT WM_APP_LOADING_COMPLETE = WM_APP + 41;
+constexpr UINT WM_APP_LOADING_QUICK = WM_APP + 42;
 
 struct LoadingTaskState {
     std::atomic<HWND> owner{nullptr};
@@ -30,6 +31,13 @@ struct LoadingResult {
     std::wstring pdbPath;
     std::wstring errorMessage;
     std::shared_ptr<LoadingTaskState> task;
+};
+
+// The fast inventory result is posted before the full parse finishes so a
+// large PDB can populate its type tree immediately and then finish layout
+// details in the background.
+struct LoadingQuickResult {
+    LoadingResult result;
 };
 
 class LoadingManager {

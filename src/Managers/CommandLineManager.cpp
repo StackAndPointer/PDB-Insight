@@ -73,6 +73,9 @@ bool CommandLineManager::ParseCommandLine(LPWSTR lpCmdLine) {
         else if (lowerArg == L"--timing") {
             m_options.measureTiming = true;
         }
+        else if (lowerArg == L"--lazy-types") {
+            m_options.lazyTypeInventory = true;
+        }
         else if (lowerArg == L"--cache-status") {
             m_options.showCacheStatus = true;
         }
@@ -129,6 +132,7 @@ std::wstring CommandLineManager::GetHelpText() const {
     help += L"      --cache <path> Use a specific parser cache file\n";
     help += L"      --no-cache     Disable parser cache for this run\n";
     help += L"      --cache-status Print whether the run loaded from cache\n";
+    help += L"      --lazy-types   Enumerate types only; skip member layout reconstruction\n";
     help += L"      --diff <pdb>   Compare another PDB and report ABI changes\n";
     help += L"      --diff-output <path> Write ABI diff JSON to a file\n";
     help += L"  -d, --download     Auto-download PDB for DLL/EXE files\n";
@@ -323,7 +327,8 @@ std::wstring ResolveCommandLineFile(const std::wstring& requested,
 
 bool CommandLineManager::ShouldRunCommandLine() const {
     return m_options.showHelp || m_options.quietMode ||
-        ShouldExport() || ShouldListClasses() || !m_options.diffPdbPath.empty();
+        ShouldExport() || ShouldListClasses() || !m_options.diffPdbPath.empty() ||
+        (m_options.lazyTypeInventory && HasValidPdbPath());
 }
 
 int CommandLineManager::RunCommandLine() const {
@@ -376,7 +381,8 @@ int CommandLineManager::RunCommandLine() const {
             WriteCommandLineLine(errorOutput, L"Progress " + std::to_wstring(percent) + L"%: " + status);
         },
         nullptr,
-        ConfigManager::GetInstance().GetExportSettings().reconstructNestedTypes);
+        ConfigManager::GetInstance().GetExportSettings().reconstructNestedTypes,
+        m_options.lazyTypeInventory);
     if (!loadResult.success) {
         WriteCommandLineLine(errorOutput, L"Failed to open PDB: " + loadResult.errorMessage);
         return 3;

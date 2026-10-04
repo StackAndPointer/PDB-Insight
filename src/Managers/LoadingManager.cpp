@@ -70,6 +70,41 @@ bool LoadingManager::StartTask(HWND owner, const std::wstring& path, bool downlo
             pdbPath = download.pdbPath;
         }
 
+        // Stage one: publish a complete symbol inventory (names, function
+        // signatures, enum values) as soon as it is available. The tree/list
+        // can render against this immediately while type layouts continue to
+        // load below.
+        PdbLoadResult quickResult = PdbLoadService::Load(
+            pdbPath,
+            PDBCache::GetDefaultCachePath(pdbPath),
+            false,
+            false,
+            [task](int percent, const std::wstring& status) {
+                PostProgress(task, (std::min)(percent, 40), status);
+            },
+            [task]() { return task->cancelled.load(); },
+            ConfigManager::GetInstance().GetExportSettings().reconstructNestedTypes,
+            true);
+        if (quickResult.cancelled || task->cancelled.load()) {
+            result->cancelled = true;
+            PostResult(std::move(result));
+            return;
+        }
+        if (quickResult.success) {
+            auto quick = std::make_unique<LoadingQuickResult>();
+            quick->result.success = true;
+            quick->result.module = std::move(quickResult.module);
+            quick->result.pdbPath = pdbPath;
+            quick->result.task = task;
+            LoadingQuickResult* rawQuick = quick.release();
+            HWND quickOwner = task->owner.load();
+            if (!IsWindow(quickOwner) ||
+                !PostMessageW(quickOwner, WM_APP_LOADING_QUICK, 0,
+                              reinterpret_cast<LPARAM>(rawQuick))) {
+                delete rawQuick;
+            }
+        }
+
         PdbLoadResult loadResult = PdbLoadService::Load(
             pdbPath,
             PDBCache::GetDefaultCachePath(pdbPath),
@@ -157,6 +192,28 @@ std::wstring LoadingManager::LocalizeStatus(const std::wstring& status) {
 }
 
 void LoadingManager::HandleMessage(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam) {
+    if (message == WM_APP_LOADING_QUICK) {
+        std::unique_ptr<LoadingQuickResult> quick(
+            reinterpret_cast<LoadingQuickResult*>(lParam));
+        if (!quick || !quick->result.success ||
+            (quick->result.task && quick->result.task->cancelled.load())) {
+            return;
+        }
+        // Do not clobber a real load that already completed while this
+        // inventory message was queued.
+        if (g_pdbLoaded) return;
+        g_moduleInfo = std::move(quick->result.module);
+        g_pdbLoaded = true;
+        ClearSearchBox();
+        const auto quickUiStart = std::chrono::steady_clock::now();
+        PopulateTreeView();
+        quick->result.uiMs = ElapsedMs(quickUiStart);
+        UpdateStatusBar(LANG_STR(L"status_loaded") + L" " + quick->result.pdbPath +
+            L" | inventory " + std::to_wstring(g_moduleInfo.classes.size() +
+                g_moduleInfo.structs.size() + g_moduleInfo.unions.size()) + L" types");
+        return;
+    }
+
     if (message == WM_APP_LOADING_PROGRESS) {
         std::unique_ptr<LoadingProgress> progress(reinterpret_cast<LoadingProgress*>(lParam));
         if (!progress || (progress->task && progress->task->cancelled.load())) return;
