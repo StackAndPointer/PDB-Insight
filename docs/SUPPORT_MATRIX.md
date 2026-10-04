@@ -90,6 +90,22 @@ materialize full records and retain base classes according to the existing
 
 ## Export Formats
 
+Every export reads the same structured `TypeLayoutModel`, so the formats differ
+only in how faithfully they can express a given layout. The table below states
+what each surface guarantees.
+
+| Format | Layout fidelity | Notes |
+| --- | --- | --- |
+| C++ header | Full model | Renders bases, nested types, anonymous-aggregate groups, bitfields, vtable slots, and offsets from the model. Grade banner and issues are emitted at the top. |
+| JSON | Full model, canonical | Schema `pdb-insight.layout/4`. Carries member offset, size, access, base/anonymous/static flags, union group, bit positions, template instance, nested types, display sections, issues, and compileability flags. |
+| CSV (classes) | Full model rows | One row per emitted member; expanded base members carry a `Base::member` name and `Is Base Class`. Includes grade, issues, size, offset, bit position, union group, and union-member flag. |
+| XML | Full model | Per-type grade, base classes with resolved offsets, member offsets/sizes, bit positions, union group, and issue codes. |
+| IDL | Layout-complete, layout-only semantics | Plain fields with `// offset N` comments. Preserves padded multiple-inheritance offsets. Not a COM/interface description. |
+| Rust | Layout-complete | `#[repr(C)]` structs; explicit field offsets preserved; flattened anonymous unions flagged because `repr(C)` cannot express overlap. |
+| C# | Layout-complete | `[StructLayout(LayoutKind.Explicit)]` with `[FieldOffset]` per member, so overlapping anonymous-union members and padded bases are preserved exactly. |
+| Template / scripted | Model variables | `{{type.template.*}}` exposes recovered template instance base name and arguments; issue and type filters select records. |
+| ABI diff JSON | Model diff | Added/removed types and members, offset/size changes, base changes, and vtable index changes, with a `breaking` flag. |
+
 | Format | Intended use |
 | --- | --- |
 | C++ header | Human-readable reconstruction and SDK bootstrapping. |
