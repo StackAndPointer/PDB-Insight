@@ -20,6 +20,7 @@ private:
     bool SaveSettings(HWND owner);
     void OnSize(HWND window);
     void UpdateMirrorControls();
+    void BrowseOverrideProfile(HWND owner);
     void PopulateFontControls();
     void RefreshFontControls();
 
@@ -37,6 +38,9 @@ private:
     HWND m_comboUiFont;
     HWND m_labelCodeFont;
     HWND m_comboCodeFont;
+    HWND m_groupOverrides;
+    HWND m_editOverrideProfile;
+    HWND m_buttonBrowseOverride;
     HWND m_groupDownload;
     HWND m_checkUseMirror;
     HWND m_labelMirrorUrl;

@@ -12,6 +12,7 @@
 #include "SettingsManager.h"
 #include "CommandLineManager.h"
 #include "LoadingManager.h"
+#include "TypeOverrideStore.h"
 
 #pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "shell32.lib")
@@ -52,6 +53,8 @@ BOOL InitInstance(HINSTANCE hInstance, int nCmdShow, LPWSTR lpCmdLine) {
     g_numberMode = ConfigManager::GetInstance().GetNumberMode();
     g_expandBaseClasses = ConfigManager::GetInstance().GetExpandBaseClasses();
     g_currentLanguage = ConfigManager::GetInstance().GetLanguage();
+    const std::wstring overrideProfile = ConfigManager::GetInstance().GetOverrideProfilePath();
+    if (!overrideProfile.empty()) TypeOverrideStore::GetInstance().Load(overrideProfile);
     DPIManager::Initialize();
     FontManager::Initialize();
     FontManager::ApplyFontSettings(ConfigManager::GetInstance().GetUiFontName(),

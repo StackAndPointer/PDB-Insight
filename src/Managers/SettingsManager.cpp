@@ -1,7 +1,10 @@
 #include "SettingsManager.h"
+#include "ConfigManager.h"
 #include "FontManager.h"
 #include "DPIManager.h"
 #include "ControlsManager.h"
+#include "TypeOverrideStore.h"
+#include <commdlg.h>
 #include <cwctype>
 
 namespace {
@@ -14,6 +17,8 @@ constexpr int IDC_CHECK_MIRROR = 1014;
 constexpr int IDC_EDIT_MIRROR = 1015;
 constexpr int IDC_COMBO_UI_FONT = 1017;
 constexpr int IDC_COMBO_CODE_FONT = 1018;
+constexpr int IDC_EDIT_OVERRIDE_PROFILE = 1019;
+constexpr int IDC_BUTTON_BROWSE_OVERRIDE = 1020;
 constexpr int IDC_BUTTON_OK = 2001;
 constexpr int IDC_BUTTON_CANCEL = 2002;
 constexpr WCHAR kSettingsClass[] = L"PDBViewerSettingsWindow";
@@ -75,6 +80,16 @@ void SettingsManager::CreateControls(HWND window) {
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, 0, 0, 0, 0, window,
         reinterpret_cast<HMENU>(static_cast<UINT_PTR>(IDC_COMBO_CODE_FONT)), hInst, nullptr);
 
+    m_groupOverrides = CreateWindowExW(0, L"BUTTON",
+        language.GetString(L"group_type_overrides").c_str(),
+        WS_CHILD | WS_VISIBLE | BS_GROUPBOX, 0, 0, 0, 0, window, nullptr, hInst, nullptr);
+    m_editOverrideProfile = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL, 0, 0, 0, 0, window,
+        reinterpret_cast<HMENU>(static_cast<UINT_PTR>(IDC_EDIT_OVERRIDE_PROFILE)), hInst, nullptr);
+    m_buttonBrowseOverride = CreateWindowExW(0, L"BUTTON",
+        language.GetString(L"button_browse").c_str(),
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 0, 0, 0, 0, window,
+        reinterpret_cast<HMENU>(static_cast<UINT_PTR>(IDC_BUTTON_BROWSE_OVERRIDE)), hInst, nullptr);
     m_groupDownload = CreateWindowExW(0, L"BUTTON", language.GetString(L"group_download_options").c_str(),
         WS_CHILD | WS_VISIBLE | BS_GROUPBOX, 0, 0, 0, 0, window, nullptr, hInst, nullptr);
     m_checkUseMirror = CreateWindowExW(0, L"BUTTON", language.GetString(L"opt_use_mirror_source").c_str(),
@@ -99,6 +114,7 @@ void SettingsManager::CreateControls(HWND window) {
         m_checkExpandAnonymous,
         m_groupIda, m_checkIdaCompatible,
         m_groupFonts, m_labelUiFont, m_comboUiFont, m_labelCodeFont, m_comboCodeFont,
+        m_groupOverrides, m_editOverrideProfile, m_buttonBrowseOverride,
         m_groupDownload, m_checkUseMirror,
         m_labelMirrorUrl, m_editMirrorUrl, m_buttonOk, m_buttonCancel
     };
@@ -118,6 +134,7 @@ void SettingsManager::InitControls() {
     SendMessageW(m_checkUseMirror, BM_SETCHECK,
         ConfigManager::GetInstance().GetUseMirrorSource() ? BST_CHECKED : BST_UNCHECKED, 0);
     SetWindowTextW(m_editMirrorUrl, ConfigManager::GetInstance().GetMirrorSourceUrl().c_str());
+    SetWindowTextW(m_editOverrideProfile, ConfigManager::GetInstance().GetOverrideProfilePath().c_str());
     UpdateMirrorControls();
     PopulateFontControls();
 }
@@ -153,6 +170,21 @@ void SettingsManager::RefreshFontControls() {
     selectFont(m_comboUiFont, ConfigManager::GetInstance().GetUiFontName());
     selectFont(m_comboCodeFont, ConfigManager::GetInstance().GetCodeFontName());
 }
+void SettingsManager::BrowseOverrideProfile(HWND owner) {
+    OPENFILENAMEW dialog{};
+    std::vector<WCHAR> file(MAX_PATH);
+    dialog.lStructSize = sizeof(dialog);
+    dialog.hwndOwner = owner;
+    dialog.lpstrFilter = L"Override Profiles (*.txt)\0*.txt\0All Files (*.*)\0*.*\0\0";
+    dialog.lpstrFile = file.data();
+    dialog.nMaxFile = static_cast<DWORD>(file.size());
+    dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
+    dialog.lpstrDefExt = L"txt";
+    if (GetOpenFileNameW(&dialog)) {
+        SetWindowTextW(m_editOverrideProfile, file.data());
+    }
+}
+
 
 void SettingsManager::UpdateMirrorControls() {
     bool enabled = SendMessageW(m_checkUseMirror, BM_GETCHECK, 0, 0) == BST_CHECKED;
@@ -188,6 +220,22 @@ bool SettingsManager::SaveSettings(HWND owner) {
     ConfigManager::GetInstance().SetUseMirrorSource(useMirror);
     ConfigManager::GetInstance().SetMirrorSourceUrl(mirrorUrl);
     ConfigManager::GetInstance().SetUiFontName(uiFont);
+    int overrideLength = GetWindowTextLengthW(m_editOverrideProfile) + 1;
+    std::wstring overrideProfile(static_cast<size_t>(overrideLength), L'\0');
+    GetWindowTextW(m_editOverrideProfile, &overrideProfile[0], overrideLength);
+    overrideProfile.resize(static_cast<size_t>(overrideLength - 1));
+    while (!overrideProfile.empty() && iswspace(overrideProfile.back())) overrideProfile.pop_back();
+    if (!overrideProfile.empty()) {
+        if (!TypeOverrideStore::GetInstance().Load(overrideProfile)) {
+            MessageBoxW(owner, LANG_STR(L"msg_invalid_override_profile").c_str(), LANG_STR(L"msg_error").c_str(),
+                MB_OK | MB_ICONERROR);
+            SetFocus(m_editOverrideProfile);
+            return false;
+        }
+    } else {
+        TypeOverrideStore::GetInstance().Clear();
+    }
+    ConfigManager::GetInstance().SetOverrideProfilePath(overrideProfile);
     ConfigManager::GetInstance().SetCodeFontName(codeFont);
     ConfigManager::GetInstance().Save();
     FontManager::ApplyFontSettings(uiFont, codeFont);
@@ -226,6 +274,11 @@ void SettingsManager::OnSize(HWND window) {
     SetWindowPos(m_comboCodeFont, nullptr, checkX + DPIManager::ScaleX(100), y + DPIManager::ScaleY(50), checkWidth - DPIManager::ScaleX(100), DPIManager::ScaleY(240), SWP_NOZORDER);
 
     y += groupFontHeight + gap;
+    int groupOverrideHeight = DPIManager::ScaleY(56);
+    SetWindowPos(m_groupOverrides, nullptr, margin, y, groupWidth, groupOverrideHeight, SWP_NOZORDER);
+    SetWindowPos(m_editOverrideProfile, nullptr, checkX, y + DPIManager::ScaleY(24), checkWidth - DPIManager::ScaleX(92), DPIManager::ScaleY(24), SWP_NOZORDER);
+    SetWindowPos(m_buttonBrowseOverride, nullptr, checkX + checkWidth - DPIManager::ScaleX(88), y + DPIManager::ScaleY(24), DPIManager::ScaleX(88), DPIManager::ScaleY(24), SWP_NOZORDER);
+    y += groupOverrideHeight + gap;
     int groupDownloadHeight = DPIManager::ScaleY(102);
     SetWindowPos(m_groupDownload, nullptr, margin, y, groupWidth, groupDownloadHeight, SWP_NOZORDER);
     SetWindowPos(m_checkUseMirror, nullptr, checkX, y + DPIManager::ScaleY(22), checkWidth, checkHeight, SWP_NOZORDER);
@@ -258,6 +311,10 @@ LRESULT CALLBACK SettingsManager::SettingsWndProc(HWND window, UINT message, WPA
     case WM_COMMAND:
         if (LOWORD(wParam) == IDC_CHECK_MIRROR && HIWORD(wParam) == BN_CLICKED) {
             self->UpdateMirrorControls();
+            return 0;
+        }
+        if (LOWORD(wParam) == IDC_BUTTON_BROWSE_OVERRIDE && HIWORD(wParam) == BN_CLICKED) {
+            self->BrowseOverrideProfile(window);
             return 0;
         }
         if (LOWORD(wParam) == IDC_BUTTON_OK || LOWORD(wParam) == IDOK) {
