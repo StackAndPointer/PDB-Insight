@@ -193,6 +193,8 @@
     "col_issues": "Issues",
     "prop_reconstruction": "Reconstruction",
     "prop_reconstruction_issues": "Issues",
+    "prop_materializing": "Detailed type",
+    "prop_materializing_pending": "Loading members...",
     "prop_no_issues": "(none)",
     "comment_template_placeholder_hint": "// A type whose PDB identity is unavailable is marked with /* template-param */.",
     "comment_template_source_level_hint": "// PDBs contain instantiated types, not source-level template parameters.",

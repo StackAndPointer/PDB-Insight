@@ -248,6 +248,10 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam) 
         LoadingManager::HandleMessage(hWnd, message, wParam, lParam);
         return 0;
 
+    case WM_APP_TYPE_MATERIALIZED:
+        HandleTypeMaterializedMessage(message, wParam, lParam);
+        return 0;
+
     case WM_SIZE:
         LayoutMainWindow(hWnd);
         return 0;
