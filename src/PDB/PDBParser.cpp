@@ -1178,6 +1178,21 @@ void PDBParser::ParseNestedTypes(IDiaSymbol* pClass, ClassInfo& classInfo, int d
             DWORD udtKind = 0;
             nested->get_udtKind(&udtKind);
             if (udtKind == UdtClass || udtKind == UdtStruct || udtKind == UdtUnion) {
+                // Some PDBs expose the same nested UDT more than once through
+                // findChildren when that UDT itself owns nested records. The
+                // duplicates are indistinguishable by name and kind, and
+                // emitting them twice breaks the reconstructed declaration.
+                bool alreadyCaptured = false;
+                for (const auto& existing : classInfo.nestedTypes) {
+                    if (existing.name == name) {
+                        alreadyCaptured = true;
+                        break;
+                    }
+                }
+                if (alreadyCaptured) {
+                    nested->Release();
+                    continue;
+                }
                 ClassInfo nestedInfo{};
                 nestedInfo.isStruct = udtKind == UdtStruct;
                 nestedInfo.isUnion = udtKind == UdtUnion;

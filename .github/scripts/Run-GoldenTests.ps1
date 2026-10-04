@@ -521,6 +521,32 @@ if ($nestedTypeEntries[0].name -ne 'Inner' -or $nestedTypeEntries[0].kind -ne 's
     throw "GoldenNested nested type must be reported as struct Inner, got '$($nestedTypeEntries[0].name)'."
 }
 
+$deepNestedLayout = $typesByName['GoldenNestedWithAnonymous']
+if (-not $deepNestedLayout) { throw 'JSON layout is missing GoldenNestedWithAnonymous.' }
+$deepNestedInner = @($deepNestedLayout.nestedTypes | Where-Object { $_.name -eq 'Inner' })
+if ($deepNestedInner.Count -ne 1) {
+    throw "GoldenNestedWithAnonymous must report exactly one nested Inner record, got $($deepNestedInner.Count)."
+}
+$deepNestedPayload = @($deepNestedInner[0].nestedTypes | Where-Object { $_.name -eq 'Payload' })
+if ($deepNestedPayload.Count -ne 1) {
+    throw "GoldenNestedWithAnonymous::Inner must report exactly one nested Payload record, got $($deepNestedPayload.Count)."
+}
+$deepNestedHeaderPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot 'GoldenNestedWithAnonymous.h'))
+Invoke-PdbInsight @('-q', '--no-cache', '-e', 'header', '-c', 'GoldenNestedWithAnonymous', '-o', $deepNestedHeaderPath, $fixturePdb) | Out-Null
+$deepNestedDeadline = (Get-Date).AddSeconds(20)
+while ((Get-Date) -lt $deepNestedDeadline) {
+    if (Test-Path -LiteralPath $deepNestedHeaderPath -PathType Leaf) { break }
+    Start-Sleep -Milliseconds 150
+}
+if (-not (Test-Path -LiteralPath $deepNestedHeaderPath -PathType Leaf)) {
+    throw "Deep nested header export failed: $deepNestedHeaderPath"
+}
+$deepNestedHeaderText = Get-Content -LiteralPath $deepNestedHeaderPath -Raw -Encoding UTF8
+$payloadDeclarations = [regex]::Matches($deepNestedHeaderText, 'struct\s+Payload\s*\r?\n\s*\{').Count
+if ($payloadDeclarations -ne 1) {
+    throw "GoldenNestedWithAnonymous header must emit exactly one Payload declaration, got $payloadDeclarations."
+}
+
 # The nested-type reconstruction can be disabled through configuration. When it
 # is off, the model must not claim nested types and the header must still parse.
 $nestedConfigLines = Get-Content -LiteralPath $configPath -Encoding UTF8
@@ -960,7 +986,7 @@ Assert-Contains $formatJsonText '"unionGroup"' 'CLI json export schema must docu
 Assert-Contains $formatJsonText '"bitPosition", "bitSize"' 'CLI json export schema must document bitfield member metadata'
 Assert-Contains $formatJsonText '"templateInstance": ["isInstance", "baseName", "arguments"]' 'CLI json export schema must document template instance metadata'
 Assert-Contains $formatJsonText '"compileability": ["blocksCompile", "requiresExternalDeclarations"]' 'CLI json export schema must document compileability metadata'
-Assert-Contains $formatJsonText '"nestedType": ["name", "kind", "size", "grade"]' 'CLI json export schema must document nested-type metadata'
+Assert-Contains $formatJsonText '"nestedType": ["name", "kind", "size", "grade", "nestedTypes"]' 'CLI json export schema must document nested-type metadata'
 Assert-Contains $formatJsonText '"displaySection": [' 'CLI json export schema must document display sections'
 
 # Targeted export: --type must restrict bulk output to the requested records so

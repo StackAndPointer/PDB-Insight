@@ -8,6 +8,7 @@
 #include <iomanip>
 #include <ctime>
 #include <algorithm>
+#include <functional>
 #include <set>
 
 const ClassInfo* PDBExporter::FindClassInfo(const std::wstring& className, const ModuleInfo* moduleInfo) {
@@ -468,6 +469,26 @@ bool PDBExporter::ExportToXML(const ModuleInfo& moduleInfo, const std::wstring& 
 }
 
 bool PDBExporter::ExportToJson(const ModuleInfo& moduleInfo, const std::wstring& filePath, bool expandBaseClasses) {
+    std::function<void(std::wostringstream&, const std::vector<ClassInfo>&)> writeNestedTypes;
+    writeNestedTypes = [&](std::wostringstream& out, const std::vector<ClassInfo>& nestedTypes) {
+        out << L"[";
+        for (size_t i = 0; i < nestedTypes.size(); ++i) {
+            if (i > 0) out << L", ";
+            const ClassInfo& nested = nestedTypes[i];
+            const TypeLayoutModel nestedLayout = TypeLayoutModel::Build(
+                nested, nullptr, false, false);
+            out << L"{ \"name\": \"" << EscapeJson(nested.name)
+                << L"\", \"kind\": \""
+                << (nested.isUnion ? L"union" : (nested.isStruct ? L"struct" : L"class"))
+                << L"\", \"size\": " << nested.size
+                << L", \"grade\": \"" << TypeLayoutModel::GradeName(nestedLayout.grade)
+                << L"\", \"nestedTypes\": ";
+            writeNestedTypes(out, nested.nestedTypes);
+            out << L" }";
+        }
+        out << L"]";
+    };
+
     std::wostringstream json;
     json << L"{\n";
     json << L"  \"schema\": \"pdb-insight.layout/4\",\n";
@@ -478,7 +499,7 @@ bool PDBExporter::ExportToJson(const ModuleInfo& moduleInfo, const std::wstring&
     json << L"    \"templateInstance\": [\"isInstance\", \"baseName\", \"arguments\"],\n";
     json << L"    \"virtualFunction\": [\"name\", \"returnType\", \"vtableIndex\", \"rva\", \"virtualAddress\", \"access\", \"pure\"],\n";
     json << L"    \"compileability\": [\"blocksCompile\", \"requiresExternalDeclarations\"],\n";
-    json << L"    \"nestedType\": [\"name\", \"kind\", \"size\", \"grade\"],\n";
+    json << L"    \"nestedType\": [\"name\", \"kind\", \"size\", \"grade\", \"nestedTypes\"],\n";
     json << L"    \"displaySection\": [\"base-classes\", \"nested-types\", \"virtual-functions\", \"members\"]\n";
     json << L"  },\n";
     json << L"  \"module\": \"" << EscapeJson(moduleInfo.name) << L"\",\n";
@@ -510,20 +531,9 @@ bool PDBExporter::ExportToJson(const ModuleInfo& moduleInfo, const std::wstring&
                  << (blocksCompile ? L"true" : L"false")
                  << L", \"requiresExternalDeclarations\": "
                  << (blocksCompile ? L"true" : L"false") << L" },\n";
-            json << L"      \"nestedTypes\": [";
-            for (size_t i = 0; i < layout.nestedTypes.size(); ++i) {
-                if (i > 0) json << L", ";
-                const ClassInfo& nested = layout.nestedTypes[i];
-                const TypeLayoutModel nestedLayout = TypeLayoutModel::Build(
-                    nested, nullptr, false, false);
-                json << L"{ \"name\": \"" << EscapeJson(nested.name)
-                     << L"\", \"kind\": \""
-                     << (nested.isUnion ? L"union" : (nested.isStruct ? L"struct" : L"class"))
-                     << L"\", \"size\": " << nested.size
-                     << L", \"grade\": \"" << TypeLayoutModel::GradeName(nestedLayout.grade)
-                     << L"\" }";
-            }
-            json << L"],\n";
+            json << L"      \"nestedTypes\": ";
+            writeNestedTypes(json, layout.nestedTypes);
+            json << L",\n";
             json << L"      \"displaySections\": [";
             for (size_t i = 0; i < layout.displaySections.size(); ++i) {
                 if (i > 0) json << L", ";
@@ -607,20 +617,9 @@ bool PDBExporter::ExportToJson(const ModuleInfo& moduleInfo, const std::wstring&
                             << (blocksCompile ? L"true" : L"false")
                             << L", \"requiresExternalDeclarations\": "
                             << (blocksCompile ? L"true" : L"false") << L" },\n";
-                typesByName << L"      \"nestedTypes\": [";
-                for (size_t i = 0; i < layout.nestedTypes.size(); ++i) {
-                    if (i > 0) typesByName << L", ";
-                    const ClassInfo& nested = layout.nestedTypes[i];
-                    const TypeLayoutModel nestedLayout = TypeLayoutModel::Build(
-                        nested, nullptr, false, false);
-                    typesByName << L"{ \"name\": \"" << EscapeJson(nested.name)
-                                << L"\", \"kind\": \""
-                                << (nested.isUnion ? L"union" : (nested.isStruct ? L"struct" : L"class"))
-                                << L"\", \"size\": " << nested.size
-                                << L", \"grade\": \"" << TypeLayoutModel::GradeName(nestedLayout.grade)
-                                << L"\" }";
-                }
-                typesByName << L"],\n";
+                typesByName << L"      \"nestedTypes\": ";
+                writeNestedTypes(typesByName, layout.nestedTypes);
+                typesByName << L",\n";
                 typesByName << L"      \"displaySections\": [";
                 for (size_t i = 0; i < layout.displaySections.size(); ++i) {
                     if (i > 0) typesByName << L", ";
