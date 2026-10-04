@@ -376,12 +376,24 @@ if ($anonymousLayout.grade -ne 'exact') {
     throw "GoldenAnonymous grade was '$($anonymousLayout.grade)', expected 'exact'."
 }
 $anonymousOffsets = @{}
+$anonymousUnionFlags = @{}
 foreach ($member in @($anonymousLayout.members)) {
     $anonymousOffsets[[string]$member.name] = $member.offset
+    $anonymousUnionFlags[[string]$member.name] = [bool]$member.isUnionMember
 }
 foreach ($pair in @{ asInt = 0; asFloat = 0; nestedX = 4; nestedY = 8 }.GetEnumerator()) {
     if (-not $anonymousOffsets.ContainsKey($pair.Key) -or $anonymousOffsets[$pair.Key] -ne $pair.Value) {
         throw "GoldenAnonymous member '$($pair.Key)' must sit at offset $($pair.Value)."
+    }
+}
+foreach ($memberName in @('asInt', 'asFloat')) {
+    if (-not $anonymousUnionFlags[$memberName]) {
+        throw "GoldenAnonymous member '$memberName' must be marked as a flattened union member."
+    }
+}
+foreach ($memberName in @('nestedX', 'nestedY')) {
+    if ($anonymousUnionFlags[$memberName]) {
+        throw "GoldenAnonymous member '$memberName' must not be marked as a union member."
     }
 }
 

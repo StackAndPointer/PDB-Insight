@@ -110,7 +110,8 @@
         { "name": "concrete", "type": "GoldenTemplate<int>", "offset": 0 },
         { "name": "pointer", "type": "GoldenTemplate<float> *", "offset": 16 }
       ]
-    },    {
+    },
+    {
       "name": "GoldenAnonymous",
       "kind": "struct",
       "size": 12,
@@ -118,22 +119,24 @@
         {
           "name": "asInt",
           "type": "int",
-          "offset": 0
+          "offset": 0,
+          "isUnionMember": true
         },
         {
           "name": "asFloat",
           "type": "float",
-          "offset": 4
+          "offset": 0,
+          "isUnionMember": true
         },
         {
           "name": "nestedX",
           "type": "int",
-          "offset": 8
+          "offset": 4
         },
         {
           "name": "nestedY",
           "type": "int",
-          "offset": 12
+          "offset": 8
         }
       ]
     }

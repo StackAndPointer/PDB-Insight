@@ -465,6 +465,7 @@ bool PDBExporter::ExportToJson(const ModuleInfo& moduleInfo, const std::wstring&
                 json << L", \"access\": \"" << PDBParser::AccessTypeToString(member.access)
                      << L"\", \"isBase\": " << (member.fromBaseClass ? L"true" : L"false")
                      << L", \"isAnonymous\": " << (member.isAnonymous ? L"true" : L"false")
+                     << L", \"isUnionMember\": " << (member.isUnionMember ? L"true" : L"false")
                      << L", \"isStatic\": " << (member.isStatic ? L"true" : L"false")
                      << L", \"bitPosition\": " << member.bitPosition
                      << L", \"bitSize\": " << member.bitSize << L" }";
@@ -523,6 +524,7 @@ bool PDBExporter::ExportToJson(const ModuleInfo& moduleInfo, const std::wstring&
                     typesByName << L", \"access\": \"" << PDBParser::AccessTypeToString(member.access)
                                 << L"\", \"isBase\": " << (member.fromBaseClass ? L"true" : L"false")
                                 << L", \"isAnonymous\": " << (member.isAnonymous ? L"true" : L"false")
+                                << L", \"isUnionMember\": " << (member.isUnionMember ? L"true" : L"false")
                                 << L", \"isStatic\": " << (member.isStatic ? L"true" : L"false")
                                 << L", \"bitPosition\": " << member.bitPosition
                                 << L", \"bitSize\": " << member.bitSize << L" }";
