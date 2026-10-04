@@ -109,7 +109,8 @@ void AppendLayoutMembers(std::wostringstream& ss,
                          bool includeOffset, AccessType defaultAccess,
                          const ExportSettings& settings,
                          bool forceAccessLabels,
-                         LONG offsetBase);
+                         LONG offsetBase,
+                         bool bodyIndentApplied = true);
 void AppendLayoutMemberDeclaration(std::wostringstream& ss, const TypeLayoutMember& member,
                                    NumberDisplayMode numberMode, int indentLevel,
                                    bool includeOffset, const ExportSettings& settings,
@@ -147,12 +148,18 @@ void AppendLayoutMemberDeclaration(std::wostringstream& ss, const TypeLayoutMemb
             layoutChild.bitPosition = child.bitPosition;
             layoutChild.bitSize = child.bitSize;
             layoutChild.anonymousLayout = child.anonymousType;
+            // An anonymous aggregate is pushed by exactly one indentation level
+            // at this render site, so its members must stay one level shallower
+            // than the aggregate keyword.
+            layoutChild.fromBaseClass = false;
+            layoutChild.fromExpandedBase = false;
+            layoutChild.baseClassName.clear();
             nested.push_back(std::move(layoutChild));
         }
-        AppendLayoutMembers(ss, nested, numberMode, indentLevel, includeOffset,
+        AppendLayoutMembers(ss, nested, numberMode, indentLevel + 1, includeOffset,
                             defaultAccess, settings,
                             !aggregate.isStruct && !aggregate.isUnion,
-                            member.offsetKnown ? member.offset : 0);
+                            member.offsetKnown ? member.offset : 0, true);
         ss << indent << L"};";
         if (includeOffset && member.offsetKnown) {
             ss << L" // " << PDBHeaderGenerator::FormatOffset(
@@ -193,7 +200,13 @@ void AppendLayoutMembers(std::wostringstream& ss,
                          bool includeOffset, AccessType defaultAccess,
                          const ExportSettings& settings,
                          bool forceAccessLabels,
-                         LONG offsetBase) {
+                         LONG offsetBase,
+                         bool bodyIndentApplied) {
+    // Renderers that already advanced `indentLevel` past the opening brace of
+    // an anonymous aggregate pass true here. Members then stay one level
+    // shallower, matching the surrounding declaration instead of drifting one
+    // extra level to the right.
+    const int memberIndentLevel = bodyIndentApplied ? indentLevel : indentLevel + 1;
     AccessType currentAccess = PDB_ACCESS_UNKNOWN;
     std::wstring activeBaseClass;
     std::map<unsigned int, std::vector<const TypeLayoutMember*>> unionGroups;
@@ -209,7 +222,7 @@ void AppendLayoutMembers(std::wostringstream& ss,
         const auto it = unionGroups.find(groupId);
         if (it == unionGroups.end()) return;
 
-        const std::wstring unionIndent((indentLevel + 1) * 4, L' ');
+        const std::wstring unionIndent((memberIndentLevel + 1) * 4, L' ');
         ss << unionIndent
            << LanguageManager::GetInstance().GetString(
                   L"comment_flattened_anonymous_union",
@@ -224,7 +237,7 @@ void AppendLayoutMembers(std::wostringstream& ss,
                     adjusted.offset, offsetBase);
                 adjusted.offsetKnown = adjusted.offset >= 0;
             }
-            AppendLayoutMemberDeclaration(ss, adjusted, numberMode, indentLevel + 1,
+            AppendLayoutMemberDeclaration(ss, adjusted, numberMode, memberIndentLevel + 1,
                                           includeOffset, settings, 1);
         }
         ss << unionIndent << L"};\r\n";
@@ -233,14 +246,14 @@ void AppendLayoutMembers(std::wostringstream& ss,
     for (const auto& member : members) {
         if (member.fromBaseClass && member.baseClassName != activeBaseClass) {
             if (!activeBaseClass.empty()) {
-                ss << std::wstring(indentLevel * 4, L' ')
+                ss << std::wstring(memberIndentLevel * 4, L' ')
                    << LanguageManager::GetInstance().GetString(
                           L"comment_expanded_base_members_end",
                           L"// --- End expanded base class members ---")
                    << L"\r\n";
             }
             activeBaseClass = member.baseClassName;
-            ss << std::wstring(indentLevel * 4, L' ')
+            ss << std::wstring(memberIndentLevel * 4, L' ')
                << LanguageManager::GetInstance().GetString(
                       L"comment_expanded_from_base",
                       L"// Expanded from base class: ")
@@ -263,15 +276,15 @@ void AppendLayoutMembers(std::wostringstream& ss,
         const bool needsLabel = adjusted.access != PDB_ACCESS_UNKNOWN &&
             (forceAccessLabels || adjusted.access != defaultAccess);
         if (needsLabel && adjusted.access != currentAccess) {
-            AppendAccessLabel(ss, adjusted.access, indentLevel);
+            AppendAccessLabel(ss, adjusted.access, memberIndentLevel);
             currentAccess = adjusted.access;
         }
-        AppendLayoutMemberDeclaration(ss, adjusted, numberMode, indentLevel + 1,
+        AppendLayoutMemberDeclaration(ss, adjusted, numberMode, memberIndentLevel + 1,
                                       includeOffset, settings,
                                       0);
     }
     if (!activeBaseClass.empty()) {
-        ss << std::wstring(indentLevel * 4, L' ')
+        ss << std::wstring(memberIndentLevel * 4, L' ')
            << LanguageManager::GetInstance().GetString(
                   L"comment_expanded_base_members_end",
                   L"// --- End expanded base class members ---")
@@ -287,21 +300,26 @@ void AppendNestedTypeDeclarations(std::wostringstream& ss,
     const std::wstring indent(static_cast<size_t>(indentLevel) * 4, L' ');
     for (const auto& nested : nestedTypes) {
         if (nested.name.empty()) continue;
+        // Nested UDTs carry their own member list, which is emitted by the
+        // member-collection renderer one level inside the braces. The nested
+        // declarations themselves are statements in the enclosing record, so
+        // they stay at the enclosing body indentation.
+        const std::wstring bodyIndent(static_cast<size_t>(indentLevel) * 4, L' ');
         ss << indent << (nested.isUnion ? L"union " :
                          (nested.isStruct ? L"struct " : L"class "))
            << nested.name;
         if (!nested.baseClasses.empty()) {
             ss << L" : " << BuildBaseList(nested, settings, false);
         }
-        ss << L"\r\n" << indent << L"{\r\n";
+        ss << L"\r\n" << bodyIndent << L"{\r\n";
         AppendNestedTypeDeclarations(ss, nested.nestedTypes, settings,
                                      numberMode, indentLevel + 1);
         const AccessType nestedAccess = (nested.isStruct || nested.isUnion)
             ? PDB_ACCESS_PUBLIC : PDB_ACCESS_PRIVATE;
-        AppendMemberCollection(ss, nested.members, numberMode, indentLevel + 1,
+        AppendMemberCollection(ss, nested.members, numberMode, indentLevel,
                                true, nestedAccess,
                                !nested.isStruct && !nested.isUnion, settings);
-        ss << indent << L"};\r\n";
+        ss << bodyIndent << L"};\r\n";
     }
 }
 
