@@ -81,7 +81,7 @@ are ignored instead of silently loading an outdated layout.
 | --- | --- |
 | C++ header | Human-readable reconstruction and SDK bootstrapping. |
 | JSON | Automation, regression checks, and custom tooling. Uses schema `pdb-insight.layout/4`, emits both an ordered `types` array and a strict `typesByName` dictionary, includes a `schemaFields` descriptor for member/base/template/vtable/nested metadata, exposes `templateInstance` for instantiated template UDTs, exposes `displaySections` (the canonical `base-classes` / `nested-types` / `virtual-functions` / `members` section list consumed by renderers), and includes `compileability` so callers can tell whether a declaration is blocked by unresolved or external type information. |
-| Template / scripted | Sandboxed text templates with type filters, base/vtable/issue expansion, and custom naming rules. |
+| Template / scripted | Sandboxed text templates with type filters, base/vtable/issue/nested-type expansion, canonical `displaySections`, a `{{nameStyle}}flat` naming rule, and issue filters. This is the current plugin surface; there is no binary plugin loader. |
 | CSV / XML | Spreadsheet and symbol inventory workflows. CSV emits a `Union Group` column and XML emits `unionGroup`; both retain `isUnionMember` for flattened anonymous-union rows. |
 | IDL | COM-oriented interop stubs. Header and grade comments use the active language resources. |
 | Rust | `#[repr(C)]` layout inspection. Header and anonymous-union overlap comments use the active language resources. |

@@ -644,6 +644,32 @@ Assert-Contains $templateText 'GoldenUsesTemplate' 'Template export must include
 if ($templateText -notmatch 'template_instance: GoldenTemplate<int>') {
     throw 'Template export must include reconstruction issue details.'
 }
+
+# Scripted templates are the plugin surface: a template can filter, rename, and
+# access the same structured fields as the JSON layout, including nested types
+# and canonical display sections.
+$customTemplatePath = Join-Path $repoRoot 'tests\golden\templates\custom_rules.tpl'
+$customTemplateOutput = Join-Path $exportRoot 'template-custom-rules.txt'
+if (Test-Path -LiteralPath $customTemplateOutput) { Remove-Item -LiteralPath $customTemplateOutput -Force }
+Invoke-PdbInsight @('-q', '--no-cache', '-e', 'template', '--template', $customTemplatePath, '-o', $customTemplateOutput, $fixturePdb) | Out-Null
+$customDeadline = (Get-Date).AddSeconds(20)
+while ((Get-Date) -lt $customDeadline) {
+    if (Test-Path -LiteralPath $customTemplateOutput -PathType Leaf) {
+        $candidateText = Get-Content -LiteralPath $customTemplateOutput -Raw -Encoding UTF8
+        if ($candidateText -match 'nested=1') { break }
+    }
+    Start-Sleep -Milliseconds 150
+}
+if (-not (Test-Path -LiteralPath $customTemplateOutput -PathType Leaf)) {
+    throw "Custom template export failed: $customTemplateOutput"
+}
+$customTemplateText = Get-Content -LiteralPath $customTemplateOutput -Raw -Encoding UTF8
+Assert-Contains $customTemplateText 'nested=1' 'Templates must expose the structured nested-type count'
+Assert-Contains $customTemplateText 'sections=nested-types' 'Templates must expose canonical display sections'
+Assert-Contains $customTemplateText 'Inner kind=struct size=4' 'Templates must expand structured nested types'
+if ($customTemplateText -match 'GoldenAnonymous|GoldenBitfield') {
+    throw 'Template typeFilter must restrict output to the selected types.'
+}
 $typesByNamePropertyCount = $layout.typesByName.PSObject.Properties.Count
 if ($typesByNamePropertyCount -le 0) {
     throw 'JSON layout must expose a typesByName dictionary.'

@@ -18,6 +18,8 @@ struct TemplateExportType {
     ULONGLONG alignment = 0;
     std::vector<TypeLayoutMember> members;
     std::vector<BaseClassInfo> bases;
+    std::vector<ClassInfo> nestedTypes;
+    std::vector<std::wstring> displaySections;
     std::vector<VirtualFunctionInfo> virtualFunctions;
     std::vector<TemplateExportIssue> issues;
 };
