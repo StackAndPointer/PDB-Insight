@@ -61,7 +61,7 @@
     "col_size": "Size",
     "col_class_name": "Class Name",
     "col_type": "Type",
-    "col_offset": "Offset",
+    "col_offset": "Offset: ",
     "col_access": "Access",
     "col_bit_position": "Bit Position",
     "col_bit_size": "Bit Size",

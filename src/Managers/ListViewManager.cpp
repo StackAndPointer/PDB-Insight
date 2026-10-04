@@ -226,6 +226,53 @@ std::wstring DescribeLayoutIssues(const TypeLayoutModel& layout) {
     return description;
 }
 
+// Single formatter for a member row in the details list. Both the plain and
+// the base-expanded branch use it so the two views cannot drift apart, and
+// anonymous aggregates keep their nested members instead of collapsing to a
+// bare type name.
+std::wstring DescribeMemberDeclaration(const TypeLayoutMember& member,
+                                       std::wstring* offsetText) {
+    auto& lang = LanguageManager::GetInstance();
+    std::wstringstream declaration;
+    if (member.isUnionMember) {
+        declaration << lang.GetString(L"prop_flattened_union_member",
+                                      L"[anonymous union] ")
+                    << lang.GetString(L"prop_union_group_prefix", L"group ")
+                    << member.unionGroup << L" ";
+    }
+    const std::wstring access = PDBParser::AccessTypeToString(member.access);
+    if (!access.empty()) declaration << access << L" ";
+    if (member.isStatic) declaration << L"static ";
+    if (member.isBitfield && member.bitSize > 0) {
+        declaration << PDBHeaderGenerator::RenderDeclaration(
+                           member.typeRef, member.name, true)
+                    << L" : " << member.bitSize;
+    } else if (member.anonymousLayout) {
+        const ClassInfo& aggregate = *member.anonymousLayout;
+        declaration << (aggregate.isUnion ? L"union" : L"struct")
+                    << (member.name.empty() ? L"" : L" " + member.name);
+    } else {
+        declaration << PDBHeaderGenerator::RenderDeclaration(
+            member.typeRef, member.name, true);
+    }
+
+    if (offsetText) {
+        std::wstringstream offset;
+        offset << lang.GetString(L"col_offset", L"Offset: ")
+               << PDBHeaderGenerator::FormatOffset(
+                      member.offsetKnown ? member.offset : -1,
+                      g_numberMode, member.offsetReconstructed);
+        if (member.isBitfield && member.bitSize > 0) {
+            offset << L", " << lang.GetString(L"col_bit_position", L"Bit Position: ")
+                   << member.bitPosition
+                   << L", " << lang.GetString(L"col_bit_size", L"Bit Size: ")
+                   << member.bitSize;
+        }
+        *offsetText = offset.str();
+    }
+    return declaration.str();
+}
+
 void GetVirtualEnumText(size_t index, size_t subItem, std::wstring& text) {
     if (index >= g_moduleInfo.enums.size()) return;
     const auto& enm = g_moduleInfo.enums[index];
@@ -547,29 +594,8 @@ void PopulateListView(HTREEITEM hItem)
                                     L"prop_expanded_from_base", L"--- Expanded from base class: ") +
                                 activeBaseClass + L" ---", L"");
                     }
-                    std::wstringstream ssMember;
-                    if (member.isUnionMember)
-                    {
-                        ssMember << LanguageManager::GetInstance().GetString(
-                                        L"prop_flattened_union_member", L"[anonymous union] ")
-                                 << LanguageManager::GetInstance().GetString(
-                                        L"prop_union_group_prefix", L"group ")
-                                 << member.unionGroup << L" ";
-                    }
-                    ssMember << PDBParser::AccessTypeToString(member.access) << L" "
-                             << (member.isStatic ? L"static " : L"")
-                             << PDBHeaderGenerator::RenderDeclaration(member.typeRef, member.name, true);
-                    std::wstringstream ssOffset;
-                    ssOffset << LanguageManager::GetInstance().GetString(L"col_offset", L"偏移: ")
-                             << PDBHeaderGenerator::FormatOffset(
-                                    member.offsetKnown ? member.offset : -1,
-                                    g_numberMode, member.offsetReconstructed);
-                    if (member.isBitfield && member.bitSize > 0)
-                    {
-                        ssOffset << L", " << LanguageManager::GetInstance().GetString(L"col_bit_position", L"位位置: ") << member.bitPosition
-                                 << L", " << LanguageManager::GetInstance().GetString(L"col_bit_size", L"位大小: ") << member.bitSize;
-                    }
-                    addItem(ssMember.str(), ssOffset.str());
+                    std::wstring offsetText;
+                    addItem(DescribeMemberDeclaration(member, &offsetText), offsetText);
                 }
                 if (!activeBaseClass.empty()) addItem(L"", L"");
             }
@@ -578,29 +604,8 @@ void PopulateListView(HTREEITEM hItem)
                 addItem(LanguageManager::GetInstance().GetString(L"prop_members_list", L"--- 成员列表 ---"), L"");
                 for (const auto& member : classLayout.members)
                 {
-                    std::wstringstream ssMember;
-                    if (member.isUnionMember)
-                    {
-                        ssMember << LanguageManager::GetInstance().GetString(
-                                        L"prop_flattened_union_member", L"[anonymous union] ")
-                                 << LanguageManager::GetInstance().GetString(
-                                        L"prop_union_group_prefix", L"group ")
-                                 << member.unionGroup << L" ";
-                    }
-                    ssMember << PDBParser::AccessTypeToString(member.access) << L" "
-                             << (member.isStatic ? L"static " : L"")
-                             << PDBHeaderGenerator::RenderDeclaration(member.typeRef, member.name, true);
-                    std::wstringstream ssOffset;
-                    ssOffset << LanguageManager::GetInstance().GetString(L"col_offset", L"偏移: ")
-                             << PDBHeaderGenerator::FormatOffset(
-                                    member.offsetKnown ? member.offset : -1,
-                                    g_numberMode, member.offsetReconstructed);
-                    if (member.isBitfield && member.bitSize > 0)
-                    {
-                        ssOffset << L", " << LanguageManager::GetInstance().GetString(L"col_bit_position", L"位位置: ") << member.bitPosition
-                                 << L", " << LanguageManager::GetInstance().GetString(L"col_bit_size", L"位大小: ") << member.bitSize;
-                    }
-                    addItem(ssMember.str(), ssOffset.str());
+                    std::wstring offsetText;
+                    addItem(DescribeMemberDeclaration(member, &offsetText), offsetText);
                 }
             }
         }

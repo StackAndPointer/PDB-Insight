@@ -61,7 +61,7 @@
     "col_size": "大小",
     "col_class_name": "类名",
     "col_type": "类型",
-    "col_offset": "偏移",
+    "col_offset": "偏移: ",
     "col_access": "访问权限",
     "col_bit_position": "位位置",
     "col_bit_size": "位大小",
