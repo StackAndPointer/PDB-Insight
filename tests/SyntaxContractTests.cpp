@@ -594,6 +594,52 @@ int main() {
         std::wcerr << L"Unresolved pointer wrappers must not turn external targets into unresolved identities.\n";
         return 45;
     }
+    ClassInfo unresolvedArrayWrapperType;
+    unresolvedArrayWrapperType.name = L"UnresolvedArrayWrapper";
+    unresolvedArrayWrapperType.isStruct = true;
+    unresolvedArrayWrapperType.size = 16;
+    MemberVariableInfo unresolvedArrayWrapperMember;
+    unresolvedArrayWrapperMember.name = L"items";
+    unresolvedArrayWrapperMember.type = L"MissingArrayExternal [2]";
+    unresolvedArrayWrapperMember.typeRef.kind = TypeRefKind::Array;
+    unresolvedArrayWrapperMember.typeRef.name = L"MissingArrayExternal [2]";
+    unresolvedArrayWrapperMember.typeRef.isUnresolved = true;
+    unresolvedArrayWrapperMember.typeRef.hasKnownArrayCount = true;
+    unresolvedArrayWrapperMember.typeRef.arrayCount = 2;
+    unresolvedArrayWrapperMember.typeRef.child = std::make_shared<TypeRef>();
+    unresolvedArrayWrapperMember.typeRef.child->kind = TypeRefKind::Named;
+    unresolvedArrayWrapperMember.typeRef.child->name =
+        L"MissingArrayExternal";
+    unresolvedArrayWrapperMember.offset = 0;
+    unresolvedArrayWrapperMember.typeSize = 16;
+    unresolvedArrayWrapperMember.typeSizeKnown = true;
+    unresolvedArrayWrapperType.members.push_back(
+        unresolvedArrayWrapperMember);
+    ModuleInfo unresolvedArrayWrapperModule;
+    const TypeLayoutModel unresolvedArrayWrapperLayout =
+        TypeLayoutModel::Build(unresolvedArrayWrapperType,
+                               &unresolvedArrayWrapperModule, false, false);
+    if (unresolvedArrayWrapperLayout.grade !=
+        ReconstructionGrade::LayoutOnly) {
+        std::wcerr << L"Unresolved array wrappers with external targets must grade layout-only.\n";
+        return 47;
+    }
+    bool unresolvedArrayWrapperHasUnresolvedIdentity = false;
+    bool unresolvedArrayWrapperHasExternalDependency = false;
+    for (const auto& issue : unresolvedArrayWrapperLayout.issues) {
+        if (issue.code == L"unresolved_type" && issue.blocksCompile) {
+            unresolvedArrayWrapperHasUnresolvedIdentity = true;
+        }
+        if (issue.code == L"external_type" &&
+            issue.requiresExternalDeclaration) {
+            unresolvedArrayWrapperHasExternalDependency = true;
+        }
+    }
+    if (unresolvedArrayWrapperHasUnresolvedIdentity ||
+        !unresolvedArrayWrapperHasExternalDependency) {
+        std::wcerr << L"Unresolved array wrappers must preserve external target identity.\n";
+        return 48;
+    }
 
     ClassInfo unresolvedIdentityType;
     unresolvedIdentityType.name = L"UnresolvedIdentity";

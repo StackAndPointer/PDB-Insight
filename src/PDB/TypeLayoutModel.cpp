@@ -118,10 +118,23 @@ void AddIssue(std::vector<TypeLayoutIssue>& issues,
 void InspectTypeRef(const TypeRef& type, const ModuleInfo* module,
                     std::vector<TypeLayoutIssue>& issues) {
     if (type.isUnresolved) {
+        // A wrapper can carry the unresolved flag even when its child still
+        // holds usable identity. Pointers, references, arrays, and functions
+        // are declarator wrappers: the target type decides whether the member
+        // is a resolvable external dependency or an unrepairable unknown.
+        // Falling through here would turn a readable array/function spelling
+        // into a blanket unresolved_type issue.
         if ((type.kind == TypeRefKind::Pointer ||
-             type.kind == TypeRefKind::Reference) &&
+             type.kind == TypeRefKind::Reference ||
+             type.kind == TypeRefKind::Array ||
+             type.kind == TypeRefKind::Function) &&
             type.child) {
             InspectTypeRef(*type.child, module, issues);
+            if (type.kind == TypeRefKind::Function) {
+                for (const auto& parameter : type.functionParameters) {
+                    InspectTypeRef(parameter, module, issues);
+                }
+            }
             return;
         }
         // The renderer will emit a /* template-param */ placeholder for this
