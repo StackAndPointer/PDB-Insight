@@ -78,7 +78,7 @@
       <PreprocessorDefinitions>WIN32;_DEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
-      <AdditionalIncludeDirectories>$(ProjectDir);$(ProjectDir)src;$(ProjectDir)src\Core;$(ProjectDir)src\Managers;$(ProjectDir)src\PDB;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(ProjectDir)src;$(ProjectDir)src\Core;$(ProjectDir)src\Managers;$(ProjectDir)src\PDB;$(ProjectDir)src\Syntax;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <LanguageStandard>stdcpp17</LanguageStandard>
     </ClCompile>
     <Link>
@@ -95,7 +95,7 @@
       <PreprocessorDefinitions>WIN32;NDEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
-      <AdditionalIncludeDirectories>$(ProjectDir);$(ProjectDir)src;$(ProjectDir)src\Core;$(ProjectDir)src\Managers;$(ProjectDir)src\PDB;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(ProjectDir)src;$(ProjectDir)src\Core;$(ProjectDir)src\Managers;$(ProjectDir)src\PDB;$(ProjectDir)src\Syntax;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <LanguageStandard>stdcpp17</LanguageStandard>
     </ClCompile>
     <Link>
@@ -110,7 +110,7 @@
       <PreprocessorDefinitions>_DEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
-      <AdditionalIncludeDirectories>$(ProjectDir);$(ProjectDir)src;$(ProjectDir)src\Core;$(ProjectDir)src\Managers;$(ProjectDir)src\PDB;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(ProjectDir)src;$(ProjectDir)src\Core;$(ProjectDir)src\Managers;$(ProjectDir)src\PDB;$(ProjectDir)src\Syntax;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <LanguageStandard>stdcpp17</LanguageStandard>
     </ClCompile>
     <Link>
@@ -127,7 +127,7 @@
       <PreprocessorDefinitions>NDEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
-      <AdditionalIncludeDirectories>$(ProjectDir);$(ProjectDir)src;$(ProjectDir)src\Core;$(ProjectDir)src\Managers;$(ProjectDir)src\PDB;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(ProjectDir)src;$(ProjectDir)src\Core;$(ProjectDir)src\Managers;$(ProjectDir)src\PDB;$(ProjectDir)src\Syntax;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <RuntimeLibrary>MultiThreadedDLL</RuntimeLibrary>
       <LanguageStandard>stdcpp17</LanguageStandard>
     </ClCompile>
@@ -154,6 +154,7 @@
     <ClInclude Include="src\Managers\GlobalVarAddressManager.h" />
     <ClInclude Include="src\Managers\HeaderViewManager.h" />
     <ClInclude Include="src\Managers\HeaderRenderPlan.h" />
+    <ClInclude Include="src\Syntax\SyntaxToken.h" />
     <ClInclude Include="src\Managers\LanguageManager.h" />
     <ClInclude Include="src\Managers\LoadingManager.h" />
     <ClInclude Include="src\Managers\ListViewManager.h" />
@@ -199,6 +200,7 @@
     <ClCompile Include="src\Managers\HeaderViewManager.cpp" />
     <ClCompile Include="src\Managers\HeaderRenderPlan.cpp" />
     <ClCompile Include="src\Managers\HeaderSyntaxSpans.cpp" />
+    <ClCompile Include="src\Syntax\SyntaxToken.cpp" />
     <ClCompile Include="src\Managers\LanguageManager.cpp" />
     <ClCompile Include="src\Managers\LayoutDetailRows.cpp" />
     <ClCompile Include="src\Managers\LoadingManager.cpp" />
