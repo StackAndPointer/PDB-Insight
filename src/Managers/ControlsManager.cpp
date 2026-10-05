@@ -560,14 +560,20 @@ void LayoutMainWindow(HWND hWnd) {
     POINT tabOrigin{tabClient.left, tabClient.top};
     ClientToScreen(hTabCtrl, &tabOrigin);
     ScreenToClient(hWnd, &tabOrigin);
-    const int copyButtonWidth = DPIManager::ScaleX(76);
-    const int recoverButtonWidth = DPIManager::ScaleX(96);
-    SetWindowPos(hButtonCopyHeader, nullptr,
-        tabOrigin.x + max(0, tabClient.right - copyButtonWidth - DPIManager::ScaleX(4)),
-        tabOrigin.y + DPIManager::ScaleY(3), copyButtonWidth, DPIManager::ScaleY(24), SWP_NOZORDER);
-    SetWindowPos(hButtonRecoverType, nullptr,
-        tabOrigin.x + max(0, tabClient.right - copyButtonWidth - recoverButtonWidth - DPIManager::ScaleX(12)),
-        tabOrigin.y + DPIManager::ScaleY(3), recoverButtonWidth, DPIManager::ScaleY(24), SWP_NOZORDER);
+    const int copyButtonWidth = max(DPIManager::ScaleX(76), ButtonTextWidth(hButtonCopyHeader));
+    const int recoverButtonWidth = max(DPIManager::ScaleX(96), ButtonTextWidth(hButtonRecoverType));
+    const int buttonHeight = max(DPIManager::ScaleY(24), UiTextHeight() + DPIManager::ScaleY(4));
+    const int buttonGap = DPIManager::ScaleX(6);
+    const int rightInset = DPIManager::ScaleX(4);
+    // Keep the action buttons inside the tab pane and clear of the tab labels.
+    // The right edge is the tab client boundary in window coordinates.
+    int buttonRight = tabOrigin.x + tabClient.right - rightInset;
+    int copyX = max(tabOrigin.x + rightInset, buttonRight - copyButtonWidth);
+    int recoverX = max(tabOrigin.x + rightInset, copyX - buttonGap - recoverButtonWidth);
+    SetWindowPos(hButtonCopyHeader, nullptr, copyX,
+        tabOrigin.y + DPIManager::ScaleY(3), copyButtonWidth, buttonHeight, SWP_NOZORDER);
+    SetWindowPos(hButtonRecoverType, nullptr, recoverX,
+        tabOrigin.y + DPIManager::ScaleY(3), recoverButtonWidth, buttonHeight, SWP_NOZORDER);
 
     ResizeListViewColumns();
     UpdateTabViews(false);
