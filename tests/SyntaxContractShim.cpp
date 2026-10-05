@@ -8,6 +8,12 @@
 
 ModuleInfo g_moduleInfo;
 bool g_pdbLoaded = false;
+ConfigManager::ConfigManager() = default;
+
+ConfigManager& ConfigManager::GetInstance() {
+    static ConfigManager instance;
+    return instance;
+}
 
 HFONT FontManager::s_codeFont = nullptr;
 HFONT FontManager::s_defaultFont = nullptr;

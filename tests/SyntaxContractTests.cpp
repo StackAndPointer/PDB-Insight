@@ -3,6 +3,7 @@
 #include "PDBHeaderGenerator.h"
 #include "LayoutDetailRows.h"
 #include "TypeOverrideStore.h"
+#include "PDBCache.h"
 #include <algorithm>
 #include <iostream>
 #include <memory>
@@ -639,6 +640,47 @@ int main() {
         !unresolvedArrayWrapperHasExternalDependency) {
         std::wcerr << L"Unresolved array wrappers must preserve external target identity.\n";
         return 48;
+    }
+
+    // Binary cache fidelity: TypeRef::isUnresolved is an identity bit, not a
+    // display hint. A round-trip must preserve it so cached exports retain the
+    // same grade/issues as a fresh parse.
+    {
+        TypeRef cacheRef;
+        cacheRef.kind = TypeRefKind::Pointer;
+        cacheRef.name = L"MissingCacheTarget *";
+        cacheRef.isUnresolved = true;
+        cacheRef.isConst = true;
+        cacheRef.child = std::make_shared<TypeRef>();
+        cacheRef.child->kind = TypeRefKind::Named;
+        cacheRef.child->name = L"MissingCacheTarget";
+        cacheRef.child->isUnresolved = true;
+        const std::wstring cachePath = L"SyntaxContractTypeRefCache.bin";
+        {
+            std::ofstream out(cachePath, std::ios::binary | std::ios::trunc);
+            if (!out.is_open() ||
+                !PDBCache::WriteTypeRefToStream(out, cacheRef)) {
+                std::wcerr << L"Failed to write TypeRef cache round-trip fixture.\n";
+                return 52;
+            }
+        }
+        TypeRef restored;
+        {
+            std::ifstream in(cachePath, std::ios::binary);
+            if (!in.is_open() ||
+                !PDBCache::ReadTypeRefFromStream(in, restored)) {
+                std::wcerr << L"Failed to read TypeRef cache round-trip fixture.\n";
+                return 53;
+            }
+        }
+        std::remove("SyntaxContractTypeRefCache.bin");
+        if (!restored.isUnresolved || !restored.isConst ||
+            restored.kind != TypeRefKind::Pointer || !restored.child ||
+            !restored.child->isUnresolved ||
+            restored.child->name != L"MissingCacheTarget") {
+            std::wcerr << L"TypeRef cache round-trip must preserve unresolved identity.\n";
+            return 54;
+        }
     }
 
     ClassInfo unresolvedIdentityType;

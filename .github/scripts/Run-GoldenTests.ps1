@@ -206,7 +206,7 @@ if (-not (Test-Path $syntaxFixturePdb)) {
 $syntaxContractSource = Join-Path $repoRoot 'tests\SyntaxContractTests.cpp'
 $syntaxContractShim = Join-Path $repoRoot 'tests\SyntaxContractShim.cpp'
 $syntaxContractExe = Join-Path $repoRoot 'SyntaxContractTests.exe'
-$syntaxContractCommand = "call `"$vcvars`" >nul && cl.exe /nologo /std:c++17 /EHsc /I`"$repoRoot\src\Managers`" /I`"$repoRoot\src\PDB`" /I`"$repoRoot`" /I`"$repoRoot\src`" `"$syntaxContractSource`" `"$syntaxContractShim`" `"$repoRoot\src\Managers\HeaderSyntaxSpans.cpp`" `"$repoRoot\src\Managers\HeaderRenderPlan.cpp`" `"$repoRoot\src\Managers\LayoutDetailRows.cpp`" `"$repoRoot\src\PDB\PDBHeaderGenerator.cpp`" `"$repoRoot\src\PDB\TypeLayoutModel.cpp`" `"$repoRoot\src\PDB\TypeOverrideStore.cpp`" /link user32.lib gdi32.lib /Fe:`"$syntaxContractExe`""
+$syntaxContractCommand = "call `"$vcvars`" >nul && cl.exe /nologo /std:c++17 /EHsc /I`"$repoRoot\src\Managers`" /I`"$repoRoot\src\PDB`" /I`"$repoRoot`" /I`"$repoRoot\src`" `"$syntaxContractSource`" `"$syntaxContractShim`" `"$repoRoot\src\Managers\HeaderSyntaxSpans.cpp`" `"$repoRoot\src\Managers\HeaderRenderPlan.cpp`" `"$repoRoot\src\Managers\LayoutDetailRows.cpp`" `"$repoRoot\src\PDB\PDBHeaderGenerator.cpp`" `"$repoRoot\src\PDB\TypeLayoutModel.cpp`" `"$repoRoot\src\PDB\PDBCache.cpp`" `"$repoRoot\src\PDB\TypeOverrideStore.cpp`" /link user32.lib gdi32.lib shlwapi.lib /Fe:`"$syntaxContractExe`""
 cmd.exe /d /s /c $syntaxContractCommand
 if ($LASTEXITCODE -ne 0) {
     throw "Failed to build syntax contract tests (exit code $LASTEXITCODE)."
@@ -219,6 +219,7 @@ foreach ($syntaxTempArtifact in @(
     $syntaxContractExe,
     (Join-Path $repoRoot 'SyntaxContractTests.obj'),
     (Join-Path $repoRoot 'SyntaxContractShim.obj'),
+    (Join-Path $repoRoot 'PDBCache.obj'),
     (Join-Path $repoRoot 'syntax_contract.exp')
 )) {
     if (Test-Path -LiteralPath $syntaxTempArtifact) {
@@ -1259,6 +1260,38 @@ if (-not (Test-Path -LiteralPath $cacheRoundTripPath -PathType Leaf)) {
 $cacheRoundTripText = Get-Content -LiteralPath $cacheRoundTripPath -Raw -Encoding UTF8
 Assert-Contains $cacheRoundTripText 'union' 'Cached layout must preserve flattened anonymous-union grouping'
 Assert-Contains $cacheRoundTripText 'float asFloat; // 0x0' 'Cached layout must preserve shared anonymous-union offsets'
+# The parser cache must preserve the structured TypeRef, not just the rendered
+# text. GoldenTemplateWithExternal carries a readable template instantiation and
+# an external pointer target; after a cache round-trip the record must still
+# report the same partial grade and issue set instead of silently becoming
+# exact.
+$cacheRoundTripJsonPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot 'GoldenTemplateWithExternal_cache.json'))
+if (Test-Path -LiteralPath $cacheRoundTripJsonPath) {
+    Remove-Item -LiteralPath $cacheRoundTripJsonPath -Force
+}
+Invoke-PdbInsight @('-q', '-e', 'json', '-o', $cacheRoundTripJsonPath, $fixturePdb) | Out-Null
+$cacheJsonDeadline = (Get-Date).AddSeconds(30)
+$cacheRoundTripJson = $null
+while ((Get-Date) -lt $cacheJsonDeadline) {
+    try {
+        $candidate = Get-Content -LiteralPath $cacheRoundTripJsonPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($candidate.types.Count -gt 0) { $cacheRoundTripJson = $candidate; break }
+    } catch { }
+    Start-Sleep -Milliseconds 150
+}
+if (-not $cacheRoundTripJson) {
+    throw "Cached JSON export failed: $cacheRoundTripJsonPath"
+}
+$cachedMixedType = @($cacheRoundTripJson.types | Where-Object { $_.name -eq 'GoldenTemplateWithExternal' })[0]
+if (-not $cachedMixedType) {
+    throw 'Cached JSON export is missing GoldenTemplateWithExternal.'
+}
+if ($cachedMixedType.grade -ne 'partial') {
+    throw "Cached GoldenTemplateWithExternal grade was '$($cachedMixedType.grade)', expected 'partial'."
+}
+if (@($cachedMixedType.issues | Where-Object { $_.code -eq 'template_instance' }).Count -lt 1) {
+    throw 'Cached GoldenTemplateWithExternal must preserve its template_instance issue.'
+}
 
 # CLI and GUI share the same exporters, but the CLI has its own format
 # routing. Exercise every non-scripted export surface here so format

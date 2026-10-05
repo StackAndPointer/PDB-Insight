@@ -165,7 +165,11 @@ struct GoldenTemplate
 // Instantiates a template while also holding a member whose type identity is
 // only reachable through a pointer. DIA keeps the pointer spelling readable but
 // the target UDT is external, so the header must stay partial (readable
-// instantiation) rather than silently becoming exact.
+// instantiation) rather than silently becoming exact. The intentionally
+// incomplete forward declaration exercises the cache round-trip gate: after a
+// parse-cache load, the unresolved target identity must still be preserved.
+struct GoldenOpaqueExternal;
+
 struct GoldenTemplateWithExternal
 {
     GoldenTemplate<int> concrete;

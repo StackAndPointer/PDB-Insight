@@ -17,6 +17,8 @@ public:
     static bool Save(const std::wstring& cachePath,
                      const std::wstring& key,
                      const ModuleInfo& moduleInfo);
+    static bool WriteTypeRefToStream(std::ofstream& out, const TypeRef& value);
+    static bool ReadTypeRefFromStream(std::ifstream& in, TypeRef& value);
 
 private:
     static bool WriteString(std::ofstream& out, const std::wstring& value);
