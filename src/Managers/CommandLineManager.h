@@ -23,6 +23,8 @@ struct CommandLineOptions {
     std::wstring diffPdbPath;
     std::wstring diffOutputPath;
     std::wstring templatePath;
+    // Overrides the placeholder emitted for template/unresolved positions.
+    std::wstring templatePlaceholder;
     std::wstring overrideProfilePath;
     std::vector<std::wstring> renameSpecs;
     std::vector<std::wstring> declarationSpecs;

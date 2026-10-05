@@ -1184,6 +1184,29 @@ if ([string]::IsNullOrWhiteSpace($cacheStatusText)) {
 if ($cacheStatusText -notmatch 'Cache: (hit|miss)') {
     throw "CLI --cache-status must report whether the module came from the parser cache. Got: $cacheStatusText"
 }
+# Custom template placeholder: the CLI override must reach the shared header
+# renderer, and the banner must document the same spelling that the body uses.
+$customPlaceholderHeaderPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot 'GoldenTemplateWithExternal_custom_placeholder.h'))
+if (Test-Path -LiteralPath $customPlaceholderHeaderPath) {
+    Remove-Item -LiteralPath $customPlaceholderHeaderPath -Force
+}
+Invoke-PdbInsight @('-q', '--no-cache', '--template-placeholder', 'TUnknown',
+    '-e', 'header', '-c', 'GoldenTemplateWithExternal',
+    '-o', $customPlaceholderHeaderPath, $fixturePdb) | Out-Null
+$customPlaceholderDeadline = (Get-Date).AddSeconds(20)
+$customPlaceholderHeader = ''
+while ((Get-Date) -lt $customPlaceholderDeadline) {
+    if (Test-Path -LiteralPath $customPlaceholderHeaderPath -PathType Leaf) {
+        $customPlaceholderHeader = Get-Content -LiteralPath $customPlaceholderHeaderPath -Raw -Encoding UTF8 -ErrorAction SilentlyContinue
+        if ($customPlaceholderHeader -match 'TUnknown') { break }
+    }
+    Start-Sleep -Milliseconds 100
+}
+if ([string]::IsNullOrWhiteSpace($customPlaceholderHeader)) {
+    throw 'Custom placeholder header export produced no file.'
+}
+Assert-Contains $customPlaceholderHeader 'TUnknown' 'Custom template placeholder must appear in the rendered header.'
+Assert-Contains $customPlaceholderHeader 'marked with TUnknown' 'The header banner must document the configured placeholder.'
 Invoke-PdbInsight @('-q', '-e', 'header', '-c', 'GoldenAnonymous', '-o', $cacheRoundTripPath, $fixturePdb) | Out-Null
 $cacheDeadline = (Get-Date).AddSeconds(30)
 while ((Get-Date) -lt $cacheDeadline) {

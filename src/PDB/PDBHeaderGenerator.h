@@ -88,6 +88,10 @@ public:
     static std::wstring RenderDeclaration(const TypeRef& type, const std::wstring& name);
     static std::wstring RenderDeclaration(const TypeRef& type, const std::wstring& name,
                                           bool annotateUnresolved);
+    // Settings-aware overload: uses ExportSettings::templatePlaceholder for
+    // unresolved/template positions instead of the historical default.
+    static std::wstring RenderDeclaration(const TypeRef& type, const std::wstring& name,
+                                          const ExportSettings& settings);
     // Returns a user-supplied full declaration for a type when one exists in
     // the shared override store. Callers should prefer this over regenerating a
     // declaration for records DIA could not reconstruct.

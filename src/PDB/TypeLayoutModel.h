@@ -116,6 +116,8 @@ struct TypeLayoutModel {
     std::vector<TypeLayoutIssue> issues;
     bool expandBaseClasses = false;
     bool flattenForC = false;
+    // Placeholder emitted where template parameter / type identity is unknown.
+    std::wstring templatePlaceholder = L"/* template-param */";
 
     static TypeLayoutModel Build(const ClassInfo& type,
                                  const ModuleInfo* module,

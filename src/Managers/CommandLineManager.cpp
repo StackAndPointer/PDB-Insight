@@ -99,6 +99,10 @@ bool CommandLineManager::ParseCommandLine(LPWSTR lpCmdLine) {
             std::wstring value;
             if (takeValue(value)) m_options.templatePath = ExtractFilePath(value);
         }
+        else if (lowerArg == L"--template-placeholder") {
+            std::wstring value;
+            if (takeValue(value)) m_options.templatePlaceholder = value;
+        }
         else if (lowerArg == L"--overrides") {
             std::wstring value;
             if (takeValue(value)) m_options.overrideProfilePath = ExtractFilePath(value);
@@ -151,6 +155,7 @@ std::wstring CommandLineManager::GetHelpText() const {
     help += L"  -d, --download     Auto-download PDB for DLL/EXE files\n";
     help += L"  -e, --export <format> Export format: csv, classes-csv, xml, json, enums, idl, rust, csharp, header, allheaders, template\n";
     help += L"      --template <path>  Template file for -e template\n";
+    help += L"      --template-placeholder <text> Placeholder for unresolved/template positions\n";
     help += L"      --overrides <path> Type override profile (Original=Renamed per line)\n";
     help += L"      --rename <old=new>  Rename a recovered type (repeatable)\n";
     help += L"      --declaration <old=text> Override a reconstructed declaration (repeatable)\n";
@@ -382,6 +387,12 @@ int CommandLineManager::RunCommandLine() const {
     }
 
     ConfigManager::GetInstance().Load();
+    if (!m_options.templatePlaceholder.empty()) {
+        ExportSettings cliSettings =
+            ConfigManager::GetInstance().GetExportSettings();
+        cliSettings.templatePlaceholder = m_options.templatePlaceholder;
+        ConfigManager::GetInstance().SetExportSettings(cliSettings);
+    }
     const bool configCacheEnabled = ConfigManager::GetInstance().GetParseCacheEnabled();
     const std::wstring configuredLanguage = ConfigManager::GetInstance().GetLanguage();
     if (!LanguageManager::GetInstance().LoadLanguageByCode(configuredLanguage)) {

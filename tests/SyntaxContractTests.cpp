@@ -741,6 +741,29 @@ int main() {
         return 37;
     }
 
+    // The unresolved/template placeholder must be configurable. Teams can align
+    // it with their own tooling instead of being stuck with the historical
+    // spelling.
+    {
+        TypeRef unresolvedRef;
+        unresolvedRef.kind = TypeRefKind::Named;
+        unresolvedRef.name = L"<anonymous>";
+        unresolvedRef.isUnresolved = true;
+        ExportSettings customPlaceholderSettings;
+        customPlaceholderSettings.templatePlaceholder = L"TUnknown";
+        const std::wstring rendered =
+            PDBHeaderGenerator::RenderDeclaration(unresolvedRef, L"member",
+                                                  customPlaceholderSettings);
+        if (rendered.find(L"TUnknown") == std::wstring::npos) {
+            std::wcerr << L"RenderDeclaration must honor a custom template placeholder.\n";
+            return 41;
+        }
+        if (rendered.find(L"template-param") != std::wstring::npos) {
+            std::wcerr << L"RenderDeclaration must not emit the default placeholder when one is configured.\n";
+            return 42;
+        }
+    }
+
     std::wcout << L"Syntax contract checks passed.\n";
     return 0;
 }

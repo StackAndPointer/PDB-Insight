@@ -51,7 +51,7 @@ automation can tell the two apart without parsing issue codes.
 | Anonymous unions and structs | `exact` or `partial` | Optional expansion preserves member visibility when DIA exposes an anonymous UDT wrapper. Some toolchains flatten anonymous members into the enclosing record before the PDB is written; PDB Insight detects repeated-offset groups, preserves the real shared offsets, and regroups them as a `union` instead of reconstructing sequential offsets. Anonymous struct groups are emitted as inline fields because DIA does not retain the source-level wrapper name. |
 | Enums | `exact` or `partial` | Underlying type and values are emitted. Scoped and anonymous names can differ from source. |
 | Instantiated templates | `partial` | Concrete instantiations keep the readable specialization name, such as `GoldenTemplate<int>`, and are graded partial because original template parameter names are generally unavailable. |
-| Uninstantiated templates | `unresolved` | PDBs usually do not contain enough source information to reconstruct these. If DIA gives no usable type spelling, the declaration carries a `/* template-param */` placeholder instead of a guessed name. |
+| Uninstantiated templates | `unresolved` | PDBs usually do not contain enough source information to reconstruct these. If DIA gives no usable type spelling, the declaration carries a placeholder instead of a guessed name. The placeholder text is configurable (`exportTemplatePlaceholder` in `config.ini`, or CLI `--template-placeholder`); the default is `/* template-param */`. |
 | External or forward-declared types | `layout-only` | Output needs a user-provided declaration or include file; the offsets are otherwise trustworthy. |
 | Unknown type identity (DIA gave no usable spelling) | `unresolved` | No caller action can repair the missing identity; the declaration carries a `/* template-param */` placeholder and reports `unresolved_type`. |
 | Function pointer and complex declarators | `partial` | Structured type references preserve arrays, pointers, references, and calling conventions; spelling can still require review. |
@@ -202,7 +202,9 @@ This avoids false reports with empty member details.
 
 ## Known Limitations
 
-- DIA can omit source names for template parameters and anonymous types.
+- DIA can omit source names for template parameters and anonymous types. The
+  placeholder used in their place is configurable via `exportTemplatePlaceholder`
+  / `--template-placeholder`.
 - A type may be readable and layout-correct while still not compiling without
   external declarations.
 - Member offsets can require reconstruction when a PDB omits explicit offsets.
