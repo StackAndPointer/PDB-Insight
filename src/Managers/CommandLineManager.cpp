@@ -153,7 +153,7 @@ std::wstring CommandLineManager::GetHelpText() const {
     help += L"      --diff <pdb>   Compare another PDB and report ABI changes\n";
     help += L"      --diff-output <path> Write ABI diff JSON to a file\n";
     help += L"  -d, --download     Auto-download PDB for DLL/EXE files\n";
-    help += L"  -e, --export <format> Export format: csv, classes-csv, xml, json, enums, idl, rust, csharp, header, allheaders, template\n";
+    help += L"  -e, --export <format> Export format: csv, classes-csv, xml, json, schema, enums, idl, rust, csharp, header, allheaders, template\n";
     help += L"      --template <path>  Template file for -e template\n";
     help += L"      --template-placeholder <text> Placeholder for unresolved/template positions\n";
     help += L"      --overrides <path> Type override profile (Original=Renamed per line)\n";
@@ -593,6 +593,10 @@ int CommandLineManager::RunCommandLine() const {
     } else if (m_options.exportFormat == L"json") {
         outputPath = ResolveCommandLineFile(outputPath, L"layout.json");
         success = PDBExporter::ExportToJson(module, outputPath, expandBaseClasses);
+    } else if (m_options.exportFormat == L"schema" ||
+               m_options.exportFormat == L"json-schema") {
+        outputPath = ResolveCommandLineFile(outputPath, L"layout.schema.json");
+        success = PDBExporter::ExportSymbolJsonSchema(outputPath);
     } else if (m_options.exportFormat == L"enums") {
         outputPath = ResolveCommandLineFile(outputPath, L"enums.h");
         success = PDBHeaderGenerator::GenerateExplicitEnumsHeader(module, outputPath, settings,

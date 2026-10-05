@@ -805,6 +805,53 @@ bool PDBExporter::ExportToCSharp(const ModuleInfo& moduleInfo, const std::wstrin
     return WriteUtf8File(filePath, out.str());
 }
 
+bool PDBExporter::ExportSymbolJsonSchema(const std::wstring& filePath) {
+    std::wostringstream json;
+    json << L"{\n";
+    json << L"  \"$schema\": \"https://json-schema.org/draft/2020-12/schema\",\n";
+    json << L"  \"$id\": \"https://pdb-insight.local/schema/layout/4\",\n";
+    json << L"  \"title\": \"PDB Insight layout export\",\n";
+    json << L"  \"type\": \"object\",\n";
+    json << L"  \"required\": [\"schema\", \"schemaVersion\", \"types\", \"typesByName\", \"enums\"],\n";
+    json << L"  \"properties\": {\n";
+    json << L"    \"schema\": { \"const\": \"pdb-insight.layout/4\" },\n";
+    json << L"    \"schemaVersion\": { \"const\": 4 },\n";
+    json << L"    \"schemaFields\": { \"type\": \"object\" },\n";
+    json << L"    \"module\": { \"type\": \"string\" },\n";
+    json << L"    \"types\": { \"type\": \"array\", \"items\": { \"$ref\": \"#/$defs/type\" } },\n";
+    json << L"    \"typesByName\": { \"type\": \"object\", \"additionalProperties\": { \"$ref\": \"#/$defs/type\" } },\n";
+    json << L"    \"enums\": { \"type\": \"array\", \"items\": { \"$ref\": \"#/$defs/enum\" } }\n";
+    json << L"  },\n";
+    json << L"  \"$defs\": {\n";
+    json << L"    \"issue\": { \"type\": \"object\", \"required\": [\"code\", \"detail\"], \"properties\": { \"code\": { \"type\": \"string\" }, \"detail\": { \"type\": \"string\" } } },\n";
+    json << L"    \"member\": {\n";
+    json << L"      \"type\": \"object\",\n";
+    json << L"      \"required\": [\"name\", \"type\", \"memberKind\", \"offset\", \"size\", \"access\", \"isBase\", \"baseName\", \"isAnonymous\", \"unionGroup\", \"isUnionMember\", \"isStatic\", \"bitPosition\", \"bitSize\"],\n";
+    json << L"      \"properties\": {\n";
+    json << L"        \"name\": { \"type\": \"string\" }, \"type\": { \"type\": \"string\" },\n";
+    json << L"        \"memberKind\": { \"enum\": [\"field\", \"base\", \"anonymous-aggregate\", \"bitfield\", \"union-group-member\", \"static\"] },\n";
+    json << L"        \"offset\": { \"type\": [\"integer\", \"null\"] }, \"size\": { \"type\": [\"integer\", \"null\"] },\n";
+    json << L"        \"access\": { \"type\": \"string\" }, \"isBase\": { \"type\": \"boolean\" }, \"baseName\": { \"type\": \"string\" },\n";
+    json << L"        \"isAnonymous\": { \"type\": \"boolean\" }, \"unionGroup\": { \"type\": \"integer\", \"minimum\": 0 },\n";
+    json << L"        \"isUnionMember\": { \"type\": \"boolean\" }, \"isStatic\": { \"type\": \"boolean\" },\n";
+    json << L"        \"bitPosition\": { \"type\": \"integer\", \"minimum\": 0 }, \"bitSize\": { \"type\": \"integer\", \"minimum\": 0 }\n";
+    json << L"      }\n";
+    json << L"    },\n";
+    json << L"    \"base\": { \"type\": \"object\", \"required\": [\"name\", \"offset\", \"access\", \"virtual\"], \"properties\": { \"name\": { \"type\": \"string\" }, \"offset\": { \"type\": \"integer\" }, \"access\": { \"type\": \"string\" }, \"virtual\": { \"type\": \"boolean\" } } },\n";
+    json << L"    \"templateInstance\": { \"type\": \"object\", \"required\": [\"isInstance\", \"baseName\", \"arguments\"], \"properties\": { \"isInstance\": { \"type\": \"boolean\" }, \"baseName\": { \"type\": \"string\" }, \"arguments\": { \"type\": \"array\", \"items\": { \"type\": \"string\" } } } },\n";
+    json << L"    \"compileability\": { \"type\": \"object\", \"required\": [\"blocksCompile\", \"requiresExternalDeclarations\"], \"properties\": { \"blocksCompile\": { \"type\": \"boolean\" }, \"requiresExternalDeclarations\": { \"type\": \"boolean\" } } },\n";
+    json << L"    \"nestedType\": { \"type\": \"object\", \"required\": [\"name\", \"kind\", \"size\", \"grade\", \"nestedTypes\"], \"properties\": { \"name\": { \"type\": \"string\" }, \"kind\": { \"enum\": [\"class\", \"struct\", \"union\"] }, \"size\": { \"type\": \"integer\", \"minimum\": 0 }, \"grade\": { \"enum\": [\"exact\", \"partial\", \"layout-only\", \"unresolved\"] } } },\n";
+    json << L"    \"virtualFunction\": { \"type\": \"object\", \"required\": [\"name\", \"returnType\", \"vtableIndex\", \"access\", \"isPure\"], \"properties\": { \"name\": { \"type\": \"string\" }, \"returnType\": { \"type\": \"string\" }, \"vtableIndex\": { \"type\": \"integer\" }, \"access\": { \"type\": \"string\" }, \"isPure\": { \"type\": \"boolean\" } } },\n";
+    json << L"    \"type\": {\n";
+    json << L"      \"type\": \"object\",\n";
+    json << L"      \"required\": [\"name\", \"kind\", \"size\", \"alignment\", \"grade\", \"compileability\", \"nestedTypes\", \"displaySections\", \"templateInstance\", \"bases\", \"members\", \"issues\", \"virtualFunctions\"],\n";
+    json << L"      \"properties\": { \"name\": { \"type\": \"string\" }, \"kind\": { \"enum\": [\"class\", \"struct\", \"union\"] }, \"size\": { \"type\": \"integer\", \"minimum\": 0 }, \"alignment\": { \"type\": \"integer\", \"minimum\": 0 }, \"grade\": { \"enum\": [\"exact\", \"partial\", \"layout-only\", \"unresolved\"] }, \"compileability\": { \"$ref\": \"#/$defs/compileability\" }, \"nestedTypes\": { \"type\": \"array\", \"items\": { \"$ref\": \"#/$defs/nestedType\" } }, \"displaySections\": { \"type\": \"array\", \"items\": { \"type\": \"string\" } }, \"templateInstance\": { \"$ref\": \"#/$defs/templateInstance\" }, \"bases\": { \"type\": \"array\", \"items\": { \"$ref\": \"#/$defs/base\" } }, \"members\": { \"type\": \"array\", \"items\": { \"$ref\": \"#/$defs/member\" } }, \"issues\": { \"type\": \"array\", \"items\": { \"$ref\": \"#/$defs/issue\" } }, \"virtualFunctions\": { \"type\": \"array\", \"items\": { \"$ref\": \"#/$defs/virtualFunction\" } } }\n";
+    json << L"    },\n";
+    json << L"    \"enum\": { \"type\": \"object\", \"required\": [\"name\", \"underlyingType\", \"grade\", \"values\", \"issues\"], \"properties\": { \"name\": { \"type\": \"string\" }, \"underlyingType\": { \"type\": \"string\" }, \"grade\": { \"enum\": [\"exact\", \"partial\", \"layout-only\", \"unresolved\"] }, \"values\": { \"type\": \"array\", \"items\": { \"type\": \"object\", \"required\": [\"name\", \"value\"], \"properties\": { \"name\": { \"type\": \"string\" }, \"value\": { \"type\": \"integer\" } } } }, \"issues\": { \"type\": \"array\", \"items\": { \"$ref\": \"#/$defs/issue\" } } } }\n";
+    json << L"  }\n";
+    json << L"}\n";
+    return WriteUtf8File(filePath, json.str());
+}
 bool PDBExporter::WriteUtf8File(const std::wstring& filePath, const std::wstring& content) {
     const int required = WideCharToMultiByte(CP_UTF8, 0, content.c_str(),
                                              static_cast<int>(content.size()),

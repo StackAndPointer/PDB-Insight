@@ -11,6 +11,7 @@ public:
     static bool ExportToIdl(const ModuleInfo& moduleInfo, const std::wstring& filePath, bool expandBaseClasses = false);
     static bool ExportToRust(const ModuleInfo& moduleInfo, const std::wstring& filePath, bool expandBaseClasses = false);
     static bool ExportToCSharp(const ModuleInfo& moduleInfo, const std::wstring& filePath, bool expandBaseClasses = false);
+    static bool ExportSymbolJsonSchema(const std::wstring& filePath);
     static bool ExportFunctionsToCSV(const std::vector<FunctionInfo>& functions, const std::wstring& filePath, const std::wstring& language = L"zh-CN");
     static bool ExportClassesToCSV(const std::vector<ClassInfo>& classes, const std::wstring& filePath, bool expandBaseClasses = false, const std::wstring& language = L"zh-CN", const ModuleInfo* moduleInfo = nullptr);
     static bool ExportGlobalVariablesToCSV(const std::vector<GlobalVariableInfo>& variables, const std::wstring& filePath, const std::wstring& language = L"zh-CN");

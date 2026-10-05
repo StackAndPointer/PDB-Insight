@@ -1345,6 +1345,7 @@ $formatOutputs = [ordered]@{
     idl = Join-Path $exportRoot "formats\export-$formatRunStamp.idl"
     rust = Join-Path $exportRoot "formats\layout-$formatRunStamp.rs"
     csharp = Join-Path $exportRoot "formats\layout-$formatRunStamp.cs"
+    schema = Join-Path $exportRoot "formats\layout-$formatRunStamp.schema.json"
 }
 foreach ($format in $formatOutputs.Keys) {
     $formatPath = $formatOutputs[$format]
@@ -1652,6 +1653,20 @@ foreach ($gradedFormat in @('idl','rust','csharp')) {
     if ($gradedText -notmatch '// grade: (exact|partial|layout-only|unresolved)') {
         throw "CLI $gradedFormat export must carry a reconstruction grade comment."
     }
+}
+$schemaText = Get-Content -LiteralPath $formatOutputs['schema'] -Raw -Encoding UTF8
+$schemaJson = $schemaText | ConvertFrom-Json
+if ($schemaJson.'$id' -ne 'https://pdb-insight.local/schema/layout/4') {
+    throw 'CLI schema export must publish the layout schema identity.'
+}
+if ($schemaJson.'$defs'.type.required -notcontains 'members' -or
+    $schemaJson.'$defs'.type.required -notcontains 'nestedTypes' -or
+    $schemaJson.'$defs'.type.required -notcontains 'compileability') {
+    throw 'CLI schema export must require the canonical layout fields.'
+}
+if ($schemaJson.'$defs'.member.properties.memberKind.enum -notcontains 'union-group-member' -or
+    $schemaJson.'$defs'.member.properties.memberKind.enum -notcontains 'anonymous-aggregate') {
+    throw 'CLI schema export must enumerate every canonical member kind.'
 }
 
 # Object exports must preserve a padded multiple-inheritance layout, not just a
