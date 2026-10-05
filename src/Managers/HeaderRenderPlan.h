@@ -87,6 +87,8 @@ std::vector<SyntaxSpan> BuildModelSyntaxSpans(
     const std::wstring& sourceText, const GlobalVariableInfo& var);
 
 bool ApplyHeaderRenderPlan(HWND hRichEdit, const HeaderRenderPlan& plan);
+size_t MapRichEditModelOffset(const std::wstring& modelText,
+                              size_t modelOffset);
 // Build a render plan from model-derived spans when the record is available.
 HeaderRenderPlan BuildHeaderRenderPlanFromModel(
     const std::wstring& sourceText, const ClassInfo& type,

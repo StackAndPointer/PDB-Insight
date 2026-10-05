@@ -1010,6 +1010,20 @@ int main() {
         }
     }
 
+    // Header-view spans are emitted against the model string, which uses
+    // CRLF. RichEdit stores a line break as one paragraph mark. The renderer
+    // must map model offsets to control offsets before applying color, or
+    // every span after the first newline drifts to the right.
+    if (MapRichEditModelOffset(L"ab\r\ncd", 0) != 0 ||
+        MapRichEditModelOffset(L"ab\r\ncd", 2) != 2 ||
+        MapRichEditModelOffset(L"ab\r\ncd", 3) != 2 ||
+        MapRichEditModelOffset(L"ab\r\ncd", 4) != 2 ||
+        MapRichEditModelOffset(L"ab\r\ncd", 5) != 3 ||
+        MapRichEditModelOffset(L"ab\r\ncd", 6) != 4) {
+        std::wcerr << L"Model-to-RichEdit offset mapping is incorrect.\n";
+        return 44;
+    }
+
     std::wcout << L"Syntax contract checks passed.\n";
     return 0;
 }

@@ -7,20 +7,6 @@
 #include <unordered_set>
 
 namespace {
-std::wstring NormalizeRichEditText(const std::wstring& text) {
-    std::wstring normalized;
-    normalized.reserve(text.size());
-    for (size_t i = 0; i < text.size(); ++i) {
-        if (text[i] == L'\r') {
-            if (i + 1 < text.size() && text[i + 1] == L'\n') continue;
-            normalized.push_back(L'\n');
-        } else {
-            normalized.push_back(text[i]);
-        }
-    }
-    return normalized;
-}
-
 void FillFontFields(CHARFORMAT2& cf, const HeaderRenderPlan& plan, COLORREF color) {
     cf.dwMask = CFM_COLOR | CFM_BOLD | CFM_FACE | CFM_SIZE;
     cf.dwEffects = plan.fontWeight >= FW_SEMIBOLD ? CFE_BOLD : 0;
@@ -314,13 +300,30 @@ HeaderRenderPlan BuildHeaderRenderPlanFromModel(
     return plan;
 }
 
+size_t MapRichEditModelOffset(const std::wstring& modelText,
+                              size_t modelOffset) {
+    const size_t target = (std::min)(modelOffset, modelText.size());
+    size_t controlOffset = 0;
+    size_t modelPos = 0;
+    while (modelPos < target) {
+        if (modelText[modelPos] == L'\r' &&
+            modelPos + 1 < modelText.size() &&
+            modelText[modelPos + 1] == L'\n') {
+            modelPos += 2;
+            continue;
+        }
+        ++modelPos;
+        ++controlOffset;
+    }
+    return controlOffset;
+}
+
 bool ApplyHeaderRenderPlan(HWND hRichEdit, const HeaderRenderPlan& plan) {
     if (!hRichEdit || plan.text.empty()) return false;
     const std::wstring actualText = ReadRichEditText(hRichEdit);
-    if (NormalizeRichEditText(actualText) !=
-        NormalizeRichEditText(plan.text)) {
-        return false;
-    }
+    if (actualText.empty()) return false;
+    const size_t controlLength = (std::min)(
+        actualText.size(), MapRichEditModelOffset(plan.text, plan.text.size()));
 
     ApplyRichEditCodeFont(hRichEdit);
 
@@ -337,6 +340,11 @@ bool ApplyHeaderRenderPlan(HWND hRichEdit, const HeaderRenderPlan& plan) {
 
     for (const auto& span : plan.spans) {
         if (span.begin >= span.end || span.end > plan.text.size()) continue;
+        const size_t start = (std::min)(
+            MapRichEditModelOffset(plan.text, span.begin), controlLength);
+        const size_t end = (std::min)(
+            MapRichEditModelOffset(plan.text, span.end), controlLength);
+        if (start >= end) continue;
         COLORREF color = plan.defaultColor;
         switch (span.kind) {
         case SyntaxKind::Keyword: color = RGB(0, 0, 255); break;
@@ -347,11 +355,11 @@ bool ApplyHeaderRenderPlan(HWND hRichEdit, const HeaderRenderPlan& plan) {
         case SyntaxKind::Literal: color = RGB(163, 21, 21); break;
         default: break;
         }
-        SetRichEditRangeColor(hRichEdit, static_cast<LONG>(span.begin),
-                              static_cast<LONG>(span.end), color);
+        SetRichEditRangeColor(hRichEdit, static_cast<LONG>(start),
+                              static_cast<LONG>(end), color);
     }
 
-    const LONG textLength = static_cast<LONG>(plan.text.size());
+    const LONG textLength = static_cast<LONG>(controlLength);
     // Do not overwrite an active selection. Applying colors moves the internal
     // selection as a side effect; restoring blindly would cancel a drag-select
     // that the user just performed.
