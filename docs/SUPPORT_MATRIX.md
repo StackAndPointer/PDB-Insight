@@ -114,9 +114,9 @@ record on demand through the live parser session, and the background loader
 still replaces the inventory with the complete module when it finishes.
 
 The CLI exposes the same inventory path through `--lazy-types` for diagnostics
-and batch probing. It is not a general export mode: targeted exports still
-materialize full records and retain base classes according to the existing
-`--type` compilability contract.
+and batch probing. When `--type` is supplied, the CLI materializes only the
+selected UDTs (plus nested/base dependencies by default) from that inventory
+session instead of walking every record in the module.
 
 ## Export Formats
 
@@ -155,8 +155,11 @@ types are retained because the enclosing declaration cannot compile without
 them, and base classes are retained by default so the selected declaration stays
 compilable. Pass `--no-base-types` to keep only the selected records.
 
-Filtering happens before layout and text generation, so it directly bounds the
-cost of `classes-csv`, `json`, `xml`, header, and cross-language exports on
+Filtering happens before layout and text generation, and the targeted path
+resolves only the selected inventory symbols through DIA. The full-module parse
+cache is intentionally not reused or written for a partial export, so a later
+bulk export cannot silently receive an incomplete module. Together these bound
+the cost of `classes-csv`, `json`, `xml`, header, and cross-language exports on
 multi-hundred-megabyte PDBs.
 ## Export Surfaces
 

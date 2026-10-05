@@ -1672,6 +1672,28 @@ if (-not [string]::IsNullOrWhiteSpace($LargePdbPath)) {
     Write-Host ("Large PDB filter gate passed ({0}, filter '{1}', {2} rows, {3:N1}s)." -f `
         (Split-Path -Leaf $largePdb), $largeFilter, $largeRows.Count, $largeSeconds)
 
+    # A warm parse cache must not accidentally force the targeted export back
+    # through the full-module path. Re-run the same query with the cache enabled
+    # and require it to stay in the same performance class.
+    $largeWarmExport = Join-Path $exportRoot 'large-type-filter-warm.csv'
+    if (Test-Path -LiteralPath $largeWarmExport) { Remove-Item -LiteralPath $largeWarmExport -Force }
+    $largeWarmStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+    & $ExePath '-q' '--type' $largeFilter '-e' 'classes-csv' '-o' $largeWarmExport $largePdb 2>$null | Out-Null
+    $largeWarmExit = $LASTEXITCODE
+    $largeWarmStopwatch.Stop()
+    $largeWarmSeconds = $largeWarmStopwatch.Elapsed.TotalSeconds
+    if ($largeWarmExit -ne 0) {
+        throw "Warm-cache --type '$largeFilter' failed with exit code $largeWarmExit."
+    }
+    if (-not (Test-Path -LiteralPath $largeWarmExport -PathType Leaf)) {
+        throw "Warm-cache --type '$largeFilter' produced no file."
+    }
+    if ($largeWarmSeconds -gt $largeTimeoutSeconds) {
+        throw "Warm-cache --type '$largeFilter' took $([math]::Round($largeWarmSeconds, 1))s, which suggests the cache path still materializes the full module."
+    }
+
+    Write-Host ("Large PDB warm-cache filter gate passed ({0:N1}s)." -f $largeWarmSeconds)
+
     # The lazy inventory path exists to get names into the UI before full
     # layout reconstruction finishes. Pin that it is a real path and that its
     # output inventory is non-empty.

@@ -26,6 +26,21 @@ struct PdbLoadResult {
     std::shared_ptr<PDBParser> parserSession;
 };
 
+// Resolve selected UDTs from an inventory session without walking every record
+// in the PDB. The requested names use the same spelling as ModuleInfo entries;
+// callers are responsible for deriving any dependent names (for example base
+// classes) they need.
+PdbLoadResult LoadSelectedPdbTypes(
+    const std::wstring& pdbPath,
+    const std::wstring& requestedCachePath,
+    bool allowCache,
+    bool classifyByUdtKind,
+    const std::vector<std::wstring>& requestedNames,
+    std::function<void(int, const std::wstring&)> progress = nullptr,
+    std::function<bool()> cancelled = nullptr,
+    bool reconstructNestedTypes = true,
+    bool includeBaseTypes = true);
+
 class PdbLoadService {
 public:
     static constexpr unsigned int kDefaultCacheVersion = 1;
