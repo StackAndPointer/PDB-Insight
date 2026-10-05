@@ -127,9 +127,9 @@ what each surface guarantees.
 | Format | Layout fidelity | Notes |
 | --- | --- | --- |
 | C++ header | Full model | Renders bases, nested types, anonymous-aggregate groups, bitfields, vtable slots, and offsets from the model. Grade banner and issues are emitted at the top. |
-| JSON | Full model, canonical | Schema `pdb-insight.layout/4`. Carries member offset, size, access, base/anonymous/static flags, union group, bit positions, template instance, nested types, display sections, issues, and compileability flags. |
-| CSV (classes) | Full model rows | One row per emitted member; expanded base members carry a `Base::member` name and `Is Base Class`. Includes grade, issues, size, offset, bit position, union group, and union-member flag. |
-| XML | Full model | Per-type grade, base classes with resolved offsets, member offsets/sizes, bit positions, union group, and issue codes. |
+| JSON | Full model, canonical | Schema `pdb-insight.layout/4`. Carries `memberKind` (`field`, `base`, `anonymous-aggregate`, `bitfield`, `union-group-member`, `static`) plus offset, size, access, base/anonymous/static flags, union group, bit positions, template instance, nested types, display sections, issues, and compileability flags. |
+| CSV (classes) | Full model rows | One row per emitted member with the canonical `Member Kind`; expanded base members carry a `Base::member` name and `Is Base Class`. Includes grade, issues, size, offset, bit position, union group, and union-member flag. |
+| XML | Full model | Per-type grade, base classes with resolved offsets, member `memberKind`, offsets/sizes, bit positions, union group, and issue codes. |
 | IDL | Layout-complete, layout-only semantics | Plain fields with `// offset N` comments. Preserves padded multiple-inheritance offsets. Not a COM/interface description. |
 | Rust | Layout-complete | `#[repr(C)]` structs; explicit field offsets preserved; flattened anonymous unions flagged because `repr(C)` cannot express overlap. |
 | C# | Layout-complete | `[StructLayout(LayoutKind.Explicit)]` with `[FieldOffset]` per member, so overlapping anonymous-union members and padded bases are preserved exactly. |
@@ -141,7 +141,7 @@ what each surface guarantees.
 | C++ header | Human-readable reconstruction and SDK bootstrapping. |
 | JSON | Automation, regression checks, and custom tooling. Uses schema `pdb-insight.layout/4`, emits both an ordered `types` array and a strict `typesByName` dictionary, includes a `schemaFields` descriptor for member/base/template/vtable/nested metadata, exposes `templateInstance` for instantiated template UDTs, exposes `displaySections` (the canonical `base-classes` / `nested-types` / `virtual-functions` / `members` section list consumed by renderers), and includes `compileability` so callers can tell whether a declaration is blocked by unresolved or external type information. Nested-type entries carry their own recursive `nestedTypes` array so deep `Outer::Inner::Payload` graphs remain inspectable without flattening. |
 | Template / scripted | Sandboxed text templates with type filters, base/vtable/issue/nested-type expansion, canonical `displaySections`, a `{{nameStyle}}flat` naming rule, and issue filters. This is the current plugin surface; there is no binary plugin loader. |
-| CSV / XML | Spreadsheet and symbol inventory workflows. CSV emits a `Union Group` column and XML emits `unionGroup`; both retain `isUnionMember` for flattened anonymous-union rows. |
+| CSV / XML | Spreadsheet and symbol inventory workflows. CSV emits `Member Kind`, `Union Group`, and XML emits `memberKind`/`unionGroup`; both retain `isUnionMember` for flattened anonymous-union rows. |
 | IDL | COM-oriented interop stubs. Header and grade comments use the active language resources. |
 | Rust | `#[repr(C)]` layout inspection. Header and anonymous-union overlap comments use the active language resources. |
 | C# | `[StructLayout]` layout inspection. Header and anonymous-union overlap comments use the active language resources. |

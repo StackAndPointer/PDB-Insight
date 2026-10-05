@@ -14,10 +14,40 @@ enum class ReconstructionGrade {
     Unresolved
 };
 
+// Canonical classification of a layout member. Surfaces previously re-derived
+// this from a bag of booleans (fromBaseClass / isAnonymous / isStatic / ...),
+// which made it easy for header text, JSON, CSV, XML, and the GUI table to
+// disagree about the same member. The kind is computed once in
+// TypeLayoutModel::Build and consumed everywhere.
+enum class MemberKind {
+    Field = 0,
+    Base,
+    AnonymousAggregate,
+    Bitfield,
+    UnionGroupMember,
+    Static
+};
+
+inline const wchar_t* MemberKindName(MemberKind kind) {
+    switch (kind) {
+    case MemberKind::Field: return L"field";
+    case MemberKind::Base: return L"base";
+    case MemberKind::AnonymousAggregate: return L"anonymous-aggregate";
+    case MemberKind::Bitfield: return L"bitfield";
+    case MemberKind::UnionGroupMember: return L"union-group-member";
+    case MemberKind::Static: return L"static";
+    }
+    return L"field";
+}
+
 struct TypeLayoutMember {
     std::wstring name;
     std::wstring type;
     TypeRef typeRef;
+    // Precedence: Static > Base > AnonymousAggregate > UnionGroupMember >
+    // Bitfield > Field. A member can carry several of the underlying booleans,
+    // so the single kind records the most structural classification.
+    MemberKind kind = MemberKind::Field;
     LONG offset = -1;
     ULONGLONG size = 0;
     ULONGLONG alignment = 0;

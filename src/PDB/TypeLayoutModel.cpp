@@ -401,6 +401,24 @@ TypeLayoutModel TypeLayoutModel::Build(const ClassInfo& type,
             layout.bitPosition = member.bitPosition;
             layout.bitSize = member.bitSize;
             layout.anonymousLayout = member.anonymousType;
+            // Single-source the member classification. Static wins because it
+            // has no instance layout; a base member is next because it explains
+            // why the same field appears under a different owner; an anonymous
+            // aggregate is next because it stands in for a nested type; then the
+            // flattened union group; then bitfield; otherwise a plain field.
+            if (member.isStatic) {
+                layout.kind = MemberKind::Static;
+            } else if (layout.fromBaseClass) {
+                layout.kind = MemberKind::Base;
+            } else if (member.anonymousType) {
+                layout.kind = MemberKind::AnonymousAggregate;
+            } else if (member.isUnionMember) {
+                layout.kind = MemberKind::UnionGroupMember;
+            } else if (member.isBitfield) {
+                layout.kind = MemberKind::Bitfield;
+            } else {
+                layout.kind = MemberKind::Field;
+            }
             model.members.push_back(std::move(layout));
 
             if (!member.isStatic && layout.offset < 0 && !member.anonymousType) {

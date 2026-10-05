@@ -560,6 +560,60 @@ int main() {
         return 39;
     }
 
+    // MemberKind is the single canonical classification consumed by header,
+    // JSON, CSV, XML, and the GUI detail table. Pin the derivation precedence so
+    // a member cannot be a `base` in one surface and a `field` in another.
+    ClassInfo kindType;
+    kindType.name = L"MemberKindContract";
+    kindType.isStruct = true;
+    kindType.size = 32;
+    MemberVariableInfo kindField;
+    kindField.name = L"plainField";
+    kindField.type = L"int";
+    kindField.typeRef.name = L"int";
+    kindField.offset = 0;
+    kindField.typeSize = 4;
+    kindField.typeSizeKnown = true;
+    kindType.members.push_back(kindField);
+    MemberVariableInfo kindStatic = kindField;
+    kindStatic.name = L"staticField";
+    kindStatic.isStatic = true;
+    kindStatic.offset = 0;
+    kindType.members.push_back(kindStatic);
+    MemberVariableInfo kindBitfield = kindField;
+    kindBitfield.name = L"bitField";
+    kindBitfield.isBitfield = true;
+    kindBitfield.bitSize = 3;
+    kindType.members.push_back(kindBitfield);
+    MemberVariableInfo kindUnionMember = kindField;
+    kindUnionMember.name = L"unionAlias";
+    kindUnionMember.isUnionMember = true;
+    kindUnionMember.unionGroup = 1;
+    kindType.members.push_back(kindUnionMember);
+    MemberVariableInfo kindBaseMember = kindField;
+    kindBaseMember.name = L"baseField";
+    kindBaseMember.fromBaseClass = true;
+    kindBaseMember.baseClassName = L"KindBase";
+    kindType.members.push_back(kindBaseMember);
+    ModuleInfo kindModule;
+    kindModule.structs.push_back(kindType);
+    const TypeLayoutModel kindLayout = TypeLayoutModel::Build(
+        kindType, &kindModule, false, false);
+    auto kindOf = [&kindLayout](const wchar_t* name) {
+        for (const auto& member : kindLayout.members) {
+            if (member.name == name) return member.kind;
+        }
+        return MemberKind::Field;
+    };
+    if (kindOf(L"plainField") != MemberKind::Field ||
+        kindOf(L"staticField") != MemberKind::Static ||
+        kindOf(L"bitField") != MemberKind::Bitfield ||
+        kindOf(L"unionAlias") != MemberKind::UnionGroupMember ||
+        kindOf(L"baseField") != MemberKind::Base) {
+        std::wcerr << L"MemberKind derivation diverged from the documented precedence.\n";
+        return 40;
+    }
+
     // Type-recovery declarations must flow through the shared render path, not
     // only stay in the override store.
     TypeOverrideStore::GetInstance().Clear();

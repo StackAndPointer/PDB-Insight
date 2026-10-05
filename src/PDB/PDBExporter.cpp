@@ -194,7 +194,7 @@ bool PDBExporter::ExportClassesToCSV(const std::vector<ClassInfo>& classes, cons
     std::wostringstream file;
 
     UNREFERENCED_PARAMETER(language);
-    file << L"Class Name,Grade,Issues,Member Name,Member Type,Size,Offset,Access,Bit Position,Bit Size,Is Static,Is Anonymous,Union Group,Is Union Member,Is Base Class,Base Name\n";
+    file << L"Class Name,Grade,Issues,Member Name,Member Type,Member Kind,Size,Offset,Access,Bit Position,Bit Size,Is Static,Is Anonymous,Union Group,Is Union Member,Is Base Class,Base Name\n";
     for (const auto& cls : classes) {
         const TypeLayoutModel layout = TypeLayoutModel::Build(
             cls, moduleInfo, expandBaseClasses, false);
@@ -213,6 +213,7 @@ bool PDBExporter::ExportClassesToCSV(const std::vector<ClassInfo>& classes, cons
                  << EscapeCSV(issueCodes) << L","
                  << EscapeCSV(memberName) << L","
                  << EscapeCSV(PDBHeaderGenerator::RenderDeclaration(member.typeRef, L"", true)) << L","
+                 << EscapeCSV(MemberKindName(member.kind)) << L","
                  << (member.sizeKnown ? std::to_wstring(member.size) : L"") << L","
                  << (member.offsetKnown ? std::to_wstring(member.offset) : L"") << L","
                  << EscapeCSV(PDBParser::AccessTypeToString(member.access)) << L","
@@ -326,6 +327,7 @@ bool PDBExporter::ExportToXML(const ModuleInfo& moduleInfo, const std::wstring& 
                  << L"\" offset=\"" << (member.offsetKnown ? std::to_wstring(member.offset) : L"")
                  << L"\" size=\"" << (member.sizeKnown ? std::to_wstring(member.size) : L"")
                  << L"\" access=\"" << EscapeXML(PDBParser::AccessTypeToString(member.access))
+                 << L"\" memberKind=\"" << MemberKindName(member.kind)
                  << L"\" bitPosition=\"" << member.bitPosition
                  << L"\" bitSize=\"" << member.bitSize
                  << L"\" isStatic=\"" << (member.isStatic ? L"true" : L"false")
@@ -402,6 +404,7 @@ bool PDBExporter::ExportToXML(const ModuleInfo& moduleInfo, const std::wstring& 
                         PDBHeaderGenerator::RenderDeclaration(member.typeRef, L"", true))
                  << L"\" offset=\"" << (member.offsetKnown ? std::to_wstring(member.offset) : L"")
                  << L"\" access=\"" << EscapeXML(PDBParser::AccessTypeToString(member.access))
+                 << L"\" memberKind=\"" << MemberKindName(member.kind)
                  << L"\" bitPosition=\"" << member.bitPosition
                  << L"\" bitSize=\"" << member.bitSize
                  << L"\" isStatic=\"" << (member.isStatic ? L"true" : L"false")
@@ -497,7 +500,7 @@ bool PDBExporter::ExportToJson(const ModuleInfo& moduleInfo, const std::wstring&
     json << L"  \"schema\": \"pdb-insight.layout/4\",\n";
     json << L"  \"schemaVersion\": 4,\n";
     json << L"  \"schemaFields\": {\n";
-    json << L"    \"member\": [\"name\", \"type\", \"offset\", \"size\", \"access\", \"isBase\", \"baseName\", \"isAnonymous\", \"unionGroup\", \"isUnionMember\", \"isStatic\", \"bitPosition\", \"bitSize\"],\n";
+    json << L"    \"member\": [\"name\", \"type\", \"memberKind\", \"offset\", \"size\", \"access\", \"isBase\", \"baseName\", \"isAnonymous\", \"unionGroup\", \"isUnionMember\", \"isStatic\", \"bitPosition\", \"bitSize\"],\n";
     json << L"    \"base\": [\"name\", \"offset\", \"access\", \"virtual\"],\n";
     json << L"    \"templateInstance\": [\"isInstance\", \"baseName\", \"arguments\"],\n";
     json << L"    \"virtualFunction\": [\"name\", \"returnType\", \"vtableIndex\", \"rva\", \"virtualAddress\", \"access\", \"pure\"],\n";
@@ -575,6 +578,7 @@ bool PDBExporter::ExportToJson(const ModuleInfo& moduleInfo, const std::wstring&
                 json << L"{ \"name\": \"" << EscapeJson(member.name)
                      << L"\", \"type\": \"" << EscapeJson(
                             PDBHeaderGenerator::RenderDeclaration(member.typeRef, L"", true))
+                     << L"\", \"memberKind\": \"" << MemberKindName(member.kind)
                      << L"\", \"offset\": ";
                 if (member.offsetKnown) json << member.offset; else json << L"null";
                 json << L", \"size\": ";
@@ -667,6 +671,7 @@ bool PDBExporter::ExportToJson(const ModuleInfo& moduleInfo, const std::wstring&
                     typesByName << L"{ \"name\": \"" << EscapeJson(member.name)
                                 << L"\", \"type\": \"" << EscapeJson(
                                        PDBHeaderGenerator::RenderDeclaration(member.typeRef, L"", true))
+                                << L"\", \"memberKind\": \"" << MemberKindName(member.kind)
                                 << L"\", \"offset\": ";
                     if (member.offsetKnown) typesByName << member.offset; else typesByName << L"null";
                     typesByName << L", \"size\": ";

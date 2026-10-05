@@ -1211,7 +1211,7 @@ foreach ($format in $formatOutputs.Keys) {
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['csv'] -Raw -Encoding UTF8) '=== Functions ===' 'CLI csv export must produce the full inventory'
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['classes-csv'] -Raw -Encoding UTF8) 'GoldenNested' 'CLI classes-csv export must include structs'
 $classesCsvText = Get-Content -LiteralPath $formatOutputs['classes-csv'] -Raw -Encoding UTF8
-if ($classesCsvText -notmatch 'Member Type,Size,Offset') {
+if ($classesCsvText -notmatch 'Member Type,Member Kind,Size,Offset') {
     throw 'CLI classes-csv export must expose member size in the member inventory.'
 }
 if ($classesCsvText -notmatch 'Union Group' -or $classesCsvText -notmatch 'Is Union Member') {
@@ -1248,13 +1248,13 @@ $expandedRows = @(Get-Content -LiteralPath $expandedCsv -Encoding UTF8 |
 if ($expandedRows.Count -lt 3) {
     throw "Expanded GoldenDerived CSV must expose base and derived members, saw $($expandedRows.Count) rows."
 }
-if ($expandedRows[0] -notmatch '^GoldenDerived,.*,GoldenBaseA::baseA,int,4,0,') {
+if ($expandedRows[0] -notmatch '^GoldenDerived,.*,GoldenBaseA::baseA,int,base,4,0,') {
     throw 'Expanded CSV must start with GoldenBaseA::baseA at offset 0.'
 }
-if ($expandedRows[1] -notmatch '^GoldenDerived,.*,GoldenBaseB::baseB,int,4,4,') {
+if ($expandedRows[1] -notmatch '^GoldenDerived,.*,GoldenBaseB::baseB,int,base,4,4,') {
     throw 'Expanded CSV must keep GoldenBaseB::baseB at offset 4.'
 }
-if ($expandedRows[2] -notmatch '^GoldenDerived,.*,derived,int,4,8,') {
+if ($expandedRows[2] -notmatch '^GoldenDerived,.*,derived,int,field,4,8,') {
     throw 'Expanded CSV must keep the derived member at offset 8.'
 }
 if ($expandedRows[0] -notmatch ',GoldenBaseA$') {
@@ -1305,7 +1305,7 @@ Assert-Contains $formatJsonText '"templateInstance": ["isInstance", "baseName", 
 Assert-Contains $formatJsonText '"compileability": ["blocksCompile", "requiresExternalDeclarations"]' 'CLI json export schema must document compileability metadata'
 Assert-Contains $formatJsonText '"nestedType": ["name", "kind", "size", "grade", "nestedTypes"]' 'CLI json export schema must document nested-type metadata'
 Assert-Contains $formatJsonText '"displaySection": [' 'CLI json export schema must document display sections'
-Assert-Contains $formatJsonText '"member": ["name", "type", "offset", "size", "access", "isBase", "baseName",' 'CLI json export schema must document base-member origin'
+Assert-Contains $formatJsonText '"member": ["name", "type", "memberKind", "offset", "size", "access", "isBase", "baseName",' 'CLI json export schema must document canonical member kind and base-member origin'
 # Expanded members must retain origin metadata in JSON just like CSV and XML,
 # so scripted consumers can attribute inherited members without name parsing.
 $formatJson = $formatJsonText | ConvertFrom-Json
@@ -1313,6 +1313,12 @@ $formatDerived = @($formatJson.types | Where-Object { $_.name -eq 'GoldenDerived
 if (-not $formatDerived) { throw 'CLI json export must include GoldenDerived.' }
 $formatDerivedMembers = @{}
 foreach ($member in @($formatDerived.members)) { $formatDerivedMembers[[string]$member.name] = $member }
+if ($formatDerivedMembers['baseA'].memberKind -ne 'base') {
+    throw 'JSON export must classify an expanded base member with memberKind=base.'
+}
+if ($formatDerivedMembers['derived'].memberKind -ne 'field') {
+    throw 'JSON export must classify a direct data member with memberKind=field.'
+}
 if ($formatDerivedMembers['baseA'].baseName -ne 'GoldenBaseA') {
     throw 'JSON export must record baseName=GoldenBaseA for an expanded base member.'
 }
