@@ -1061,6 +1061,28 @@ $derivedMemberType = @($abiDiff.changes | Where-Object { $_.kind -eq 'member-typ
 if ($derivedMemberType.Count -ne 1 -or $derivedMemberType[0].after -ne 'long long') {
     throw 'ABI diff must report the GoldenDerived member type change to long long.'
 }
+
+# ABI diff must compare the structured member type and size, not only offsets.
+# GoldenComplexDeclarations changes both the array extent and a function-pointer
+# signature; neither change can be inferred from an offset move alone.
+$complexArraySize = @($abiDiff.changes | Where-Object {
+    $_.kind -eq 'member-size-changed' -and
+    $_.type -eq 'GoldenComplexDeclarations' -and
+    $_.detail -eq 'values' })
+if ($complexArraySize.Count -ne 1 -or
+    $complexArraySize[0].before -ne '0x10' -or
+    $complexArraySize[0].after -ne '0x20') {
+    throw 'ABI diff must report the GoldenComplexDeclarations array size change from 0x10 to 0x20.'
+}
+$complexCallbackType = @($abiDiff.changes | Where-Object {
+    $_.kind -eq 'member-type-changed' -and
+    $_.type -eq 'GoldenComplexDeclarations' -and
+    $_.detail -eq 'callback' })
+if ($complexCallbackType.Count -ne 1 -or
+    $complexCallbackType[0].before -notmatch 'float' -or
+    $complexCallbackType[0].after -notmatch 'double') {
+    throw 'ABI diff must report the function-pointer signature change from float* to double*.'
+}
 # Flattened anonymous-union membership must participate in ABI diffing. A v2
 # that adds another alias to a union group is an ABI-visible overlap change even
 # though no named member offset moves, and the raw ClassInfo member list would

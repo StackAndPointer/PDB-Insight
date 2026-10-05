@@ -92,6 +92,16 @@ struct GoldenNested
     Inner *pointer;
 };
 
+// Complex declarators must participate in ABI diffing. v2 widens the array and
+// changes the function-pointer parameter list so type/size changes are visible
+// without relying on an offset move.
+struct GoldenComplexDeclarations
+{
+    int values[8];
+    const unsigned char *bytes;
+    void (*callback)(int, double *);
+};
+
 template <typename T>
 struct GoldenTemplate
 {
@@ -126,13 +136,15 @@ struct GoldenAdded
 extern "C" __declspec(dllexport) int GoldenFixtureAnchorV2(
     GoldenDerived *d, GoldenAnonymous *a, GoldenFlattenedUnionTail *ft,
     GoldenLeadingThenFlattenedUnion *lfu, GoldenBitfield *b,
-    GoldenNested *n, GoldenWithVTable *v, GoldenUsesTemplate *t,
+    GoldenNested *n, GoldenComplexDeclarations *cd, GoldenWithVTable *v,
+    GoldenUsesTemplate *t,
     GoldenTemplate<int> *ti, GoldenTemplate<float> *tf, GoldenEnum *e,
     GoldenAdded *added)
 {
     return d->derived + a->asInt + ft->leading + ft->second +
            lfu->leading + lfu->second + lfu->asInt +
            static_cast<int>(b->low) + n->inner.value +
+           cd->values[0] + (cd->bytes != nullptr ? 1 : 0) +
            static_cast<int>(t->concrete.value) + ti->value +
            static_cast<int>(tf->value) + static_cast<int>(*e) + added->added;
 }
