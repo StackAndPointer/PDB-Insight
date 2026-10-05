@@ -12,6 +12,10 @@ struct ExportSettings {
     bool idaCompatible = true;
     bool includeEnumsInEnumsH = false;
     bool annotateTemplateParameters = true;
+    // Text emitted where a template parameter or unresolved type identity could
+    // not be recovered. Configurable so teams can align it with their own
+    // tooling (for example `/* template-param */` or `TUnknown`).
+    std::wstring templatePlaceholder = L"/* template-param */";
     // When enabled, nested UDTs exposed by DIA are reconstructed inline so
     // `Outer::Inner` references compile. This can be turned off for PDBs whose
     // nested-type graph is unreliable.

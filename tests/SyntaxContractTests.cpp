@@ -1,8 +1,10 @@
 #include "HeaderViewManager.h"
 #include "HeaderRenderPlan.h"
 #include "PDBHeaderGenerator.h"
+#include "AbiDiffer.h"
 #include "LayoutDetailRows.h"
 #include "TypeOverrideStore.h"
+#include "PDBCache.h"
 #include <algorithm>
 #include <iostream>
 #include <memory>
@@ -507,6 +509,279 @@ int main() {
         return 31;
     }
 
+    // Grade precedence is a machine-readable contract. An external dependency
+    // is resolvable by supplying a declaration, so it must grade `layout-only`,
+    // not `unresolved`; an unknown type identity must stay `unresolved` even
+    // when a later template issue would otherwise push it to `partial`.
+    ClassInfo externalDependencyType;
+    externalDependencyType.name = L"ExternalDependent";
+    externalDependencyType.isStruct = true;
+    externalDependencyType.size = 4;
+    MemberVariableInfo externalPointerMember;
+    externalPointerMember.name = L"external";
+    externalPointerMember.type = L"MissingExternal *";
+    externalPointerMember.typeRef.kind = TypeRefKind::Pointer;
+    externalPointerMember.typeRef.name = L"MissingExternal *";
+    externalPointerMember.typeRef.child = std::make_shared<TypeRef>();
+    externalPointerMember.typeRef.child->kind = TypeRefKind::Named;
+    externalPointerMember.typeRef.child->name = L"MissingExternal";
+    externalPointerMember.offset = 0;
+    externalPointerMember.typeSize = 8;
+    externalPointerMember.typeSizeKnown = true;
+    externalDependencyType.members.push_back(externalPointerMember);
+    ModuleInfo externalDependencyModule;
+    const TypeLayoutModel externalDependencyLayout = TypeLayoutModel::Build(
+        externalDependencyType, &externalDependencyModule, false, false);
+    if (externalDependencyLayout.grade != ReconstructionGrade::LayoutOnly) {
+        std::wcerr << L"External-only dependency must grade layout-only, not unresolved.\n";
+        return 38;
+    }
+    bool externalDependencyRequiresDeclaration = false;
+    for (const auto& issue : externalDependencyLayout.issues) {
+        if (issue.code == L"external_type" &&
+            issue.requiresExternalDeclaration) {
+            externalDependencyRequiresDeclaration = true;
+        }
+    }
+    if (!externalDependencyRequiresDeclaration) {
+        std::wcerr << L"External pointer dependencies must require a declaration.\n";
+        return 43;
+    }
+
+    // An unresolved wrapper must not hide the wrapper's own target identity.
+    // Pointer and reference wrappers are transparent for grading: the target
+    // decides whether the member is a resolvable external dependency or an
+    // unrepairable unresolved identity. This mirrors DIA output where the
+    // pointee symbol exists but its spelling does not.
+    ClassInfo unresolvedWrapperType;
+    unresolvedWrapperType.name = L"UnresolvedWrapper";
+    unresolvedWrapperType.isStruct = true;
+    unresolvedWrapperType.size = 8;
+    MemberVariableInfo unresolvedWrapperMember;
+    unresolvedWrapperMember.name = L"wrapper";
+    unresolvedWrapperMember.type = L"MissingExternal *";
+    unresolvedWrapperMember.typeRef.kind = TypeRefKind::Pointer;
+    unresolvedWrapperMember.typeRef.name = L"MissingExternal *";
+    unresolvedWrapperMember.typeRef.isUnresolved = true;
+    unresolvedWrapperMember.typeRef.child = std::make_shared<TypeRef>();
+    unresolvedWrapperMember.typeRef.child->kind = TypeRefKind::Named;
+    unresolvedWrapperMember.typeRef.child->name = L"MissingExternal";
+    unresolvedWrapperMember.offset = 0;
+    unresolvedWrapperMember.typeSize = 8;
+    unresolvedWrapperMember.typeSizeKnown = true;
+    unresolvedWrapperType.members.push_back(unresolvedWrapperMember);
+    ModuleInfo unresolvedWrapperModule;
+    const TypeLayoutModel unresolvedWrapperLayout = TypeLayoutModel::Build(
+        unresolvedWrapperType, &unresolvedWrapperModule, false, false);
+    if (unresolvedWrapperLayout.grade != ReconstructionGrade::LayoutOnly) {
+        std::wcerr << L"Unresolved pointer wrappers with external targets must grade layout-only.\n";
+        return 44;
+    }
+    bool unresolvedWrapperRequiresDeclaration = false;
+    bool unresolvedWrapperHasUnresolvedIdentity = false;
+    bool unresolvedWrapperHasExternalDependency = false;
+    for (const auto& issue : unresolvedWrapperLayout.issues) {
+        if (issue.code == L"external_type" &&
+            issue.requiresExternalDeclaration) {
+            unresolvedWrapperRequiresDeclaration = true;
+            unresolvedWrapperHasExternalDependency = true;
+        }
+        if (issue.code == L"unresolved_type" && issue.blocksCompile) {
+            unresolvedWrapperHasUnresolvedIdentity = true;
+        }
+    }
+    if (!unresolvedWrapperRequiresDeclaration ||
+        !unresolvedWrapperHasExternalDependency ||
+        unresolvedWrapperHasUnresolvedIdentity) {
+        std::wcerr << L"Unresolved pointer wrappers must not turn external targets into unresolved identities.\n";
+        return 45;
+    }
+    ClassInfo unresolvedArrayWrapperType;
+    unresolvedArrayWrapperType.name = L"UnresolvedArrayWrapper";
+    unresolvedArrayWrapperType.isStruct = true;
+    unresolvedArrayWrapperType.size = 16;
+    MemberVariableInfo unresolvedArrayWrapperMember;
+    unresolvedArrayWrapperMember.name = L"items";
+    unresolvedArrayWrapperMember.type = L"MissingArrayExternal [2]";
+    unresolvedArrayWrapperMember.typeRef.kind = TypeRefKind::Array;
+    unresolvedArrayWrapperMember.typeRef.name = L"MissingArrayExternal [2]";
+    unresolvedArrayWrapperMember.typeRef.isUnresolved = true;
+    unresolvedArrayWrapperMember.typeRef.hasKnownArrayCount = true;
+    unresolvedArrayWrapperMember.typeRef.arrayCount = 2;
+    unresolvedArrayWrapperMember.typeRef.child = std::make_shared<TypeRef>();
+    unresolvedArrayWrapperMember.typeRef.child->kind = TypeRefKind::Named;
+    unresolvedArrayWrapperMember.typeRef.child->name =
+        L"MissingArrayExternal";
+    unresolvedArrayWrapperMember.offset = 0;
+    unresolvedArrayWrapperMember.typeSize = 16;
+    unresolvedArrayWrapperMember.typeSizeKnown = true;
+    unresolvedArrayWrapperType.members.push_back(
+        unresolvedArrayWrapperMember);
+    ModuleInfo unresolvedArrayWrapperModule;
+    const TypeLayoutModel unresolvedArrayWrapperLayout =
+        TypeLayoutModel::Build(unresolvedArrayWrapperType,
+                               &unresolvedArrayWrapperModule, false, false);
+    if (unresolvedArrayWrapperLayout.grade !=
+        ReconstructionGrade::LayoutOnly) {
+        std::wcerr << L"Unresolved array wrappers with external targets must grade layout-only.\n";
+        return 47;
+    }
+    bool unresolvedArrayWrapperHasUnresolvedIdentity = false;
+    bool unresolvedArrayWrapperHasExternalDependency = false;
+    for (const auto& issue : unresolvedArrayWrapperLayout.issues) {
+        if (issue.code == L"unresolved_type" && issue.blocksCompile) {
+            unresolvedArrayWrapperHasUnresolvedIdentity = true;
+        }
+        if (issue.code == L"external_type" &&
+            issue.requiresExternalDeclaration) {
+            unresolvedArrayWrapperHasExternalDependency = true;
+        }
+    }
+    if (unresolvedArrayWrapperHasUnresolvedIdentity ||
+        !unresolvedArrayWrapperHasExternalDependency) {
+        std::wcerr << L"Unresolved array wrappers must preserve external target identity.\n";
+        return 48;
+    }
+
+    // Binary cache fidelity: TypeRef::isUnresolved is an identity bit, not a
+    // display hint. A round-trip must preserve it so cached exports retain the
+    // same grade/issues as a fresh parse.
+    {
+        TypeRef cacheRef;
+        cacheRef.kind = TypeRefKind::Pointer;
+        cacheRef.name = L"MissingCacheTarget *";
+        cacheRef.isUnresolved = true;
+        cacheRef.isConst = true;
+        cacheRef.child = std::make_shared<TypeRef>();
+        cacheRef.child->kind = TypeRefKind::Named;
+        cacheRef.child->name = L"MissingCacheTarget";
+        cacheRef.child->isUnresolved = true;
+        const std::wstring cachePath = L"SyntaxContractTypeRefCache.bin";
+        {
+            std::ofstream out(cachePath, std::ios::binary | std::ios::trunc);
+            if (!out.is_open() ||
+                !PDBCache::WriteTypeRefToStream(out, cacheRef)) {
+                std::wcerr << L"Failed to write TypeRef cache round-trip fixture.\n";
+                return 52;
+            }
+        }
+        TypeRef restored;
+        {
+            std::ifstream in(cachePath, std::ios::binary);
+            if (!in.is_open() ||
+                !PDBCache::ReadTypeRefFromStream(in, restored)) {
+                std::wcerr << L"Failed to read TypeRef cache round-trip fixture.\n";
+                return 53;
+            }
+        }
+        std::remove("SyntaxContractTypeRefCache.bin");
+        if (!restored.isUnresolved || !restored.isConst ||
+            restored.kind != TypeRefKind::Pointer || !restored.child ||
+            !restored.child->isUnresolved ||
+            restored.child->name != L"MissingCacheTarget") {
+            std::wcerr << L"TypeRef cache round-trip must preserve unresolved identity.\n";
+            return 54;
+        }
+    }
+
+    ClassInfo unresolvedIdentityType;
+    unresolvedIdentityType.name = L"UnresolvedIdentity";
+    unresolvedIdentityType.isStruct = true;
+    unresolvedIdentityType.size = 4;
+    MemberVariableInfo unresolvedPointerMember;
+    unresolvedPointerMember.name = L"unknown";
+    unresolvedPointerMember.type = L"MissingUnknown *";
+    unresolvedPointerMember.typeRef.kind = TypeRefKind::Pointer;
+    unresolvedPointerMember.typeRef.name = L"MissingUnknown *";
+    unresolvedPointerMember.typeRef.child = std::make_shared<TypeRef>();
+    unresolvedPointerMember.typeRef.child->kind = TypeRefKind::Named;
+    unresolvedPointerMember.typeRef.child->name = L"MissingUnknown";
+    unresolvedPointerMember.typeRef.child->isUnresolved = true;
+    unresolvedPointerMember.offset = 0;
+    unresolvedPointerMember.typeSize = 8;
+    unresolvedPointerMember.typeSizeKnown = true;
+    unresolvedIdentityType.members.push_back(unresolvedPointerMember);
+    ModuleInfo unresolvedIdentityModule;
+    const TypeLayoutModel unresolvedIdentityLayout = TypeLayoutModel::Build(
+        unresolvedIdentityType, &unresolvedIdentityModule, false, false);
+    if (unresolvedIdentityLayout.grade != ReconstructionGrade::Unresolved) {
+        std::wcerr << L"Unknown type identity must remain graded unresolved.\n";
+        return 39;
+    }
+    ClassInfo unresolvedWrapperIdentityType;
+    unresolvedWrapperIdentityType.name = L"UnresolvedWrapperIdentity";
+    unresolvedWrapperIdentityType.isStruct = true;
+    unresolvedWrapperIdentityType.size = 8;
+    MemberVariableInfo unresolvedWrapperIdentityMember =
+        unresolvedPointerMember;
+    unresolvedWrapperIdentityMember.name = L"unknownWrapper";
+    unresolvedWrapperIdentityMember.typeRef.isUnresolved = true;
+    unresolvedWrapperIdentityType.members.push_back(
+        unresolvedWrapperIdentityMember);
+    ModuleInfo unresolvedWrapperIdentityModule;
+    const TypeLayoutModel unresolvedWrapperIdentityLayout =
+        TypeLayoutModel::Build(unresolvedWrapperIdentityType,
+                               &unresolvedWrapperIdentityModule, false, false);
+    if (unresolvedWrapperIdentityLayout.grade !=
+        ReconstructionGrade::Unresolved) {
+        std::wcerr << L"Unresolved pointer wrappers with unresolved targets must stay unresolved.\n";
+        return 46;
+    }
+
+    // MemberKind is the single canonical classification consumed by header,
+    // JSON, CSV, XML, and the GUI detail table. Pin the derivation precedence so
+    // a member cannot be a `base` in one surface and a `field` in another.
+    ClassInfo kindType;
+    kindType.name = L"MemberKindContract";
+    kindType.isStruct = true;
+    kindType.size = 32;
+    MemberVariableInfo kindField;
+    kindField.name = L"plainField";
+    kindField.type = L"int";
+    kindField.typeRef.name = L"int";
+    kindField.offset = 0;
+    kindField.typeSize = 4;
+    kindField.typeSizeKnown = true;
+    kindType.members.push_back(kindField);
+    MemberVariableInfo kindStatic = kindField;
+    kindStatic.name = L"staticField";
+    kindStatic.isStatic = true;
+    kindStatic.offset = 0;
+    kindType.members.push_back(kindStatic);
+    MemberVariableInfo kindBitfield = kindField;
+    kindBitfield.name = L"bitField";
+    kindBitfield.isBitfield = true;
+    kindBitfield.bitSize = 3;
+    kindType.members.push_back(kindBitfield);
+    MemberVariableInfo kindUnionMember = kindField;
+    kindUnionMember.name = L"unionAlias";
+    kindUnionMember.isUnionMember = true;
+    kindUnionMember.unionGroup = 1;
+    kindType.members.push_back(kindUnionMember);
+    MemberVariableInfo kindBaseMember = kindField;
+    kindBaseMember.name = L"baseField";
+    kindBaseMember.fromBaseClass = true;
+    kindBaseMember.baseClassName = L"KindBase";
+    kindType.members.push_back(kindBaseMember);
+    ModuleInfo kindModule;
+    kindModule.structs.push_back(kindType);
+    const TypeLayoutModel kindLayout = TypeLayoutModel::Build(
+        kindType, &kindModule, false, false);
+    auto kindOf = [&kindLayout](const wchar_t* name) {
+        for (const auto& member : kindLayout.members) {
+            if (member.name == name) return member.kind;
+        }
+        return MemberKind::Field;
+    };
+    if (kindOf(L"plainField") != MemberKind::Field ||
+        kindOf(L"staticField") != MemberKind::Static ||
+        kindOf(L"bitField") != MemberKind::Bitfield ||
+        kindOf(L"unionAlias") != MemberKind::UnionGroupMember ||
+        kindOf(L"baseField") != MemberKind::Base) {
+        std::wcerr << L"MemberKind derivation diverged from the documented precedence.\n";
+        return 40;
+    }
+
     // Type-recovery declarations must flow through the shared render path, not
     // only stay in the override store.
     TypeOverrideStore::GetInstance().Clear();
@@ -555,7 +830,200 @@ int main() {
         return 33;
     }
 
+    // Record declarations must use TypeLayoutModel even when the caller has no
+    // ModuleInfo. The old member-collection fallback rendered private members
+    // one level too deep and flattened anonymous aggregates differently from
+    // the GUI/header path. Build the same record with and without a module
+    // index and require byte-identical declarations and member spans.
+    ClassInfo parityAnonymous;
+    parityAnonymous.name = L"";
+    parityAnonymous.isUnion = true;
+    parityAnonymous.size = 8;
+    MemberVariableInfo parityAnonymousValue;
+    parityAnonymousValue.name = L"anonymousValue";
+    parityAnonymousValue.type = L"int";
+    parityAnonymousValue.typeRef.name = L"int";
+    parityAnonymousValue.offset = 0;
+    parityAnonymousValue.typeSize = 4;
+    parityAnonymousValue.typeSizeKnown = true;
+    parityAnonymousValue.access = PDB_ACCESS_PUBLIC;
+    parityAnonymous.members.push_back(parityAnonymousValue);
+
+    ClassInfo parityType;
+    parityType.name = L"RenderParity";
+    parityType.isStruct = true;
+    parityType.size = 12;
+    MemberVariableInfo parityPrivate;
+    parityPrivate.name = L"privateValue";
+    parityPrivate.type = L"int";
+    parityPrivate.typeRef.name = L"int";
+    parityPrivate.offset = 0;
+    parityPrivate.typeSize = 4;
+    parityPrivate.typeSizeKnown = true;
+    parityPrivate.access = PDB_ACCESS_PRIVATE;
+    parityType.members.push_back(parityPrivate);
+    MemberVariableInfo parityAnonymousMember;
+    parityAnonymousMember.name = L"";
+    parityAnonymousMember.offset = 4;
+    parityAnonymousMember.typeSize = 8;
+    parityAnonymousMember.typeSizeKnown = true;
+    parityAnonymousMember.access = PDB_ACCESS_PUBLIC;
+    parityAnonymousMember.anonymousType =
+        std::make_shared<ClassInfo>(parityAnonymous);
+    parityType.members.push_back(parityAnonymousMember);
+
+    ModuleInfo parityModule;
+    parityModule.structs.push_back(parityType);
+    ExportSettings paritySettings;
+    paritySettings.expandAnonymousAggregates = true;
+    std::vector<PDBHeaderGenerator::EmittedSpan> parityWithoutModuleSpans;
+    std::vector<PDBHeaderGenerator::EmittedSpan> parityWithModuleSpans;
+    const std::wstring parityWithoutModule =
+        PDBHeaderGenerator::GenerateStructDeclarationAnnotated(
+            parityType, paritySettings, NUMBER_HEX, false, nullptr,
+            parityWithoutModuleSpans);
+    const std::wstring parityWithModule =
+        PDBHeaderGenerator::GenerateStructDeclarationAnnotated(
+            parityType, paritySettings, NUMBER_HEX, false, &parityModule,
+            parityWithModuleSpans);
+    if (parityWithoutModule != parityWithModule) {
+        std::wcerr << L"Declaration rendering diverged without a ModuleInfo index.\n";
+        return 34;
+    }
+    if (parityWithoutModuleSpans.size() != parityWithModuleSpans.size()) {
+        std::wcerr << L"Declaration spans diverged without a ModuleInfo index.\n";
+        return 35;
+    }
+    for (size_t i = 0; i < parityWithoutModuleSpans.size(); ++i) {
+        const auto& left = parityWithoutModuleSpans[i];
+        const auto& right = parityWithModuleSpans[i];
+        if (left.begin != right.begin || left.end != right.end ||
+            left.kind != right.kind) {
+            std::wcerr << L"Declaration span ranges diverged without a ModuleInfo index.\n";
+            return 36;
+        }
+    }
+    if (parityWithoutModule.find(L"// 0x4") == std::wstring::npos ||
+        parityWithoutModule.find(L"anonymousValue") == std::wstring::npos) {
+        std::wcerr << L"Anonymous aggregate layout was flattened or lost its offset.\n";
+        return 37;
+    }
+
+    // The unresolved/template placeholder must be configurable. Teams can align
+    // it with their own tooling instead of being stuck with the historical
+    // spelling.
+    {
+        TypeRef unresolvedRef;
+        unresolvedRef.kind = TypeRefKind::Named;
+        unresolvedRef.name = L"<anonymous>";
+        unresolvedRef.isUnresolved = true;
+        ExportSettings customPlaceholderSettings;
+        customPlaceholderSettings.templatePlaceholder = L"TUnknown";
+        const std::wstring rendered =
+            PDBHeaderGenerator::RenderDeclaration(unresolvedRef, L"member",
+                                                  customPlaceholderSettings);
+        if (rendered.find(L"TUnknown") == std::wstring::npos) {
+            std::wcerr << L"RenderDeclaration must honor a custom template placeholder.\n";
+            return 41;
+        }
+        if (rendered.find(L"template-param") != std::wstring::npos) {
+            std::wcerr << L"RenderDeclaration must not emit the default placeholder when one is configured.\n";
+            return 42;
+        }
+    }
+
+    // Reconstruction grade is part of the ABI diff contract. Build two
+    // modules whose type layout and bytes are identical, then make the
+    // confidence of the reconstruction differ. The differ must report the
+    // trust change without inventing a structural member or offset change.
+    {
+        ClassInfo exactType;
+        exactType.name = L"GradeContract";
+        exactType.isStruct = true;
+        exactType.size = sizeof(int) * 2;
+        exactType.alignment = alignof(int);
+        exactType.alignmentKnown = true;
+        MemberVariableInfo first;
+        first.name = L"first";
+        first.type = L"int";
+        first.typeRef.name = L"int";
+        first.offset = 0;
+        first.typeSize = sizeof(int);
+        first.typeSizeKnown = true;
+        first.typeAlignment = alignof(int);
+        first.typeAlignmentKnown = true;
+        exactType.members.push_back(first);
+        MemberVariableInfo second;
+        second.name = L"second";
+        second.type = L"int";
+        second.typeRef.name = L"int";
+        second.offset = sizeof(int);
+        second.typeSize = sizeof(int);
+        second.typeSizeKnown = true;
+        second.typeAlignment = alignof(int);
+        second.typeAlignmentKnown = true;
+        exactType.members.push_back(second);
+
+        ClassInfo wrapperType = exactType;
+        wrapperType.nestedTypes.clear();
+        wrapperType.members[0].typeRef.kind = TypeRefKind::Pointer;
+        wrapperType.members[0].typeRef.name.clear();
+        wrapperType.members[0].typeRef.isUnresolved = false;
+        wrapperType.members[0].typeRef.child =
+            std::make_shared<TypeRef>();
+        wrapperType.members[0].typeRef.child->name = L"ExternalDependency";
+
+        ModuleInfo before;
+        before.structs.push_back(exactType);
+        ModuleInfo after;
+        after.structs.push_back(wrapperType);
+
+        const AbiDiffResult diff = AbiDiffer::Compare(before, after);
+        const size_t reconstructionChanges = static_cast<size_t>(
+            std::count_if(diff.changes.begin(), diff.changes.end(),
+                          [](const AbiChange& change) {
+                              return change.kind ==
+                                  AbiChangeKind::ReconstructionChanged &&
+                                  change.typeName == L"GradeContract";
+                          }));
+        const size_t structuralChanges = static_cast<size_t>(
+            std::count_if(diff.changes.begin(), diff.changes.end(),
+                          [](const AbiChange& change) {
+                              return change.kind !=
+                                  AbiChangeKind::ReconstructionChanged;
+                          }));
+        const auto gradeChange = std::find_if(
+            diff.changes.begin(), diff.changes.end(),
+            [](const AbiChange& change) {
+                return change.kind == AbiChangeKind::ReconstructionChanged;
+            });
+        if (reconstructionChanges != 1 ||
+            structuralChanges != 0 ||
+            gradeChange == diff.changes.end() ||
+            gradeChange->detail != L"grade" ||
+            gradeChange->before != L"exact" ||
+            gradeChange->after != L"layout-only" ||
+            !gradeChange->breaking ||
+            diff.breakingChanges != 1) {
+            std::wcerr << L"ABI diff must report reconstruction-grade changes without structural noise.\n";
+            return 43;
+        }
+    }
+
+    // Header-view spans are emitted against the model string, which uses
+    // CRLF. RichEdit stores a line break as one paragraph mark. The renderer
+    // must map model offsets to control offsets before applying color, or
+    // every span after the first newline drifts to the right.
+    if (MapRichEditModelOffset(L"ab\r\ncd", 0) != 0 ||
+        MapRichEditModelOffset(L"ab\r\ncd", 2) != 2 ||
+        MapRichEditModelOffset(L"ab\r\ncd", 3) != 2 ||
+        MapRichEditModelOffset(L"ab\r\ncd", 4) != 2 ||
+        MapRichEditModelOffset(L"ab\r\ncd", 5) != 3 ||
+        MapRichEditModelOffset(L"ab\r\ncd", 6) != 4) {
+        std::wcerr << L"Model-to-RichEdit offset mapping is incorrect.\n";
+        return 44;
+    }
+
     std::wcout << L"Syntax contract checks passed.\n";
     return 0;
 }
-

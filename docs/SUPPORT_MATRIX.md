@@ -9,8 +9,8 @@ semantic reconstruction, not source-level restoration.
 | --- | --- |
 | `exact` | Type size and member layout are complete, and emitted declarations should compile with minimal external dependencies. |
 | `partial` | Member layout is complete, but template arguments, anonymous names, or external type spellings are incomplete. |
-| `layout-only` | Size and offsets are trustworthy, but names or declaration forms may not be source-compatible. |
-| `unresolved` | The PDB does not contain enough information to reconstruct the type reliably. |
+| `layout-only` | Size and offsets are trustworthy, but the declaration needs a caller-supplied dependency (external type/base) or carries reconstructed offsets, so it is not source-compatible on its own. |
+| `unresolved` | The type identity itself is unknown (unresolved type, anonymous name, cyclic base), so even the reconstructed layout cannot be trusted. |
 
 Every generated header starts with the grade and a list of known issues. JSON
 exports expose the same information in each type's `grade` and `issues` fields,
@@ -27,10 +27,17 @@ offsets, bitfield positions, vtable slots, and structured compileability against
 compile-blocked are also compiled with the local fixture headers as an
 independent gate.
 
-Grade precedence is conservative: any unresolved or external type issue keeps a
-type at `unresolved`, even when the same declaration also contains a readable
-template instantiation. A type is only `partial` when its remaining gaps are
-limited to template spelling or anonymous naming.
+Grade precedence is conservative and, critically, distinguishes a *resolvable*
+gap from an *unrepairable* one. A `layout-only` type has trustworthy
+size/offsets but cannot compile standalone: an external type, external base, or
+virtual base must be supplied, or an offset had to be reconstructed. Supplying
+the missing declaration raises it toward `exact`/`partial`; it is never silently
+claimed as `exact`. An `unresolved` type is different in kind: the type identity
+itself is unknown, so no caller action can make the emitted layout trustworthy.
+An unresolved identity therefore wins over template spelling, and a type is only
+`partial` when its remaining gaps are limited to template spelling or anonymous
+naming. `requiresExternalDeclarations` marks the `layout-only` dependency case so
+automation can tell the two apart without parsing issue codes.
 
 ## Type Coverage
 
@@ -44,8 +51,9 @@ limited to template spelling or anonymous naming.
 | Anonymous unions and structs | `exact` or `partial` | Optional expansion preserves member visibility when DIA exposes an anonymous UDT wrapper. Some toolchains flatten anonymous members into the enclosing record before the PDB is written; PDB Insight detects repeated-offset groups, preserves the real shared offsets, and regroups them as a `union` instead of reconstructing sequential offsets. Anonymous struct groups are emitted as inline fields because DIA does not retain the source-level wrapper name. |
 | Enums | `exact` or `partial` | Underlying type and values are emitted. Scoped and anonymous names can differ from source. |
 | Instantiated templates | `partial` | Concrete instantiations keep the readable specialization name, such as `GoldenTemplate<int>`, and are graded partial because original template parameter names are generally unavailable. |
-| Uninstantiated templates | `unresolved` | PDBs usually do not contain enough source information to reconstruct these. If DIA gives no usable type spelling, the declaration carries a `/* template-param */` placeholder instead of a guessed name. |
-| External or forward-declared types | `layout-only` or `unresolved` | Output may need user-provided declarations or include files. |
+| Uninstantiated templates | `unresolved` | PDBs usually do not contain enough source information to reconstruct these. If DIA gives no usable type spelling, the declaration carries a placeholder instead of a guessed name. The placeholder text is configurable (`exportTemplatePlaceholder` in `config.ini`, or CLI `--template-placeholder`); the default is `/* template-param */`. |
+| External or forward-declared types | `layout-only` | Output needs a user-provided declaration or include file; the offsets are otherwise trustworthy. |
+| Unknown type identity (DIA gave no usable spelling) | `unresolved` | No caller action can repair the missing identity; the declaration carries a `/* template-param */` placeholder and reports `unresolved_type`. |
 | Function pointer and complex declarators | `partial` | Structured type references preserve arrays, pointers, references, and calling conventions; spelling can still require review. |
 
 ## Calling Conventions
@@ -106,9 +114,9 @@ record on demand through the live parser session, and the background loader
 still replaces the inventory with the complete module when it finishes.
 
 The CLI exposes the same inventory path through `--lazy-types` for diagnostics
-and batch probing. It is not a general export mode: targeted exports still
-materialize full records and retain base classes according to the existing
-`--type` compilability contract.
+and batch probing. When `--type` is supplied, the CLI materializes only the
+selected UDTs (plus nested/base dependencies by default) from that inventory
+session instead of walking every record in the module.
 
 ## Export Formats
 
@@ -119,21 +127,21 @@ what each surface guarantees.
 | Format | Layout fidelity | Notes |
 | --- | --- | --- |
 | C++ header | Full model | Renders bases, nested types, anonymous-aggregate groups, bitfields, vtable slots, and offsets from the model. Grade banner and issues are emitted at the top. |
-| JSON | Full model, canonical | Schema `pdb-insight.layout/4`. Carries member offset, size, access, base/anonymous/static flags, union group, bit positions, template instance, nested types, display sections, issues, and compileability flags. |
-| CSV (classes) | Full model rows | One row per emitted member; expanded base members carry a `Base::member` name and `Is Base Class`. Includes grade, issues, size, offset, bit position, union group, and union-member flag. |
-| XML | Full model | Per-type grade, base classes with resolved offsets, member offsets/sizes, bit positions, union group, and issue codes. |
+| JSON | Full model, canonical | Schema `pdb-insight.layout/4`. Carries `memberKind` (`field`, `base`, `anonymous-aggregate`, `bitfield`, `union-group-member`, `static`) plus offset, size, access, base/anonymous/static flags, union group, bit positions, template instance, nested types, display sections, issues, and compileability flags. |
+| CSV (classes) | Full model rows | One row per emitted member with the canonical `Member Kind`; expanded base members carry a `Base::member` name and `Is Base Class`. Includes grade, issues, size, offset, bit position, union group, and union-member flag. |
+| XML | Full model | Per-type grade, base classes with resolved offsets, member `memberKind`, offsets/sizes, bit positions, union group, and issue codes. |
 | IDL | Layout-complete, layout-only semantics | Plain fields with `// offset N` comments. Preserves padded multiple-inheritance offsets. Not a COM/interface description. |
 | Rust | Layout-complete | `#[repr(C)]` structs; explicit field offsets preserved; flattened anonymous unions flagged because `repr(C)` cannot express overlap. |
 | C# | Layout-complete | `[StructLayout(LayoutKind.Explicit)]` with `[FieldOffset]` per member, so overlapping anonymous-union members and padded bases are preserved exactly. |
 | Template / scripted | Model variables | `{{type.template.*}}` exposes recovered template instance base name and arguments; issue and type filters select records. |
-| ABI diff JSON | Model diff | Added/removed types and members, offset/size changes, base changes, and vtable index changes, with a `breaking` flag. |
+| ABI diff JSON | Model diff | Added/removed types and members, offset/size/type changes, base changes, vtable index changes, and flattened anonymous-union overlap changes (`member-overlap-changed`), with a `breaking` flag. |
 
 | Format | Intended use |
 | --- | --- |
 | C++ header | Human-readable reconstruction and SDK bootstrapping. |
 | JSON | Automation, regression checks, and custom tooling. Uses schema `pdb-insight.layout/4`, emits both an ordered `types` array and a strict `typesByName` dictionary, includes a `schemaFields` descriptor for member/base/template/vtable/nested metadata, exposes `templateInstance` for instantiated template UDTs, exposes `displaySections` (the canonical `base-classes` / `nested-types` / `virtual-functions` / `members` section list consumed by renderers), and includes `compileability` so callers can tell whether a declaration is blocked by unresolved or external type information. Nested-type entries carry their own recursive `nestedTypes` array so deep `Outer::Inner::Payload` graphs remain inspectable without flattening. |
 | Template / scripted | Sandboxed text templates with type filters, base/vtable/issue/nested-type expansion, canonical `displaySections`, a `{{nameStyle}}flat` naming rule, and issue filters. This is the current plugin surface; there is no binary plugin loader. |
-| CSV / XML | Spreadsheet and symbol inventory workflows. CSV emits a `Union Group` column and XML emits `unionGroup`; both retain `isUnionMember` for flattened anonymous-union rows. |
+| CSV / XML | Spreadsheet and symbol inventory workflows. CSV emits `Member Kind`, `Union Group`, and XML emits `memberKind`/`unionGroup`; both retain `isUnionMember` for flattened anonymous-union rows. |
 | IDL | COM-oriented interop stubs. Header and grade comments use the active language resources. |
 | Rust | `#[repr(C)]` layout inspection. Header and anonymous-union overlap comments use the active language resources. |
 | C# | `[StructLayout]` layout inspection. Header and anonymous-union overlap comments use the active language resources. |
@@ -147,8 +155,11 @@ types are retained because the enclosing declaration cannot compile without
 them, and base classes are retained by default so the selected declaration stays
 compilable. Pass `--no-base-types` to keep only the selected records.
 
-Filtering happens before layout and text generation, so it directly bounds the
-cost of `classes-csv`, `json`, `xml`, header, and cross-language exports on
+Filtering happens before layout and text generation, and the targeted path
+resolves only the selected inventory symbols through DIA. The full-module parse
+cache is intentionally not reused or written for a partial export, so a later
+bulk export cannot silently receive an incomplete module. Together these bound
+the cost of `classes-csv`, `json`, `xml`, header, and cross-language exports on
 multi-hundred-megabyte PDBs.
 ## Export Surfaces
 
@@ -178,12 +189,15 @@ looking at that row.
 ## ABI Diff Semantics
 
 ABI diff reports type additions and removals, size changes, base changes,
-member additions and removals, offset and size changes, member type changes,
-and virtual-function additions, removals, and index changes.
+member additions and removals, offset/size/type changes, virtual-function
+additions, removals, and index changes, and flattened anonymous-union alias
+changes. Membership is taken from the shared `TypeLayoutModel`, not the raw
+`ClassInfo` list, so DIA-flattened anonymous-union members and base-expanded
+members participate in the diff instead of being silently ignored.
 
 Breaking changes are marked conservatively. Removing a type or member, changing
-an offset or size, changing a base class, and changing a vtable slot are treated
-as breaking. Adding a type is non-breaking.
+an offset, size, or type, changing a base class, changing a vtable slot, and
+changing an anonymous-union overlap group are treated as breaking. Adding a type is non-breaking.
 
 Unnamed members are not matched by name during diffing; they are omitted from
 member comparisons rather than compared against unrelated anonymous members.
@@ -191,7 +205,9 @@ This avoids false reports with empty member details.
 
 ## Known Limitations
 
-- DIA can omit source names for template parameters and anonymous types.
+- DIA can omit source names for template parameters and anonymous types. The
+  placeholder used in their place is configurable via `exportTemplatePlaceholder`
+  / `--template-placeholder`.
 - A type may be readable and layout-correct while still not compiling without
   external declarations.
 - Member offsets can require reconstruction when a PDB omits explicit offsets.

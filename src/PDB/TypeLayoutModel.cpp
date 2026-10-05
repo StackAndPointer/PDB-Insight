@@ -118,6 +118,25 @@ void AddIssue(std::vector<TypeLayoutIssue>& issues,
 void InspectTypeRef(const TypeRef& type, const ModuleInfo* module,
                     std::vector<TypeLayoutIssue>& issues) {
     if (type.isUnresolved) {
+        // A wrapper can carry the unresolved flag even when its child still
+        // holds usable identity. Pointers, references, arrays, and functions
+        // are declarator wrappers: the target type decides whether the member
+        // is a resolvable external dependency or an unrepairable unknown.
+        // Falling through here would turn a readable array/function spelling
+        // into a blanket unresolved_type issue.
+        if ((type.kind == TypeRefKind::Pointer ||
+             type.kind == TypeRefKind::Reference ||
+             type.kind == TypeRefKind::Array ||
+             type.kind == TypeRefKind::Function) &&
+            type.child) {
+            InspectTypeRef(*type.child, module, issues);
+            if (type.kind == TypeRefKind::Function) {
+                for (const auto& parameter : type.functionParameters) {
+                    InspectTypeRef(parameter, module, issues);
+                }
+            }
+            return;
+        }
         // The renderer will emit a /* template-param */ placeholder for this
         // position. Any declaration containing it cannot be treated as exact.
         AddIssue(issues, L"unresolved_type", type.name, true);
@@ -169,22 +188,41 @@ void InspectTypeRef(const TypeRef& type, const ModuleInfo* module,
 void ClassifyGrade(std::vector<TypeLayoutIssue>& issues,
                    ReconstructionGrade* grade) {
     if (!grade) return;
-    // A declaration that contains an unresolved type identity can never be
-    // classified as merely partial, regardless of issue order. Track the
-    // strongest signal explicitly so an unresolved member is not overwritten
-    // by a later template-instance issue.
+    // Four grades, in descending order of trust:
+    //   exact      - nothing below applies
+    //   partial    - template/anonymous spelling gaps, declaration still compiles
+    //   layout-only- size/offsets trustworthy, but a dependency must be supplied
+    //   unresolved - type identity itself is unknown, so even the layout is a guess
+    //
+    // The key distinction is *why* a declaration is blocked. An external
+    // dependency (`requiresExternalDeclaration`) is a resolvable gap: supplying
+    // the include/forward-declaration makes the declaration compile, so the
+    // layout stays trustworthy and the grade is `layout-only`. An unresolved
+    // type identity cannot be repaired by the caller, so it is `unresolved`.
+    // Track the strongest signal explicitly so a later partial/layout issue
+    // cannot overwrite an already-established stronger one.
     bool unresolved = false;
-    bool partial = false;
     bool layoutOnly = false;
+    bool partial = false;
     for (const auto& issue : issues) {
-        if (issue.blocksCompile) {
+        if (issue.code == L"unresolved_type" || issue.code == L"anonymous_type" ||
+            issue.code == L"cyclic_base" || issue.code == L"depth_limit") {
+            unresolved = true;
+        } else if (issue.code == L"external_type" ||
+                   issue.code == L"external_base" ||
+                   issue.code == L"virtual_base") {
+            // External/virtual dependencies block a standalone compile but do
+            // not invalidate the recovered offsets.
+            layoutOnly = true;
+        } else if (issue.blocksCompile) {
+            // Unknown blocking issue: be conservative.
             unresolved = true;
         }
+
         if (issue.code == L"template_instance") {
             partial = true;
         } else if (issue.code == L"offset_unknown" ||
                    issue.code == L"offset_reconstructed" ||
-                   issue.code == L"virtual_base" ||
                    issue.code == L"bitfield" ||
                    issue.code == L"vtable_slot") {
             layoutOnly = true;
@@ -192,10 +230,10 @@ void ClassifyGrade(std::vector<TypeLayoutIssue>& issues,
     }
     if (unresolved) {
         *grade = ReconstructionGrade::Unresolved;
-    } else if (partial) {
-        *grade = ReconstructionGrade::Partial;
     } else if (layoutOnly) {
         *grade = ReconstructionGrade::LayoutOnly;
+    } else if (partial) {
+        *grade = ReconstructionGrade::Partial;
     }
 }
 
@@ -376,12 +414,31 @@ TypeLayoutModel TypeLayoutModel::Build(const ClassInfo& type,
             layout.isAnonymous = member.isAnonymous;
             layout.unionGroup = member.unionGroup;
             layout.isUnionMember = member.isUnionMember;
+            layout.anonymousGroup = member.anonymousGroup;
             layout.fromBaseClass = fromBase || member.fromBaseClass;
             layout.fromExpandedBase = fromBase;
             layout.baseClassName = fromBase ? baseName : member.baseClassName;
             layout.bitPosition = member.bitPosition;
             layout.bitSize = member.bitSize;
             layout.anonymousLayout = member.anonymousType;
+            // Single-source the member classification. Static wins because it
+            // has no instance layout; a base member is next because it explains
+            // why the same field appears under a different owner; an anonymous
+            // aggregate is next because it stands in for a nested type; then the
+            // flattened union group; then bitfield; otherwise a plain field.
+            if (member.isStatic) {
+                layout.kind = MemberKind::Static;
+            } else if (layout.fromBaseClass) {
+                layout.kind = MemberKind::Base;
+            } else if (member.anonymousType) {
+                layout.kind = MemberKind::AnonymousAggregate;
+            } else if (member.isUnionMember) {
+                layout.kind = MemberKind::UnionGroupMember;
+            } else if (member.isBitfield) {
+                layout.kind = MemberKind::Bitfield;
+            } else {
+                layout.kind = MemberKind::Field;
+            }
             model.members.push_back(std::move(layout));
 
             if (!member.isStatic && layout.offset < 0 && !member.anonymousType) {
@@ -395,17 +452,6 @@ TypeLayoutModel TypeLayoutModel::Build(const ClassInfo& type,
             }
             if (member.isAnonymous) {
                 AddIssue(model.issues, L"anonymous_type", member.name, true);
-            }
-            if (!member.isStatic &&
-                member.typeRef.kind == TypeRefKind::Pointer) {
-                const std::wstring pointerTarget = PDBHeaderGenerator::RenderDeclaration(
-                    member.typeRef.child ? *member.typeRef.child : member.typeRef, L"", true);
-                if (!pointerTarget.empty() && !IsBuiltInType(pointerTarget) &&
-                    !FindClass(pointerTarget, module) &&
-                    !ContainsTemplateSyntax(pointerTarget)) {
-                    AddIssue(model.issues, L"external_type", pointerTarget, true,
-                             true);
-                }
             }
             InspectTypeRef(member.typeRef, module, model.issues);
         }

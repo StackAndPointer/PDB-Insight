@@ -8,6 +8,12 @@
 
 ModuleInfo g_moduleInfo;
 bool g_pdbLoaded = false;
+ConfigManager::ConfigManager() = default;
+
+ConfigManager& ConfigManager::GetInstance() {
+    static ConfigManager instance;
+    return instance;
+}
 
 HFONT FontManager::s_codeFont = nullptr;
 HFONT FontManager::s_defaultFont = nullptr;
@@ -110,6 +116,17 @@ std::wstring PDBParser::AccessTypeToString(AccessType access) {
     case PDB_ACCESS_PUBLIC: return L"public";
     case PDB_ACCESS_PROTECTED: return L"protected";
     case PDB_ACCESS_PRIVATE: return L"private";
+    default: return L"";
+    }
+}
+
+std::wstring PDBParser::CallingConventionToString(CallingConvention convention) {
+    switch (convention) {
+    case PDB_CALL_CDECL: return L"__cdecl";
+    case PDB_CALL_STDCALL: return L"__stdcall";
+    case PDB_CALL_FASTCALL: return L"__fastcall";
+    case PDB_CALL_THISCALL: return L"__thiscall";
+    case PDB_CALL_VECTORCALL: return L"__vectorcall";
     default: return L"";
     }
 }

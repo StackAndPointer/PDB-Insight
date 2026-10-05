@@ -141,8 +141,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam) 
                 return 0;
             }
             if (HIWORD(wParam) == 0) {
-                SetFocus(hEditSearch);
-                SendMessageW(hEditSearch, EM_SETSEL, 0, -1);
+                SearchFocusedContent();
             }
             return 0;
         case ID_EDIT_COPY:

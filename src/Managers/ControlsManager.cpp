@@ -90,6 +90,29 @@ void SearchSelectedListCell() {
     SearchItems(buffer);
 }
 
+bool SearchRichEditSelection(HWND hRichEdit) {
+    if (!hRichEdit || !hEditSearch) return false;
+
+    CHARRANGE selection{};
+    SendMessageW(hRichEdit, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&selection));
+    if (selection.cpMin == selection.cpMax) return false;
+
+    const std::wstring text = ReadRichEditText(hRichEdit);
+    const LONG begin = max(0L, min(selection.cpMin, static_cast<LONG>(text.size())));
+    const LONG end = max(begin, min(selection.cpMax, static_cast<LONG>(text.size())));
+    if (begin == end) return false;
+
+    const std::wstring selected = text.substr(
+        static_cast<size_t>(begin), static_cast<size_t>(end - begin));
+    if (selected.empty()) return false;
+
+    SetWindowTextW(hEditSearch, selected.c_str());
+    SetFocus(hEditSearch);
+    SendMessageW(hEditSearch, EM_SETSEL, 0, -1);
+    SearchItems(selected);
+    return true;
+}
+
 void AddTooltip(HWND tool, const WCHAR* text, UINT id) {
     TOOLINFOW info{};
     info.cbSize = sizeof(info);
@@ -225,66 +248,21 @@ LRESULT CALLBACK ListViewProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lPa
     return CallWindowProcW(g_pOldListViewProc, hWnd, message, wParam, lParam);
 }
 
-namespace {
-bool g_richEditSelecting = false;
-LONG g_richEditSelectionAnchor = 0;
-
-LONG RichEditCharFromPoint(HWND hWnd, LPARAM lParam) {
-    POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
-    LRESULT index = SendMessageW(hWnd, EM_CHARFROMPOS, 0, reinterpret_cast<LPARAM>(&point));
-    LONG length = GetWindowTextLengthW(hWnd);
-    return max(0L, min(static_cast<LONG>(index), length));
-}
-}
-
 LRESULT CALLBACK RichEditProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam) {
-    if (message == WM_KEYDOWN && GetKeyState(VK_CONTROL) < 0) {
+    // RichEdit already owns mouse selection, capture, auto-scroll, and word
+    // selection. Reimplementing that state here broke drag selection and made
+    // the control look as though it no longer supported text selection. Let
+    // the native control process these messages; only intercept keyboard
+    // shortcuts and the context menu below.
+    if (message == WM_KEYDOWN && (GetKeyState(VK_CONTROL) & 0x8000) != 0) {
         if (wParam == 'C') {
-            CHARRANGE selection{};
-            SendMessageW(hWnd, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&selection));
-            if (selection.cpMin != selection.cpMax) {
-                SendMessageW(hWnd, WM_COPY, 0, 0);
-                return 0;
-            }
-        }
-        if (wParam == 'F') {
-            CHARRANGE selection{};
-            SendMessageW(hWnd, EM_EXGETSEL, 0, reinterpret_cast<LPARAM>(&selection));
-            if (selection.cpMin != selection.cpMax) {
-                const int length = GetWindowTextLengthW(hWnd);
-                std::wstring text(static_cast<size_t>(length) + 1, L'\0');
-                GetWindowTextW(hWnd, &text[0], length + 1);
-                text.resize(static_cast<size_t>(length));
-                std::wstring selected =
-                    text.substr(selection.cpMin, selection.cpMax - selection.cpMin);
-                SetWindowTextW(hEditSearch, selected.c_str());
-                SearchItems(selected);
-            }
+            SendMessageW(hWnd, WM_COPY, 0, 0);
             return 0;
         }
-    }
-    if (message == WM_LBUTTONDOWN) {
-        SetFocus(hWnd);
-        LRESULT result = CallWindowProcW(g_pOldRichEditProc, hWnd, message, wParam, lParam);
-        g_richEditSelectionAnchor = RichEditCharFromPoint(hWnd, lParam);
-        g_richEditSelecting = true;
-        if (GetCapture() != hWnd) SetCapture(hWnd);
-        SendMessageW(hWnd, EM_SETSEL, g_richEditSelectionAnchor, g_richEditSelectionAnchor);
-        return result;
-    }
-    if (message == WM_MOUSEMOVE && g_richEditSelecting) {
-        LRESULT result = CallWindowProcW(g_pOldRichEditProc, hWnd, message, wParam, lParam);
-        LONG current = RichEditCharFromPoint(hWnd, lParam);
-        LONG begin = min(g_richEditSelectionAnchor, current);
-        LONG end = max(g_richEditSelectionAnchor, current);
-        SendMessageW(hWnd, EM_SETSEL, begin, end);
-        return result;
-    }
-    if (message == WM_LBUTTONUP || message == WM_CAPTURECHANGED || message == WM_CANCELMODE) {
-        LRESULT result = CallWindowProcW(g_pOldRichEditProc, hWnd, message, wParam, lParam);
-        g_richEditSelecting = false;
-        if (message == WM_LBUTTONUP && GetCapture() == hWnd) ReleaseCapture();
-        return result;
+        if (wParam == 'F') {
+            SearchRichEditSelection(hWnd);
+            return 0;
+        }
     }
     if (message == WM_RBUTTONDOWN) {
         POINT screenPoint{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
@@ -317,13 +295,7 @@ void ShowRichEditContextMenu(HWND hWnd, int x, int y) {
     if (command == 1001) {
         SendMessageW(hRichEdit, WM_COPY, 0, 0);
     } else if (command == 1003 && hasSelection) {
-        int length = GetWindowTextLengthW(hRichEdit);
-        std::wstring text(static_cast<size_t>(length) + 1, L'\0');
-        GetWindowTextW(hRichEdit, &text[0], length + 1);
-        text.resize(length);
-        std::wstring selected = text.substr(selection.cpMin, selection.cpMax - selection.cpMin);
-        SetWindowTextW(hEditSearch, selected.c_str());
-        SearchItems(selected);
+        SearchRichEditSelection(hRichEdit);
     }
 }
 
@@ -591,6 +563,25 @@ void CopyHeaderText() {
     SendMessageW(hRichEdit, WM_COPY, 0, 0);
     if (!hadSelection) {
         SendMessageW(hRichEdit, EM_SETSEL, 0, 0);
+    }
+}
+
+void SearchFocusedContent() {
+    HWND focus = GetFocus();
+    if (focus == hRichEdit) {
+        SearchRichEditSelection(hRichEdit);
+        return;
+    }
+    if (focus == hListView) {
+        SearchSelectedListCell();
+        return;
+    }
+    if (focus == hEditSearch) {
+        const int length = GetWindowTextLengthW(hEditSearch);
+        std::wstring text(static_cast<size_t>(length) + 1, L'\0');
+        GetWindowTextW(hEditSearch, &text[0], length + 1);
+        text.resize(static_cast<size_t>(length));
+        if (!text.empty()) SearchItems(text);
     }
 }
 

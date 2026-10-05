@@ -1,5 +1,6 @@
 #include "AbiDiffer.h"
 #include "PDBExporter.h"
+#include "TypeLayoutModel.h"
 #include <algorithm>
 #include <fstream>
 #include <map>
@@ -13,6 +14,7 @@ const wchar_t* ChangeKindName(AbiChangeKind kind) {
     case AbiChangeKind::TypeRemoved: return L"type-removed";
     case AbiChangeKind::TypeSizeChanged: return L"type-size-changed";
     case AbiChangeKind::BaseChanged: return L"base-changed";
+    case AbiChangeKind::MemberOverlapChanged: return L"member-overlap-changed";
     case AbiChangeKind::MemberAdded: return L"member-added";
     case AbiChangeKind::MemberRemoved: return L"member-removed";
     case AbiChangeKind::MemberOffsetChanged: return L"member-offset-changed";
@@ -21,6 +23,7 @@ const wchar_t* ChangeKindName(AbiChangeKind kind) {
     case AbiChangeKind::VirtualFunctionAdded: return L"virtual-function-added";
     case AbiChangeKind::VirtualFunctionRemoved: return L"virtual-function-removed";
     case AbiChangeKind::VirtualFunctionIndexChanged: return L"virtual-function-index-changed";
+    case AbiChangeKind::ReconstructionChanged: return L"reconstruction-changed";
     }
     return L"unknown";
 }
@@ -56,7 +59,27 @@ TypeMap BuildTypeMap(const ModuleInfo& module) {
     return map;
 }
 
-void CompareType(const ClassInfo& before, const ClassInfo& after,
+// ABI membership is taken from the shared TypeLayoutModel rather than the raw
+// ClassInfo member list. The model is what every other surface renders, and it
+// is the only place that carries DIA-flattened anonymous-union members (which
+// share an offset) and base-expanded members. Diffing raw ClassInfo members
+// would silently ignore exactly those features.
+using LayoutMemberMap = std::map<std::wstring, const TypeLayoutMember*>;
+
+void CollectLayoutMembers(const TypeLayoutModel& layout, LayoutMemberMap& out) {
+    for (const auto& member : layout.members) {
+        if (member.name.empty()) continue;
+        // Base-expanded members are keyed by owner so two bases with the same
+        // member name cannot collide into one entry.
+        const std::wstring key = member.fromBaseClass && !member.baseClassName.empty()
+            ? member.baseClassName + L"::" + member.name
+            : member.name;
+        out[key] = &member;
+    }
+}
+
+void CompareType(const ModuleInfo& beforeModule, const ClassInfo& before,
+                 const ModuleInfo& afterModule, const ClassInfo& after,
                  std::vector<AbiChange>& changes) {
     if (before.size != after.size) {
         Add(changes, AbiChangeKind::TypeSizeChanged, after.name, L"size",
@@ -79,17 +102,24 @@ void CompareType(const ClassInfo& before, const ClassInfo& after,
         }
     }
 
-    std::map<std::wstring, const MemberVariableInfo*> beforeMembers;
-    std::map<std::wstring, const MemberVariableInfo*> afterMembers;
-    // Anonymous members have no source name; keying them by an empty string
-    // makes unrelated unnamed members collide. Only compare named members so
-    // the ABI report never invents a change with an empty detail.
-    for (const auto& member : before.members) {
-        if (!member.name.empty()) beforeMembers[member.name] = &member;
+    const TypeLayoutModel beforeLayout = TypeLayoutModel::Build(
+        before, &beforeModule, true, false);
+    const TypeLayoutModel afterLayout = TypeLayoutModel::Build(
+        after, &afterModule, true, false);
+    // ABI tooling must distinguish structural changes from changes in how much
+    // trust the reconstruction deserves. A PDB can keep the same bytes but
+    // lose a base body or a nested type spelling, which moves a type from
+    // exact to layout-only without moving a single offset.
+    if (beforeLayout.grade != afterLayout.grade) {
+        Add(changes, AbiChangeKind::ReconstructionChanged, after.name,
+            L"grade", TypeLayoutModel::GradeName(beforeLayout.grade),
+            TypeLayoutModel::GradeName(afterLayout.grade), true);
     }
-    for (const auto& member : after.members) {
-        if (!member.name.empty()) afterMembers[member.name] = &member;
-    }
+    LayoutMemberMap beforeMembers;
+    LayoutMemberMap afterMembers;
+    CollectLayoutMembers(beforeLayout, beforeMembers);
+    CollectLayoutMembers(afterLayout, afterMembers);
+
     for (const auto& entry : beforeMembers) {
         auto it = afterMembers.find(entry.first);
         if (it == afterMembers.end()) {
@@ -97,15 +127,17 @@ void CompareType(const ClassInfo& before, const ClassInfo& after,
                 entry.second->type, L"", true);
             continue;
         }
-        const MemberVariableInfo& beforeMember = *entry.second;
-        const MemberVariableInfo& afterMember = *it->second;
-        if (beforeMember.offset != afterMember.offset) {
+        const TypeLayoutMember& beforeMember = *entry.second;
+        const TypeLayoutMember& afterMember = *it->second;
+        if (beforeMember.offsetKnown && afterMember.offsetKnown &&
+            beforeMember.offset != afterMember.offset) {
             Add(changes, AbiChangeKind::MemberOffsetChanged, after.name, entry.first,
                 OffsetLabel(beforeMember.offset), OffsetLabel(afterMember.offset), true);
         }
-        if (beforeMember.typeSize != afterMember.typeSize) {
+        if (beforeMember.sizeKnown && afterMember.sizeKnown &&
+            beforeMember.size != afterMember.size) {
             Add(changes, AbiChangeKind::MemberSizeChanged, after.name, entry.first,
-                NumberLabel(beforeMember.typeSize), NumberLabel(afterMember.typeSize), true);
+                NumberLabel(beforeMember.size), NumberLabel(afterMember.size), true);
         }
         if (beforeMember.type != afterMember.type) {
             Add(changes, AbiChangeKind::MemberTypeChanged, after.name, entry.first,
@@ -116,6 +148,35 @@ void CompareType(const ClassInfo& before, const ClassInfo& after,
         if (beforeMembers.find(entry.first) == beforeMembers.end()) {
             Add(changes, AbiChangeKind::MemberAdded, after.name, entry.first,
                 L"", entry.second->type, true);
+        }
+    }
+
+    // Overlap structure is part of the ABI: a flattened anonymous union that
+    // gains or loses aliases changes how callers may interpret the bytes, even
+    // when no member offset moves. Report it explicitly instead of letting it
+    // hide inside the union group ids.
+    std::map<unsigned int, size_t> beforeGroups;
+    std::map<unsigned int, size_t> afterGroups;
+    for (const auto& member : beforeLayout.members) {
+        if (member.isUnionMember && member.unionGroup != 0) ++beforeGroups[member.unionGroup];
+    }
+    for (const auto& member : afterLayout.members) {
+        if (member.isUnionMember && member.unionGroup != 0) ++afterGroups[member.unionGroup];
+    }
+    for (const auto& entry : beforeGroups) {
+        auto it = afterGroups.find(entry.first);
+        if (it == afterGroups.end() || it->second != entry.second) {
+            Add(changes, AbiChangeKind::MemberOverlapChanged, after.name,
+                L"union-group[" + std::to_wstring(entry.first) + L"]",
+                std::to_wstring(entry.second),
+                it == afterGroups.end() ? L"0" : std::to_wstring(it->second), true);
+        }
+    }
+    for (const auto& entry : afterGroups) {
+        if (beforeGroups.find(entry.first) == beforeGroups.end()) {
+            Add(changes, AbiChangeKind::MemberOverlapChanged, after.name,
+                L"union-group[" + std::to_wstring(entry.first) + L"]",
+                L"0", std::to_wstring(entry.second), true);
         }
     }
 
@@ -157,7 +218,7 @@ AbiDiffResult AbiDiffer::Compare(const ModuleInfo& before, const ModuleInfo& aft
             Add(result.changes, AbiChangeKind::TypeRemoved, entry.first, L"",
                 NumberLabel(entry.second->size), L"", true);
         } else {
-            CompareType(*entry.second, *it->second, result.changes);
+            CompareType(before, *entry.second, after, *it->second, result.changes);
         }
     }
     for (const auto& entry : afterTypes) {

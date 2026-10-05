@@ -58,6 +58,27 @@ function Assert-NotContains {
         throw "Golden check failed: $Description. Unexpected '$Needle'."
     }
 }
+function Read-TextWhenAvailable {
+    param(
+        [string]$Path,
+        [int]$TimeoutSeconds = 10
+    )
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ((Get-Date) -lt $deadline) {
+        if (Test-Path -LiteralPath $Path -PathType Leaf) {
+            try {
+                return Get-Content -LiteralPath $Path -Raw -Encoding UTF8 -ErrorAction Stop
+            } catch {
+                # Exporters publish through a temp file and rename it into place;
+                # Windows can briefly hold the destination open during that
+                # transition. Wait for readability instead of failing the gate.
+            }
+        }
+        Start-Sleep -Milliseconds 100
+    }
+    throw "Timed out waiting for readable export: $Path"
+}
+
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $fixtureSource = Join-Path $repoRoot 'tests\golden\fixtures\golden_types.cpp'
@@ -206,7 +227,7 @@ if (-not (Test-Path $syntaxFixturePdb)) {
 $syntaxContractSource = Join-Path $repoRoot 'tests\SyntaxContractTests.cpp'
 $syntaxContractShim = Join-Path $repoRoot 'tests\SyntaxContractShim.cpp'
 $syntaxContractExe = Join-Path $repoRoot 'SyntaxContractTests.exe'
-$syntaxContractCommand = "call `"$vcvars`" >nul && cl.exe /nologo /std:c++17 /EHsc /I`"$repoRoot\src\Managers`" /I`"$repoRoot\src\PDB`" /I`"$repoRoot`" /I`"$repoRoot\src`" `"$syntaxContractSource`" `"$syntaxContractShim`" `"$repoRoot\src\Managers\HeaderSyntaxSpans.cpp`" `"$repoRoot\src\Managers\HeaderRenderPlan.cpp`" `"$repoRoot\src\Managers\LayoutDetailRows.cpp`" `"$repoRoot\src\PDB\PDBHeaderGenerator.cpp`" `"$repoRoot\src\PDB\TypeLayoutModel.cpp`" `"$repoRoot\src\PDB\TypeOverrideStore.cpp`" /link user32.lib gdi32.lib /Fe:`"$syntaxContractExe`""
+$syntaxContractCommand = "call `"$vcvars`" >nul && cl.exe /nologo /std:c++17 /EHsc /I`"$repoRoot\src\Managers`" /I`"$repoRoot\src\PDB`" /I`"$repoRoot`" /I`"$repoRoot\src`" `"$syntaxContractSource`" `"$syntaxContractShim`" `"$repoRoot\src\Managers\HeaderSyntaxSpans.cpp`" `"$repoRoot\src\Managers\HeaderRenderPlan.cpp`" `"$repoRoot\src\Managers\LayoutDetailRows.cpp`" `"$repoRoot\src\PDB\AbiDiffer.cpp`" `"$repoRoot\src\PDB\PDBExporter.cpp`" `"$repoRoot\src\PDB\PDBHeaderGenerator.cpp`" `"$repoRoot\src\PDB\TypeLayoutModel.cpp`" `"$repoRoot\src\PDB\PDBCache.cpp`" `"$repoRoot\src\PDB\TypeOverrideStore.cpp`" /link user32.lib gdi32.lib shlwapi.lib /Fe:`"$syntaxContractExe`""
 cmd.exe /d /s /c $syntaxContractCommand
 if ($LASTEXITCODE -ne 0) {
     throw "Failed to build syntax contract tests (exit code $LASTEXITCODE)."
@@ -219,6 +240,7 @@ foreach ($syntaxTempArtifact in @(
     $syntaxContractExe,
     (Join-Path $repoRoot 'SyntaxContractTests.obj'),
     (Join-Path $repoRoot 'SyntaxContractShim.obj'),
+    (Join-Path $repoRoot 'PDBCache.obj'),
     (Join-Path $repoRoot 'syntax_contract.exp')
 )) {
     if (Test-Path -LiteralPath $syntaxTempArtifact) {
@@ -230,7 +252,7 @@ $expectedPath = Join-Path $repoRoot 'tests\golden\expected\layout.json'
 $expected = Get-Content -LiteralPath $expectedPath -Raw -Encoding UTF8 | ConvertFrom-Json
 $formatRunStamp = [DateTime]::UtcNow.Ticks
 
-foreach ($typeName in @('GoldenDerived','GoldenAnonymous','GoldenFlattenedUnionTail','GoldenLeadingThenFlattenedUnion','GoldenSharedTail','GoldenNestedAnonymous','GoldenBitfield','GoldenNested','GoldenWithVTable')) {
+foreach ($typeName in @('GoldenDerived','GoldenAnonymous','GoldenFlattenedUnionTail','GoldenLeadingThenFlattenedUnion','GoldenSharedTail','GoldenNestedAnonymous','GoldenAnonymousStructWithUnion','GoldenBitfield','GoldenNested','GoldenWithVTable')) {
     $headerPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot "$typeName-$formatRunStamp.h"))
     Invoke-PdbInsight @('--no-cache', '-e', 'header', '-c', $typeName, '-o', $headerPath, $fixturePdb) | Out-Null
     $headerDeadline = (Get-Date).AddSeconds(10)
@@ -246,7 +268,7 @@ foreach ($typeName in @('GoldenDerived','GoldenAnonymous','GoldenFlattenedUnionT
         }
         $headerPath = $matches[0].FullName
     }
-    $header = Get-Content -LiteralPath $headerPath -Raw -Encoding UTF8
+    $header = Read-TextWhenAvailable -Path $headerPath
     $expectedType = $expected.types | Where-Object { $_.name -eq $typeName }
     if (-not $expectedType) {
         throw "Missing expected layout for $typeName"
@@ -330,6 +352,15 @@ if ($anonymousHeaderForIndent -notmatch '(?m)^    int nestedX; // 0x4\r?$' -or
     $anonymousHeaderForIndent -notmatch '(?m)^    int nestedY; // 0x8\r?$') {
     throw 'Members following an anonymous union must return to the enclosing indentation.'
 }
+
+$nestedAnonymousStructHeader = Get-Content -LiteralPath (Join-Path $exportRoot "GoldenAnonymousStructWithUnion-$formatRunStamp.h") -Raw -Encoding UTF8
+if ($nestedAnonymousStructHeader -notmatch '(?m)^    union\r?$') {
+    throw 'GoldenAnonymousStructWithUnion must restore its flattened anonymous union.'
+}
+Assert-Contains $nestedAnonymousStructHeader 'int asInt; // 0x0' 'Nested anonymous union member must keep the inner aggregate offset'
+Assert-Contains $nestedAnonymousStructHeader 'float asFloat; // 0x0' 'Nested anonymous union member must keep the inner aggregate offset'
+Assert-Contains $nestedAnonymousStructHeader 'int tail; // 0x4' 'Nested anonymous struct tail must advance past the union'
+Assert-Contains $nestedAnonymousStructHeader 'int trailing; // 0x8' 'Member after the anonymous struct must stay at the enclosing offset'
 
 $bitfieldHeader = Get-Content -LiteralPath (Join-Path $exportRoot "GoldenBitfield-$formatRunStamp.h") -Raw -Encoding UTF8
 if ($bitfieldHeader -notmatch ':\s*3' -or $bitfieldHeader -notmatch ':\s*5') {
@@ -647,6 +678,27 @@ if ($deepNestedPayload.Count -ne 1) {
     throw "GoldenNestedWithAnonymous::Inner must report exactly one nested Payload record, got $($deepNestedPayload.Count)."
 }
 $deepNestedHeaderPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot 'GoldenNestedWithAnonymous.h'))
+$nestedStructWithUnionLayout = $typesByName['GoldenAnonymousStructWithUnion']
+if (-not $nestedStructWithUnionLayout) {
+    throw 'JSON layout is missing GoldenAnonymousStructWithUnion.'
+}
+$nestedStructWithUnionMembers = @{}
+foreach ($member in @($nestedStructWithUnionLayout.members)) {
+    $nestedStructWithUnionMembers[[string]$member.name] = $member
+}
+if ($nestedStructWithUnionMembers['asInt'].offset -ne 0 -or
+    $nestedStructWithUnionMembers['asFloat'].offset -ne 0 -or
+    -not $nestedStructWithUnionMembers['asInt'].isUnionMember -or
+    -not $nestedStructWithUnionMembers['asFloat'].isUnionMember) {
+    throw 'GoldenAnonymousStructWithUnion must keep the nested union aliases at the shared inner offset.'
+}
+if ($nestedStructWithUnionMembers['asInt'].memberKind -ne 'union-group-member' -or
+    $nestedStructWithUnionMembers['tail'].memberKind -ne 'field' -or
+    $nestedStructWithUnionMembers['tail'].offset -ne 4 -or
+    $nestedStructWithUnionMembers['trailing'].offset -ne 8) {
+    throw 'GoldenAnonymousStructWithUnion must preserve the outer struct boundary and tail offsets.'
+}
+
 if (Test-Path -LiteralPath $deepNestedHeaderPath) {
     Remove-Item -LiteralPath $deepNestedHeaderPath -Force
 }
@@ -790,7 +842,8 @@ if ($templateHeader -notmatch 'partial') {
 if ($templateHeader -match 'GoldenTemplate_int_') {
     throw 'Instantiated template header must not flatten to a synthetic identifier.'
 }
-if ($templateHeader -notmatch 'source-level template parameters') {
+if ($templateHeader -notmatch 'source-level template parameters' -and
+    $templateHeader -notmatch '源码级模板参数') {
     throw 'Partial template headers must explain how template information is represented.'
 }
 
@@ -853,6 +906,16 @@ $externalBaseType = @($externalBaseLayout.types | Where-Object { $_.name -eq 'Go
 if (-not $externalBaseType) {
     throw 'External-base JSON export is missing GoldenInheritsExternal.'
 }
+if ($externalBaseType.grade -ne 'layout-only') {
+    throw "GoldenInheritsExternal grade was '$($externalBaseType.grade)', expected 'layout-only'."
+}
+$externalBaseIssueCodes = @($externalBaseType.issues | ForEach-Object { $_.code })
+if ($externalBaseIssueCodes -notcontains 'external_base') {
+    throw 'GoldenInheritsExternal must report external_base as the reason it is layout-only.'
+}
+if ($externalBaseType.compileability.requiresExternalDeclarations -ne $true) {
+    throw 'GoldenInheritsExternal must report that a supplied base declaration unblocks compilation.'
+}
 
 $mixedHeaderPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot 'GoldenTemplateWithExternal.h'))
 Invoke-PdbInsight @('--no-cache', '-e', 'header', '-c', 'GoldenTemplateWithExternal', '-o', $mixedHeaderPath, $fixturePdb) | Out-Null
@@ -871,13 +934,28 @@ if ($mixedHeader -notmatch 'partial') {
     throw 'A type with a readable template instantiation and an external pointer target must be graded partial.'
 }
 
-# Grade precedence: a type carrying any unresolved/external issue must never be
-# downgraded to partial, regardless of issue order or additional template data.
+# Grade precedence. The four grades encode *why* a declaration is weak, and the
+# distinction is load-bearing:
+#   - unresolved_type / anonymous_type / cyclic_base => `unresolved`, because
+#     the caller cannot repair a missing identity.
+#   - external_type / external_base / virtual_base => `layout-only`, because the
+#     offsets are real and supplying a declaration unblocks the compile.
+#   - nothing above but template spelling gaps => `partial`.
+# This loop pins that contract so a future issue-type change cannot silently
+# collapse the taxonomy back into "everything unknown is unresolved".
 foreach ($type in @($layout.types)) {
     $codes = @($type.issues | ForEach-Object { $_.code })
-    $hasUnresolved = $codes -contains 'unresolved_type' -or $codes -contains 'external_type' -or $codes -contains 'anonymous_type' -or $codes -contains 'external_base'
-    if ($hasUnresolved -and $type.grade -ne 'unresolved') {
-        throw "Type '$($type.name)' has unresolved issues but was graded '$($type.grade)'."
+    $hasUnresolvedIdentity = $codes -contains 'unresolved_type' -or
+        $codes -contains 'anonymous_type'
+    $hasResolvableDependency = $codes -contains 'external_type' -or
+        $codes -contains 'external_base' -or
+        $codes -contains 'virtual_base'
+    if ($hasUnresolvedIdentity -and $type.grade -ne 'unresolved') {
+        throw "Type '$($type.name)' has unresolved identity issues but was graded '$($type.grade)'."
+    }
+    if ($hasResolvableDependency -and -not $hasUnresolvedIdentity -and
+        $type.grade -ne 'layout-only') {
+        throw "Type '$($type.name)' has only a resolvable dependency but was graded '$($type.grade)', expected 'layout-only'."
     }
 }
 
@@ -968,7 +1046,7 @@ if ($added[0].breaking -ne $false) {
 }
 # Member- and vtable-level changes must always name the affected symbol; only
 # whole-type additions/removals legitimately have no member detail.
-$memberChangeKinds = @('member-added','member-removed','member-offset-changed','member-size-changed','member-type-changed','virtual-function-added','virtual-function-removed','virtual-function-index-changed')
+$memberChangeKinds = @('member-overlap-changed','member-added','member-removed','member-offset-changed','member-size-changed','member-type-changed','virtual-function-added','virtual-function-removed','virtual-function-index-changed')
 $emptyDetail = @($abiDiff.changes | Where-Object {
     $memberChangeKinds -contains $_.kind -and [string]::IsNullOrWhiteSpace([string]$_.detail)
 })
@@ -982,6 +1060,42 @@ if ($derivedSize.Count -ne 1 -or $derivedSize[0].before -ne '0xc' -or $derivedSi
 $derivedMemberType = @($abiDiff.changes | Where-Object { $_.kind -eq 'member-type-changed' -and $_.type -eq 'GoldenDerived' -and $_.detail -eq 'derived' })
 if ($derivedMemberType.Count -ne 1 -or $derivedMemberType[0].after -ne 'long long') {
     throw 'ABI diff must report the GoldenDerived member type change to long long.'
+}
+
+# ABI diff must compare the structured member type and size, not only offsets.
+# GoldenComplexDeclarations changes both the array extent and a function-pointer
+# signature; neither change can be inferred from an offset move alone.
+$complexArraySize = @($abiDiff.changes | Where-Object {
+    $_.kind -eq 'member-size-changed' -and
+    $_.type -eq 'GoldenComplexDeclarations' -and
+    $_.detail -eq 'values' })
+if ($complexArraySize.Count -ne 1 -or
+    $complexArraySize[0].before -ne '0x10' -or
+    $complexArraySize[0].after -ne '0x20') {
+    throw 'ABI diff must report the GoldenComplexDeclarations array size change from 0x10 to 0x20.'
+}
+$complexCallbackType = @($abiDiff.changes | Where-Object {
+    $_.kind -eq 'member-type-changed' -and
+    $_.type -eq 'GoldenComplexDeclarations' -and
+    $_.detail -eq 'callback' })
+if ($complexCallbackType.Count -ne 1 -or
+    $complexCallbackType[0].before -notmatch 'float' -or
+    $complexCallbackType[0].after -notmatch 'double') {
+    throw 'ABI diff must report the function-pointer signature change from float* to double*.'
+}
+
+$flattenedOverlap = @($abiDiff.changes | Where-Object { $_.kind -eq 'member-overlap-changed' -and $_.type -eq 'GoldenFlattenedUnionTail' })
+if ($flattenedOverlap.Count -lt 1) {
+    throw 'ABI diff must report the added anonymous-union alias as a member-overlap change.'
+}
+if ($flattenedOverlap[0].breaking -ne $true -or $flattenedOverlap[0].after -ne '6') {
+    throw 'ABI diff must treat the new union alias as a breaking overlap change with 6 aliases.'
+}
+# The union alias participates as a real member as well, not only as an overlap
+# count, so tooling can name the added field.
+$scoreAlias = @($abiDiff.changes | Where-Object { $_.kind -eq 'member-added' -and $_.type -eq 'GoldenFlattenedUnionTail' -and $_.detail -eq 'asScore' })
+if ($scoreAlias.Count -ne 1) {
+    throw 'ABI diff must surface the added anonymous-union alias as a member addition.'
 }
 $derivedBaseMove = @($abiDiff.changes | Where-Object {
     $_.kind -eq 'base-changed' -and
@@ -1142,6 +1256,38 @@ if ([string]::IsNullOrWhiteSpace($cacheStatusText)) {
 if ($cacheStatusText -notmatch 'Cache: (hit|miss)') {
     throw "CLI --cache-status must report whether the module came from the parser cache. Got: $cacheStatusText"
 }
+# The cache key is the PDB70 GUID+Age identity. Operators and CI need it to
+# confirm which binary a cache belongs to; a stat-only key would hide stale
+# caches after a PDB is regenerated without changing its mtime.
+if ($cacheStatusText -notmatch 'Cache key: [0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}:') {
+    throw "CLI --cache-status must print the PDB70 GUID+Age cache key. Got: $cacheStatusText"
+}
+# Custom template placeholder: the CLI override must reach the shared header
+# renderer, and the banner must document the same spelling that the body uses.
+$customPlaceholderHeaderPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot 'GoldenTemplateWithExternal_custom_placeholder.h'))
+if (Test-Path -LiteralPath $customPlaceholderHeaderPath) {
+    Remove-Item -LiteralPath $customPlaceholderHeaderPath -Force
+}
+Invoke-PdbInsight @('-q', '--no-cache', '--template-placeholder', 'TUnknown',
+    '-e', 'header', '-c', 'GoldenTemplateWithExternal',
+    '-o', $customPlaceholderHeaderPath, $fixturePdb) | Out-Null
+$customPlaceholderDeadline = (Get-Date).AddSeconds(20)
+$customPlaceholderHeader = ''
+while ((Get-Date) -lt $customPlaceholderDeadline) {
+    if (Test-Path -LiteralPath $customPlaceholderHeaderPath -PathType Leaf) {
+        $customPlaceholderHeader = Get-Content -LiteralPath $customPlaceholderHeaderPath -Raw -Encoding UTF8 -ErrorAction SilentlyContinue
+        if ($customPlaceholderHeader -match 'TUnknown') { break }
+    }
+    Start-Sleep -Milliseconds 100
+}
+if ([string]::IsNullOrWhiteSpace($customPlaceholderHeader)) {
+    throw 'Custom placeholder header export produced no file.'
+}
+Assert-Contains $customPlaceholderHeader 'TUnknown' 'Custom template placeholder must appear in the rendered header.'
+$placeholderBannerLines = @($customPlaceholderHeader -split "`r?`n" | Where-Object { $_ -match '^// ' -and $_ -match 'TUnknown' })
+if ($placeholderBannerLines.Count -lt 1) {
+    throw 'The header banner must document the configured placeholder.'
+}
 Invoke-PdbInsight @('-q', '-e', 'header', '-c', 'GoldenAnonymous', '-o', $cacheRoundTripPath, $fixturePdb) | Out-Null
 $cacheDeadline = (Get-Date).AddSeconds(30)
 while ((Get-Date) -lt $cacheDeadline) {
@@ -1154,6 +1300,38 @@ if (-not (Test-Path -LiteralPath $cacheRoundTripPath -PathType Leaf)) {
 $cacheRoundTripText = Get-Content -LiteralPath $cacheRoundTripPath -Raw -Encoding UTF8
 Assert-Contains $cacheRoundTripText 'union' 'Cached layout must preserve flattened anonymous-union grouping'
 Assert-Contains $cacheRoundTripText 'float asFloat; // 0x0' 'Cached layout must preserve shared anonymous-union offsets'
+# The parser cache must preserve the structured TypeRef, not just the rendered
+# text. GoldenTemplateWithExternal carries a readable template instantiation and
+# an external pointer target; after a cache round-trip the record must still
+# report the same partial grade and issue set instead of silently becoming
+# exact.
+$cacheRoundTripJsonPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot 'GoldenTemplateWithExternal_cache.json'))
+if (Test-Path -LiteralPath $cacheRoundTripJsonPath) {
+    Remove-Item -LiteralPath $cacheRoundTripJsonPath -Force
+}
+Invoke-PdbInsight @('-q', '-e', 'json', '-o', $cacheRoundTripJsonPath, $fixturePdb) | Out-Null
+$cacheJsonDeadline = (Get-Date).AddSeconds(30)
+$cacheRoundTripJson = $null
+while ((Get-Date) -lt $cacheJsonDeadline) {
+    try {
+        $candidate = Get-Content -LiteralPath $cacheRoundTripJsonPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($candidate.types.Count -gt 0) { $cacheRoundTripJson = $candidate; break }
+    } catch { }
+    Start-Sleep -Milliseconds 150
+}
+if (-not $cacheRoundTripJson) {
+    throw "Cached JSON export failed: $cacheRoundTripJsonPath"
+}
+$cachedMixedType = @($cacheRoundTripJson.types | Where-Object { $_.name -eq 'GoldenTemplateWithExternal' })[0]
+if (-not $cachedMixedType) {
+    throw 'Cached JSON export is missing GoldenTemplateWithExternal.'
+}
+if ($cachedMixedType.grade -ne 'partial') {
+    throw "Cached GoldenTemplateWithExternal grade was '$($cachedMixedType.grade)', expected 'partial'."
+}
+if (@($cachedMixedType.issues | Where-Object { $_.code -eq 'template_instance' }).Count -lt 1) {
+    throw 'Cached GoldenTemplateWithExternal must preserve its template_instance issue.'
+}
 
 # CLI and GUI share the same exporters, but the CLI has its own format
 # routing. Exercise every non-scripted export surface here so format
@@ -1167,6 +1345,7 @@ $formatOutputs = [ordered]@{
     idl = Join-Path $exportRoot "formats\export-$formatRunStamp.idl"
     rust = Join-Path $exportRoot "formats\layout-$formatRunStamp.rs"
     csharp = Join-Path $exportRoot "formats\layout-$formatRunStamp.cs"
+    schema = Join-Path $exportRoot "formats\layout-$formatRunStamp.schema.json"
 }
 foreach ($format in $formatOutputs.Keys) {
     $formatPath = $formatOutputs[$format]
@@ -1184,9 +1363,22 @@ foreach ($format in $formatOutputs.Keys) {
     }
 }
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['csv'] -Raw -Encoding UTF8) '=== Functions ===' 'CLI csv export must produce the full inventory'
+$summaryCsvText = Get-Content -LiteralPath $formatOutputs['csv'] -Raw -Encoding UTF8
+if ($summaryCsvText -notmatch '(?m)^Kind,Name,Grade,Issues,Size,Alignment,Base Classes,Member Count,Virtual Function Count') {
+    throw 'Full CSV class summary must expose kind and the shared layout-model counts.'
+}
+if ($summaryCsvText -notmatch '(?m)^struct,GoldenNested,') {
+    throw 'Full CSV class summary must include structs, not only classes.'
+}
+if ($summaryCsvText -notmatch '(?m)^union,') {
+    throw 'Full CSV class summary must include unions.'
+}
+if ($summaryCsvText -notmatch '(?m)^struct,GoldenAnonymous,.*,0x4,0\r?$') {
+    throw 'Full CSV class summary must count the shared layout-model members for GoldenAnonymous.'
+}
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['classes-csv'] -Raw -Encoding UTF8) 'GoldenNested' 'CLI classes-csv export must include structs'
 $classesCsvText = Get-Content -LiteralPath $formatOutputs['classes-csv'] -Raw -Encoding UTF8
-if ($classesCsvText -notmatch 'Member Type,Size,Offset') {
+if ($classesCsvText -notmatch 'Member Type,Member Kind,Size,Offset') {
     throw 'CLI classes-csv export must expose member size in the member inventory.'
 }
 if ($classesCsvText -notmatch 'Union Group' -or $classesCsvText -notmatch 'Is Union Member') {
@@ -1223,13 +1415,13 @@ $expandedRows = @(Get-Content -LiteralPath $expandedCsv -Encoding UTF8 |
 if ($expandedRows.Count -lt 3) {
     throw "Expanded GoldenDerived CSV must expose base and derived members, saw $($expandedRows.Count) rows."
 }
-if ($expandedRows[0] -notmatch '^GoldenDerived,.*,GoldenBaseA::baseA,int,4,0,') {
+if ($expandedRows[0] -notmatch '^GoldenDerived,.*,GoldenBaseA::baseA,int,base,4,0,') {
     throw 'Expanded CSV must start with GoldenBaseA::baseA at offset 0.'
 }
-if ($expandedRows[1] -notmatch '^GoldenDerived,.*,GoldenBaseB::baseB,int,4,4,') {
+if ($expandedRows[1] -notmatch '^GoldenDerived,.*,GoldenBaseB::baseB,int,base,4,4,') {
     throw 'Expanded CSV must keep GoldenBaseB::baseB at offset 4.'
 }
-if ($expandedRows[2] -notmatch '^GoldenDerived,.*,derived,int,4,8,') {
+if ($expandedRows[2] -notmatch '^GoldenDerived,.*,derived,int,field,4,8,') {
     throw 'Expanded CSV must keep the derived member at offset 8.'
 }
 if ($expandedRows[0] -notmatch ',GoldenBaseA$') {
@@ -1276,11 +1468,43 @@ Assert-Contains $formatJsonText '"schema": "pdb-insight.layout/4"' 'CLI json exp
 Assert-Contains $formatJsonText '"schemaVersion": 4' 'CLI json export must expose the numeric layout schema version'
 Assert-Contains $formatJsonText '"unionGroup"' 'CLI json export schema must document union-group member metadata'
 Assert-Contains $formatJsonText '"bitPosition", "bitSize"' 'CLI json export schema must document bitfield member metadata'
+
+# Cross-format consistency gate: JSON, CSV, and XML must describe the same
+# canonical member layout. This is the durable check for the RenderItem class
+# of bug, where one surface rebuilt offsets while another consumed the model.
+$formatLayout = Get-Content -LiteralPath $formatOutputs['json'] -Raw -Encoding UTF8 | ConvertFrom-Json
+$classesCsvRows = @(ConvertFrom-Csv -InputObject $classesCsvText)
+foreach ($typeName in @('GoldenAnonymous','GoldenComplexDeclarations')) {
+    $layoutType = $formatLayout.types | Where-Object { $_.name -eq $typeName }
+    if (-not $layoutType) {
+        throw "Cross-format layout check is missing $typeName in JSON."
+    }
+    foreach ($member in @($layoutType.members)) {
+        $csvRow = @($classesCsvRows | Where-Object {
+            $_.'Class Name' -eq $typeName -and
+            $_.'Member Name' -eq [string]$member.name })
+        if ($csvRow.Count -ne 1) {
+            throw "Cross-format layout check found $($csvRow.Count) CSV rows for $typeName::$($member.name)."
+        }
+        $csvKind = $csvRow[0].'Member Kind'
+        $csvOffset = $csvRow[0].Offset
+        if ($csvKind -ne $member.memberKind -or
+            $csvOffset -ne [string]$member.offset) {
+            throw "CSV and JSON disagree for $typeName::$($member.name): csv kind/offset=$csvKind/$csvOffset json=$($member.memberKind)/$($member.offset)."
+        }
+        $xmlMemberPattern = '<Member name="' + [regex]::Escape([string]$member.name) +
+            '"[^>]*offset="' + [regex]::Escape([string]$member.offset) +
+            '"[^>]*memberKind="' + [regex]::Escape([string]$member.memberKind) + '"'
+        if ($xmlFullText -notmatch $xmlMemberPattern) {
+            throw "XML and JSON disagree for $typeName::$($member.name)."
+        }
+    }
+}
 Assert-Contains $formatJsonText '"templateInstance": ["isInstance", "baseName", "arguments"]' 'CLI json export schema must document template instance metadata'
 Assert-Contains $formatJsonText '"compileability": ["blocksCompile", "requiresExternalDeclarations"]' 'CLI json export schema must document compileability metadata'
 Assert-Contains $formatJsonText '"nestedType": ["name", "kind", "size", "grade", "nestedTypes"]' 'CLI json export schema must document nested-type metadata'
 Assert-Contains $formatJsonText '"displaySection": [' 'CLI json export schema must document display sections'
-Assert-Contains $formatJsonText '"member": ["name", "type", "offset", "size", "access", "isBase", "baseName",' 'CLI json export schema must document base-member origin'
+Assert-Contains $formatJsonText '"member": ["name", "type", "memberKind", "offset", "size", "access", "isBase", "baseName",' 'CLI json export schema must document canonical member kind and base-member origin'
 # Expanded members must retain origin metadata in JSON just like CSV and XML,
 # so scripted consumers can attribute inherited members without name parsing.
 $formatJson = $formatJsonText | ConvertFrom-Json
@@ -1288,6 +1512,53 @@ $formatDerived = @($formatJson.types | Where-Object { $_.name -eq 'GoldenDerived
 if (-not $formatDerived) { throw 'CLI json export must include GoldenDerived.' }
 $formatDerivedMembers = @{}
 foreach ($member in @($formatDerived.members)) { $formatDerivedMembers[[string]$member.name] = $member }
+if ($formatDerivedMembers['baseA'].memberKind -ne 'base') {
+    throw 'JSON export must classify an expanded base member with memberKind=base.'
+}
+if ($formatDerivedMembers['derived'].memberKind -ne 'field') {
+    throw 'JSON export must classify a direct data member with memberKind=field.'
+}
+
+# types and typesByName are two views of the same type. They must carry
+# literally the same structured payload; a future edit to one emitter should not
+# be able to silently leave the other behind.
+function Convert-LayoutRowsToCanonical {
+    param($Rows)
+    @($Rows | ForEach-Object {
+        ($_.PSObject.Properties | Sort-Object Name | ForEach-Object {
+            "{0}={1}" -f $_.Name, $_.Value
+        }) -join '|'
+    }) -join ';'
+}
+$dictionaryComparableFields = @('kind','size','alignment','grade','bases','members',
+    'displaySections','templateInstance','compileability','virtualFunctions')
+foreach ($surfaceType in @($layout.types)) {
+    $dictionaryType = $layout.typesByName.PSObject.Properties[$surfaceType.name]
+    if ($null -eq $dictionaryType) {
+        throw "typesByName is missing '$($surfaceType.name)'."
+    }
+    # A name can map to more than one ordered record (template/vendor duplicate
+    # spellings). The dictionary entry documents the first surface, so compare
+    # fields after the first occurrence.
+    if (@($layout.types | Where-Object { $_.name -eq $surfaceType.name }).Count -gt 1 -and
+        -not $script:seenDictionaryDuplicateNames) {
+        $script:seenDictionaryDuplicateNames = @{}
+    }
+    if ($null -eq $script:seenDictionaryDuplicateNames) {
+        $script:seenDictionaryDuplicateNames = @{}
+    }
+    if ($script:seenDictionaryDuplicateNames.ContainsKey($surfaceType.name)) {
+        continue
+    }
+    $script:seenDictionaryDuplicateNames[$surfaceType.name] = $true
+    foreach ($field in $dictionaryComparableFields) {
+        $orderedValue = Convert-LayoutRowsToCanonical $surfaceType.$field
+        $dictionaryValue = Convert-LayoutRowsToCanonical $dictionaryType.Value.$field
+        if ($orderedValue -ne $dictionaryValue) {
+            throw "types and typesByName disagree for '$($surfaceType.name)' field '$field'."
+        }
+    }
+}
 if ($formatDerivedMembers['baseA'].baseName -ne 'GoldenBaseA') {
     throw 'JSON export must record baseName=GoldenBaseA for an expanded base member.'
 }
@@ -1383,6 +1654,20 @@ foreach ($gradedFormat in @('idl','rust','csharp')) {
         throw "CLI $gradedFormat export must carry a reconstruction grade comment."
     }
 }
+$schemaText = Get-Content -LiteralPath $formatOutputs['schema'] -Raw -Encoding UTF8
+$schemaJson = $schemaText | ConvertFrom-Json
+if ($schemaJson.'$id' -ne 'https://pdb-insight.local/schema/layout/4') {
+    throw 'CLI schema export must publish the layout schema identity.'
+}
+if ($schemaJson.'$defs'.type.required -notcontains 'members' -or
+    $schemaJson.'$defs'.type.required -notcontains 'nestedTypes' -or
+    $schemaJson.'$defs'.type.required -notcontains 'compileability') {
+    throw 'CLI schema export must require the canonical layout fields.'
+}
+if ($schemaJson.'$defs'.member.properties.memberKind.enum -notcontains 'union-group-member' -or
+    $schemaJson.'$defs'.member.properties.memberKind.enum -notcontains 'anonymous-aggregate') {
+    throw 'CLI schema export must enumerate every canonical member kind.'
+}
 
 # Object exports must preserve a padded multiple-inheritance layout, not just a
 # sum of base sizes. GoldenPaddedDerived places its second base at offset 8 and
@@ -1417,6 +1702,30 @@ if ($paddedCsharp -notmatch '\[FieldOffset\(8\)\] public double wide;') {
 if ($paddedCsharp -notmatch '\[FieldOffset\(16\)\] public int tail;') {
     throw 'C# export must place the padded tail member at FieldOffset(16).'
 }
+
+# Complex declarators must be rendered from TypeRef, not through a C++ text
+# suffix mapper. Arrays are the first regression: `int values[4]` cannot become
+# an invalid Rust/C# field type by string replacement.
+Invoke-PdbInsight @('-q', '--no-cache', '--type', 'GoldenComplexDeclarations',
+    '-e', 'rust', '-o', (Join-Path $paddedExportDir 'GoldenComplexDeclarations.rs'),
+    $fixturePdb) | Out-Null
+Invoke-PdbInsight @('-q', '--no-cache', '--type', 'GoldenComplexDeclarations',
+    '-e', 'csharp', '-o', (Join-Path $paddedExportDir 'GoldenComplexDeclarations.cs'),
+    $fixturePdb) | Out-Null
+$complexRustDeadline = (Get-Date).AddSeconds(20)
+while ((Get-Date) -lt $complexRustDeadline) {
+    if ((Test-Path -LiteralPath (Join-Path $paddedExportDir 'GoldenComplexDeclarations.rs') -PathType Leaf) -and
+        (Test-Path -LiteralPath (Join-Path $paddedExportDir 'GoldenComplexDeclarations.cs') -PathType Leaf)) { break }
+    Start-Sleep -Milliseconds 100
+}
+$complexRust = Get-Content -LiteralPath (Join-Path $paddedExportDir 'GoldenComplexDeclarations.rs') -Raw -Encoding UTF8
+$complexCSharp = Get-Content -LiteralPath (Join-Path $paddedExportDir 'GoldenComplexDeclarations.cs') -Raw -Encoding UTF8
+Assert-Contains $complexRust 'pub values: [i32; 4],' 'Rust export must map array members structurally.'
+Assert-Contains $complexRust 'pub bytes: *const u8,' 'Rust export must map const pointer members structurally.'
+Assert-Contains $complexRust 'pub callback: *mut Option<unsafe extern "C" fn(i32, *mut f32) -> ()>,' 'Rust export must map function pointer members structurally.'
+Assert-Contains $complexCSharp 'public int[4] values;' 'C# export must map array members structurally.'
+Assert-Contains $complexCSharp 'public byte* bytes;' 'C# export must map const pointer members structurally.'
+Assert-Contains $complexCSharp 'public IntPtr callback;' 'C# export must map function pointer members to IntPtr.'
 
 # Object exports must preserve the flattened anonymous-union semantics rather
 # than emitting overlapping members as if they were sequential fields.
@@ -1540,6 +1849,28 @@ if (-not [string]::IsNullOrWhiteSpace($LargePdbPath)) {
 
     Write-Host ("Large PDB filter gate passed ({0}, filter '{1}', {2} rows, {3:N1}s)." -f `
         (Split-Path -Leaf $largePdb), $largeFilter, $largeRows.Count, $largeSeconds)
+
+    # A warm parse cache must not accidentally force the targeted export back
+    # through the full-module path. Re-run the same query with the cache enabled
+    # and require it to stay in the same performance class.
+    $largeWarmExport = Join-Path $exportRoot 'large-type-filter-warm.csv'
+    if (Test-Path -LiteralPath $largeWarmExport) { Remove-Item -LiteralPath $largeWarmExport -Force }
+    $largeWarmStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+    & $ExePath '-q' '--type' $largeFilter '-e' 'classes-csv' '-o' $largeWarmExport $largePdb 2>$null | Out-Null
+    $largeWarmExit = $LASTEXITCODE
+    $largeWarmStopwatch.Stop()
+    $largeWarmSeconds = $largeWarmStopwatch.Elapsed.TotalSeconds
+    if ($largeWarmExit -ne 0) {
+        throw "Warm-cache --type '$largeFilter' failed with exit code $largeWarmExit."
+    }
+    if (-not (Test-Path -LiteralPath $largeWarmExport -PathType Leaf)) {
+        throw "Warm-cache --type '$largeFilter' produced no file."
+    }
+    if ($largeWarmSeconds -gt $largeTimeoutSeconds) {
+        throw "Warm-cache --type '$largeFilter' took $([math]::Round($largeWarmSeconds, 1))s, which suggests the cache path still materializes the full module."
+    }
+
+    Write-Host ("Large PDB warm-cache filter gate passed ({0:N1}s)." -f $largeWarmSeconds)
 
     # The lazy inventory path exists to get names into the UI before full
     # layout reconstruction finishes. Pin that it is a real path and that its

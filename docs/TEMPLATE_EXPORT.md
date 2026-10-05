@@ -73,6 +73,15 @@ carry the named reconstruction issue, such as `template_instance`,
 marker, the whole template is treated as the per-type block, which is convenient
 for filtered inventory output.
 
+## Unresolved Placeholders
+
+Where a template parameter or type identity cannot be recovered, the renderer
+emits a placeholder. The default is `/* template-param */`. Override it per run
+with `--template-placeholder <text>`, or persistently with
+`exportTemplatePlaceholder=<text>` in `config.ini`. The same spelling is used in
+the header body and in the reconstruction-grade banner, so the two cannot drift
+apart.
+
 ## Scope
 
 Template export is intended for custom SDK inventory files, build-system

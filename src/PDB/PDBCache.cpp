@@ -11,7 +11,7 @@
 
 namespace {
 constexpr uint32_t kCacheMagic = 0x43444250; // PBDC
-constexpr uint32_t kCacheVersion = 5;
+constexpr uint32_t kCacheVersion = 6;
 constexpr uint32_t kMaxStringBytes = 64 * 1024 * 1024;
 constexpr uint32_t kMaxCollection = 8 * 1024 * 1024;
 
@@ -85,7 +85,8 @@ bool PDBCache::WriteTypeRef(std::ofstream& out, const TypeRef& value) {
     if (!WritePod(out, value.arrayCount) || !WritePod(out, value.hasKnownArrayCount)) return false;
     if (!WritePod(out, value.isConst) || !WritePod(out, value.isVolatile) ||
         !WritePod(out, value.isRValueReference) || !WritePod(out, value.isVariadic) ||
-        !WritePod(out, value.callingConvention)) return false;
+        !WritePod(out, value.callingConvention) ||
+        !WritePod(out, value.isUnresolved)) return false;
     const uint8_t hasChild = value.child ? 1 : 0;
     if (!WritePod(out, hasChild)) return false;
     if (hasChild && !WriteTypeRef(out, *value.child)) return false;
@@ -95,13 +96,17 @@ bool PDBCache::WriteTypeRef(std::ofstream& out, const TypeRef& value) {
         if (!WriteTypeRef(out, parameter)) return false;
     }
     return out.good();
-}bool PDBCache::ReadTypeRef(std::ifstream& in, TypeRef& value, int depth) {
+}
+
+bool PDBCache::ReadTypeRef(std::ifstream& in, TypeRef& value, int depth) {
+    value.isUnresolved = false;
     if (depth > 64) return false;
     if (!ReadPod(in, value.kind) || !ReadString(in, value.name)) return false;
     if (!ReadPod(in, value.arrayCount) || !ReadPod(in, value.hasKnownArrayCount)) return false;
     if (!ReadPod(in, value.isConst) || !ReadPod(in, value.isVolatile) ||
         !ReadPod(in, value.isRValueReference) || !ReadPod(in, value.isVariadic) ||
-        !ReadPod(in, value.callingConvention)) return false;
+        !ReadPod(in, value.callingConvention) ||
+        !ReadPod(in, value.isUnresolved)) return false;
     uint8_t hasChild = 0;
     if (!ReadPod(in, hasChild)) return false;
     if (hasChild) {
@@ -311,7 +316,17 @@ bool PDBCache::ReadGlobal(std::ifstream& in, GlobalVariableInfo& value) {
     return ReadString(in, value.name) && ReadString(in, value.type) &&
         ReadPod(in, value.rva) && ReadPod(in, value.virtualAddress) &&
         ReadPod(in, value.size) && ReadTypeRef(in, value.typeRef);
-}bool PDBCache::Load(const std::wstring& cachePath,
+}
+
+bool PDBCache::WriteTypeRefToStream(std::ofstream& out, const TypeRef& value) {
+    return PDBCache::WriteTypeRef(out, value);
+}
+
+bool PDBCache::ReadTypeRefFromStream(std::ifstream& in, TypeRef& value) {
+    return PDBCache::ReadTypeRef(in, value);
+}
+
+bool PDBCache::Load(const std::wstring& cachePath,
                     const std::wstring& expectedKey,
                     ModuleInfo& moduleInfo) {
     std::ifstream in(cachePath, std::ios::binary);

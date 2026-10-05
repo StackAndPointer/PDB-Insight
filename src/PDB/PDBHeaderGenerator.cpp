@@ -19,8 +19,9 @@ std::wstring RenderTypeQualifiers(const TypeRef& type) {
     return qualifiers;
 }
 
-std::wstring RenderDeclarationImpl(const TypeRef& type, const std::wstring& name,
-                                   bool annotateUnresolved) {
+std::wstring RenderDeclarationImpl(
+    const TypeRef& type, const std::wstring& name, bool annotateUnresolved,
+    const std::wstring& placeholder = L"/* template-param */") {
     switch (type.kind) {
     case TypeRefKind::Pointer:
     case TypeRefKind::Reference: {
@@ -38,7 +39,7 @@ std::wstring RenderDeclarationImpl(const TypeRef& type, const std::wstring& name
             declarator = L"(" + declarator + L")";
         }
         if (type.child) {
-            return RenderDeclarationImpl(*type.child, declarator, annotateUnresolved);
+            return RenderDeclarationImpl(*type.child, declarator, annotateUnresolved, placeholder);
         }
         return RenderTypeQualifiers(type) + declarator;
     }
@@ -46,20 +47,20 @@ std::wstring RenderDeclarationImpl(const TypeRef& type, const std::wstring& name
         std::wstring suffix = L"[";
         if (type.hasKnownArrayCount) suffix += std::to_wstring(type.arrayCount);
         suffix += L"]";
-        return type.child ? RenderDeclarationImpl(*type.child, name + suffix, annotateUnresolved)
+        return type.child ? RenderDeclarationImpl(*type.child, name + suffix, annotateUnresolved, placeholder)
                           : RenderTypeQualifiers(type) + name + suffix;
     }
     case TypeRefKind::Function: {
         std::wstring parameters = L"(";
         for (size_t i = 0; i < type.functionParameters.size(); ++i) {
             if (i > 0) parameters += L", ";
-            parameters += RenderDeclarationImpl(type.functionParameters[i], L"", annotateUnresolved);
+            parameters += RenderDeclarationImpl(type.functionParameters[i], L"", annotateUnresolved, placeholder);
         }
         if (type.isVariadic) {
             parameters += type.functionParameters.empty() ? L"..." : L", ...";
         }
         parameters += L")";
-        return type.child ? RenderDeclarationImpl(*type.child, name + parameters, annotateUnresolved)
+        return type.child ? RenderDeclarationImpl(*type.child, name + parameters, annotateUnresolved, placeholder)
                           : RenderTypeQualifiers(type) + name + parameters;
     }
     case TypeRefKind::Named:
@@ -73,7 +74,7 @@ std::wstring RenderDeclarationImpl(const TypeRef& type, const std::wstring& name
             // The PDB could not supply a usable spelling for this type. Emit a
             // single explicit placeholder so the declaration stays readable and
             // the reconstruction grade stays honest.
-            renderedName = L"/* template-param */";
+            renderedName = placeholder.empty() ? L"/* template-param */" : placeholder;
         }
         std::wstring baseType = RenderTypeQualifiers(type) + renderedName;
         if (baseType.empty()) return name;
@@ -129,22 +130,12 @@ void AppendAccessLabel(std::wostringstream& ss, AccessType access, int indentLev
 
 std::wstring BuildBaseList(const ClassInfo& classInfo, const ExportSettings& settings,
                            bool includeAccess);
-void AppendMemberCollection(std::wostringstream& ss,
-                            const std::vector<MemberVariableInfo>& members,
-                            NumberDisplayMode numberMode, int indentLevel,
-                            bool includeOffset, AccessType defaultAccess,
-                            bool forceAccessLabels, const ExportSettings& settings,
-                            bool emitAccessLabels = true,
-                            LONG offsetBase = 0, bool offsetKnown = true);
-void AppendMemberDeclaration(std::wostringstream& ss, const MemberVariableInfo& member,
-                             NumberDisplayMode numberMode, int indentLevel,
-                             bool includeOffset, const ExportSettings& settings,
-                             LONG offsetBase, bool offsetKnown);
-void AppendNestedTypeDeclarations(std::wostringstream& ss,
+void AppendLayoutTypeDeclarations(std::wostringstream& ss,
                                   const std::vector<ClassInfo>& nestedTypes,
                                   const ExportSettings& settings,
                                   NumberDisplayMode numberMode,
-                                  int indentLevel);
+                                  int indentLevel,
+                                  const ModuleInfo* moduleInfo);
 void AppendLayoutMembers(std::wostringstream& ss,
                          const std::vector<TypeLayoutMember>& members,
                          NumberDisplayMode numberMode, int indentLevel,
@@ -205,6 +196,7 @@ void AppendLayoutMemberDeclarationAnnotated(
             layoutChild.isAnonymous = child.isAnonymous;
             layoutChild.unionGroup = child.unionGroup;
             layoutChild.isUnionMember = child.isUnionMember;
+            layoutChild.anonymousGroup = child.anonymousGroup;
             layoutChild.fromBaseClass = child.fromBaseClass;
             layoutChild.baseClassName = child.baseClassName;
             layoutChild.bitPosition = child.bitPosition;
@@ -250,10 +242,10 @@ void AppendLayoutMemberDeclarationAnnotated(
         // Record the rendered type spelling where it was actually emitted,
         // instead of re-finding it in the finished text.
         const std::wstring renderedType = PDBHeaderGenerator::RenderDeclaration(
-            member.typeRef, L"", settings.annotateTemplateParameters);
+            member.typeRef, L"", settings);
         const size_t declarationBegin = ss.str().size();
         ss << PDBHeaderGenerator::RenderDeclaration(
-            member.typeRef, member.name, settings.annotateTemplateParameters);
+            member.typeRef, member.name, settings);
         if (!renderedType.empty()) {
             const std::wstring window = ss.str().substr(declarationBegin);
             const size_t typePos = window.find(renderedType);
@@ -265,7 +257,7 @@ void AppendLayoutMemberDeclarationAnnotated(
         }
     } else {
         ss << PDBHeaderGenerator::RenderDeclaration(
-            member.typeRef, member.name, settings.annotateTemplateParameters);
+            member.typeRef, member.name, settings);
     }
     if (member.isBitfield && member.bitSize > 0) ss << L" : " << member.bitSize;
     ss << L";";
@@ -388,11 +380,12 @@ void AppendLayoutMembersAnnotated(std::wostringstream& ss,
            << L"\r\n";
     }
 }
-void AppendNestedTypeDeclarations(std::wostringstream& ss,
+void AppendLayoutTypeDeclarations(std::wostringstream& ss,
                                   const std::vector<ClassInfo>& nestedTypes,
                                   const ExportSettings& settings,
                                   NumberDisplayMode numberMode,
-                                  int indentLevel) {
+                                  int indentLevel,
+                                  const ModuleInfo* moduleInfo) {
     if (nestedTypes.empty()) return;
     const std::wstring indent(static_cast<size_t>(indentLevel) * 4, L' ');
     for (const auto& nested : nestedTypes) {
@@ -409,123 +402,17 @@ void AppendNestedTypeDeclarations(std::wostringstream& ss,
             ss << L" : " << BuildBaseList(nested, settings, false);
         }
         ss << L"\r\n" << bodyIndent << L"{\r\n";
-        AppendNestedTypeDeclarations(ss, nested.nestedTypes, settings,
-                                     numberMode, indentLevel + 1);
+        const TypeLayoutModel nestedLayout = TypeLayoutModel::Build(
+            nested, moduleInfo, false, settings.idaCompatible);
+        AppendLayoutTypeDeclarations(ss, nestedLayout.nestedTypes, settings,
+                                     numberMode, indentLevel + 1, moduleInfo);
         const AccessType nestedAccess = (nested.isStruct || nested.isUnion)
             ? PDB_ACCESS_PUBLIC : PDB_ACCESS_PRIVATE;
-        AppendMemberCollection(ss, nested.members, numberMode, indentLevel,
-                               true, nestedAccess,
-                               !nested.isStruct && !nested.isUnion, settings);
+        AppendLayoutMembers(ss, nestedLayout.members, numberMode, indentLevel,
+                            true, nestedAccess, settings,
+                            !nested.isStruct && !nested.isUnion, 0, true);
         ss << bodyIndent << L"};\r\n";
     }
-}
-
-void AppendMemberCollection(std::wostringstream& ss,
-                            const std::vector<MemberVariableInfo>& members,
-                            NumberDisplayMode numberMode, int indentLevel,
-                            bool includeOffset, AccessType defaultAccess,
-                            bool forceAccessLabels, const ExportSettings& settings,
-                            bool emitAccessLabels,
-                            LONG offsetBase, bool offsetKnown) {
-    AccessType currentAccess = PDB_ACCESS_UNKNOWN;
-    bool unionEmitted = false;
-    std::wstring activeBaseClass;
-    for (const auto& member : members) {
-        if (member.fromBaseClass && member.baseClassName != activeBaseClass) {
-            if (!activeBaseClass.empty()) {
-                ss << std::wstring(indentLevel * 4, L' ')
-                   << LanguageManager::GetInstance().GetString(
-                          L"comment_expanded_base_members_end",
-                          L"// --- End expanded base class members ---")
-                   << L"\r\n";
-            }
-            activeBaseClass = member.baseClassName;
-            ss << std::wstring(indentLevel * 4, L' ')
-               << LanguageManager::GetInstance().GetString(
-                      L"comment_expanded_from_base",
-                      L"// Expanded from base class: ")
-               << activeBaseClass << L"\r\n";
-        }
-        const bool needsLabel = member.access != PDB_ACCESS_UNKNOWN &&
-            (forceAccessLabels || member.access != defaultAccess);
-        if (needsLabel && member.access != currentAccess) {
-            if (emitAccessLabels) {
-                AppendAccessLabel(ss, member.access, indentLevel);
-            }
-            currentAccess = member.access;
-        }
-        if (!member.isUnionMember && unionEmitted) {
-            ss << std::wstring(indentLevel * 4, L' ') << L"};\r\n";
-            unionEmitted = false;
-        }
-        AppendMemberDeclaration(ss, member, numberMode,
-                                indentLevel + (emitAccessLabels ? 1 : 0),
-                                includeOffset, settings, offsetBase, offsetKnown);
-    }
-    if (unionEmitted) {
-        unionEmitted = false;
-        ss << std::wstring(indentLevel * 4, L' ') << L"};\r\n";
-    }
-    if (!activeBaseClass.empty()) {
-        ss << std::wstring(indentLevel * 4, L' ')
-           << LanguageManager::GetInstance().GetString(
-                  L"comment_expanded_base_members_end",
-                  L"// --- End expanded base class members ---")
-           << L"\r\n";
-    }
-}
-
-void AppendMemberDeclaration(std::wostringstream& ss, const MemberVariableInfo& member,
-                             NumberDisplayMode numberMode, int indentLevel,
-                             bool includeOffset, const ExportSettings& settings,
-                             LONG offsetBase, bool offsetKnown) {
-    auto& lang = LanguageManager::GetInstance();
-    const std::wstring indent(indentLevel * 4, L' ');
-    const bool absoluteOffsetKnown = offsetKnown && member.offset >= 0;
-    const LONG absoluteOffset = absoluteOffsetKnown
-        ? PDBHeaderGenerator::ResolveOffset(member.offset, offsetBase)
-        : -1;
-    const bool hasAbsoluteOffset = absoluteOffset >= 0;
-    if (member.anonymousType && settings.expandAnonymousAggregates) {
-        const ClassInfo& aggregate = *member.anonymousType;
-        const AccessType defaultAccess = aggregate.isStruct || aggregate.isUnion
-            ? PDB_ACCESS_PUBLIC : PDB_ACCESS_PRIVATE;
-        ss << indent << (aggregate.isUnion ? L"union" : L"struct") << L"\r\n";
-        ss << indent << L"{\r\n";
-        AppendMemberCollection(ss, aggregate.members, numberMode, indentLevel + 1,
-                               includeOffset, defaultAccess,
-                               !aggregate.isStruct && !aggregate.isUnion,
-                               settings, true, absoluteOffset, hasAbsoluteOffset);
-        ss << indent << L"};";
-        if (includeOffset && hasAbsoluteOffset) {
-            ss << L" // " << PDBHeaderGenerator::FormatOffset(absoluteOffset, numberMode, member.offsetReconstructed);
-        }
-        ss << L"\r\n";
-        return;
-    }
-
-
-    if (member.anonymousType) {
-        ss << indent << lang.GetString(
-            L"comment_anonymous_aggregate_disabled",
-            L"// Anonymous struct/union member (expansion disabled)");
-        if (includeOffset && !member.isStatic && hasAbsoluteOffset) {
-            ss << L" // " << PDBHeaderGenerator::FormatOffset(absoluteOffset, numberMode, member.offsetReconstructed);
-        }
-        ss << L"\r\n";
-        return;
-    }
-
-    ss << indent;
-    if (member.isStatic) ss << L"static ";
-    ss << PDBHeaderGenerator::RenderDeclaration(member.typeRef, member.name,
-                                                settings.annotateTemplateParameters);
-    if (member.isBitfield && member.bitSize > 0) ss << L" : " << member.bitSize;
-    ss << L";";
-    if (includeOffset && !member.isStatic && hasAbsoluteOffset) {
-        ss << L" // " << PDBHeaderGenerator::FormatOffset(absoluteOffset, numberMode, member.offsetReconstructed);
-    }
-    ss << L"\r\n";
 }
 
 std::wstring BuildBaseList(const ClassInfo& classInfo, const ExportSettings& settings,
@@ -589,8 +476,9 @@ bool PDBHeaderGenerator::GenerateClassHeader(const ClassInfo& classInfo,
     file << lang.GetString(L"comment_auto_generated", L"// Auto-generated header file") << L"\r\n";
     file << lang.GetString(L"comment_generated_by", L"// Generated by PDBViewer") << L"\r\n\r\n";
 
-    const TypeLayoutModel layout = TypeLayoutModel::Build(
+    TypeLayoutModel layout = TypeLayoutModel::Build(
         classInfo, moduleInfo, expandBaseClasses, settings.idaCompatible);
+    layout.templatePlaceholder = settings.templatePlaceholder;
     file << BuildReconstructionBanner(layout);
     file << L"#pragma once\r\n\r\n";
 
@@ -627,10 +515,24 @@ std::wstring PDBHeaderGenerator::BuildReconstructionBanner(const TypeLayoutModel
     }
 
     if (layout.grade == ReconstructionGrade::Partial ||
+        layout.grade == ReconstructionGrade::LayoutOnly ||
         layout.grade == ReconstructionGrade::Unresolved) {
-        ss << lang.GetString(L"comment_template_placeholder_hint",
-                             L"// Template and unresolved parameters are marked with /* template-param */.")
-           << L"\r\n";
+        std::wstring placeholderHint = lang.GetString(
+            L"comment_template_placeholder_hint",
+            L"// Template and unresolved parameters are marked with /* template-param */.");
+        // Keep the localized sentence but substitute the configured placeholder
+        // so a custom spelling is what the banner actually documents. The
+        // historical default is embedded in the catalog string; replace it when
+        // the operator chose something else.
+        const std::wstring defaultPlaceholder = L"/* template-param */";
+        if (layout.templatePlaceholder != defaultPlaceholder) {
+            const size_t pos = placeholderHint.find(defaultPlaceholder);
+            if (pos != std::wstring::npos) {
+                placeholderHint.replace(pos, defaultPlaceholder.size(),
+                                        layout.templatePlaceholder);
+            }
+        }
+        ss << placeholderHint << L"\r\n";
         ss << lang.GetString(L"comment_template_source_level_hint",
                              L"// PDBs contain instantiated types, not source-level template parameters.")
            << L"\r\n";
@@ -753,8 +655,9 @@ bool PDBHeaderGenerator::GenerateEnumsHeader(const ModuleInfo& moduleInfo,
             const std::wstring typeName = settings.flattenNamespaces
                 ? FlattenName(type.name) : EscapeForHeader(type.name);
             if (!exportedNames.insert(typeName).second) continue;
-            const TypeLayoutModel layout = TypeLayoutModel::Build(
+            TypeLayoutModel layout = TypeLayoutModel::Build(
                 type, &moduleInfo, expandBaseClasses, settings.idaCompatible);
+            layout.templatePlaceholder = settings.templatePlaceholder;
             file << BuildReconstructionBanner(layout);
             if (settings.idaCompatible) {
                 file << GeneratePureCStructDeclaration(type, settings, numberMode, &moduleInfo);
@@ -916,18 +819,13 @@ std::wstring PDBHeaderGenerator::GenerateClassDeclaration(
     if (!classInfo.baseClasses.empty()) ss << L" : " << BuildBaseList(classInfo, settings, true);
     ss << L"\r\n{\r\n";
 
-    if (moduleInfo) {
+    {
         const TypeLayoutModel layout = TypeLayoutModel::Build(
             classInfo, moduleInfo, expandBaseClasses, settings.idaCompatible);
-        AppendNestedTypeDeclarations(ss, layout.nestedTypes, settings,
-                                     numberMode, 1);
+        AppendLayoutTypeDeclarations(ss, layout.nestedTypes, settings,
+                                     numberMode, 1, moduleInfo);
         AppendLayoutMembers(ss, layout.members, numberMode, 0, true,
                             PDB_ACCESS_PRIVATE, settings, true, 0);
-    } else {
-        AppendNestedTypeDeclarations(ss, classInfo.nestedTypes, settings,
-                                     numberMode, 1);
-        AppendMemberCollection(ss, classInfo.members, numberMode, 0, true,
-                               PDB_ACCESS_PRIVATE, true, settings);
     }
     ss << L"};\r\n";
     return ss.str();
@@ -942,18 +840,13 @@ std::wstring PDBHeaderGenerator::GenerateStructDeclaration(
     if (!structInfo.baseClasses.empty()) ss << L" : " << BuildBaseList(structInfo, settings, false);
     ss << L"\r\n{\r\n";
 
-    if (moduleInfo) {
+    {
         const TypeLayoutModel layout = TypeLayoutModel::Build(
             structInfo, moduleInfo, expandBaseClasses, settings.idaCompatible);
-        AppendNestedTypeDeclarations(ss, layout.nestedTypes, settings,
-                                     numberMode, 1);
+        AppendLayoutTypeDeclarations(ss, layout.nestedTypes, settings,
+                                     numberMode, 1, moduleInfo);
         AppendLayoutMembers(ss, layout.members, numberMode, 0, true,
                             PDB_ACCESS_PUBLIC, settings, false, 0);
-    } else {
-        AppendNestedTypeDeclarations(ss, structInfo.nestedTypes, settings,
-                                     numberMode, 1);
-        AppendMemberCollection(ss, structInfo.members, numberMode, 0, true,
-                               PDB_ACCESS_PUBLIC, false, settings);
     }
     ss << L"};\r\n";
     return ss.str();
@@ -970,20 +863,15 @@ std::wstring PDBHeaderGenerator::GenerateUnionDeclaration(
     std::wostringstream ss;
     const std::wstring unionName = ProcessDeclarationName(unionInfo.name, settings);
     ss << L"union " << unionName << L"\r\n{\r\n";
-    if (moduleInfo) {
+    {
         // Render from the same structured model the class and struct paths use
         // so nested anonymous aggregates and resolved offsets stay consistent.
         const TypeLayoutModel layout = TypeLayoutModel::Build(
             unionInfo, moduleInfo, false, settings.idaCompatible);
-        AppendNestedTypeDeclarations(ss, layout.nestedTypes, settings,
-                                     numberMode, 1);
+        AppendLayoutTypeDeclarations(ss, layout.nestedTypes, settings,
+                                     numberMode, 1, moduleInfo);
         AppendLayoutMembers(ss, layout.members, numberMode, 0, true,
                             PDB_ACCESS_PUBLIC, settings, false, 0);
-    } else {
-        AppendNestedTypeDeclarations(ss, unionInfo.nestedTypes, settings,
-                                     numberMode, 1);
-        AppendMemberCollection(ss, unionInfo.members, numberMode, 0, true,
-                               PDB_ACCESS_PUBLIC, false, settings);
     }
     ss << L"};\r\n";
     return ss.str();
@@ -1198,8 +1086,9 @@ std::wstring PDBHeaderGenerator::GenerateClassHeaderViewDocument(
 
     // Reconstruction banner. Comments are located from their emitted ranges;
     // record, base, and function names inside them stay model-classified below.
-    const TypeLayoutModel layout = TypeLayoutModel::Build(
+    TypeLayoutModel layout = TypeLayoutModel::Build(
         classInfo, moduleInfo, expandBaseClasses, settings.idaCompatible);
+    layout.templatePlaceholder = settings.templatePlaceholder;
     ss << lang.GetString(L"comment_auto_generated_class",
                          L"// Auto-generated class/struct definition") << L"\r\n";
     const size_t bannerBegin = ss.str().size();
@@ -1340,6 +1229,12 @@ std::wstring PDBHeaderGenerator::GenerateClassHeaderViewDocument(
 std::wstring PDBHeaderGenerator::RenderDeclaration(const TypeRef& type, const std::wstring& name,
                                                    bool annotateUnresolved) {
     return RenderDeclarationImpl(type, name, annotateUnresolved);
+}
+
+std::wstring PDBHeaderGenerator::RenderDeclaration(
+    const TypeRef& type, const std::wstring& name, const ExportSettings& settings) {
+    return RenderDeclarationImpl(type, name, settings.annotateTemplateParameters,
+                                 settings.templatePlaceholder);
 }
 
 bool PDBHeaderGenerator::TryRenderOverrideDeclaration(

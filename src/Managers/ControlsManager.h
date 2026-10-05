@@ -11,6 +11,7 @@ void UpdateSearchClearButton();
 void ApplyApplicationFonts();
 void UpdateControlTooltips();
 void CopyFocusedContent();
+void SearchFocusedContent();
 void CopyHeaderText();
 void UpdateStatusBar(const std::wstring& text);
 void ShowRichEditContextMenu(HWND hWnd, int x, int y);

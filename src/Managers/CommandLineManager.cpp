@@ -99,6 +99,10 @@ bool CommandLineManager::ParseCommandLine(LPWSTR lpCmdLine) {
             std::wstring value;
             if (takeValue(value)) m_options.templatePath = ExtractFilePath(value);
         }
+        else if (lowerArg == L"--template-placeholder") {
+            std::wstring value;
+            if (takeValue(value)) m_options.templatePlaceholder = value;
+        }
         else if (lowerArg == L"--overrides") {
             std::wstring value;
             if (takeValue(value)) m_options.overrideProfilePath = ExtractFilePath(value);
@@ -144,13 +148,14 @@ std::wstring CommandLineManager::GetHelpText() const {
     help += L"  -q, --quiet        Quiet mode (no UI, for batch processing)\n";
     help += L"      --cache <path> Use a specific parser cache file\n";
     help += L"      --no-cache     Disable parser cache for this run\n";
-    help += L"      --cache-status Print whether the run loaded from cache\n";
+    help += L"      --cache-status Print whether the run loaded from cache and its PDB identity key\n";
     help += L"      --lazy-types   Enumerate types only; skip member layout reconstruction\n";
     help += L"      --diff <pdb>   Compare another PDB and report ABI changes\n";
     help += L"      --diff-output <path> Write ABI diff JSON to a file\n";
     help += L"  -d, --download     Auto-download PDB for DLL/EXE files\n";
-    help += L"  -e, --export <format> Export format: csv, classes-csv, xml, json, enums, idl, rust, csharp, header, allheaders, template\n";
+    help += L"  -e, --export <format> Export format: csv, classes-csv, xml, json, schema, enums, idl, rust, csharp, header, allheaders, template\n";
     help += L"      --template <path>  Template file for -e template\n";
+    help += L"      --template-placeholder <text> Placeholder for unresolved/template positions\n";
     help += L"      --overrides <path> Type override profile (Original=Renamed per line)\n";
     help += L"      --rename <old=new>  Rename a recovered type (repeatable)\n";
     help += L"      --declaration <old=text> Override a reconstructed declaration (repeatable)\n";
@@ -382,6 +387,12 @@ int CommandLineManager::RunCommandLine() const {
     }
 
     ConfigManager::GetInstance().Load();
+    if (!m_options.templatePlaceholder.empty()) {
+        ExportSettings cliSettings =
+            ConfigManager::GetInstance().GetExportSettings();
+        cliSettings.templatePlaceholder = m_options.templatePlaceholder;
+        ConfigManager::GetInstance().SetExportSettings(cliSettings);
+    }
     const bool configCacheEnabled = ConfigManager::GetInstance().GetParseCacheEnabled();
     const std::wstring configuredLanguage = ConfigManager::GetInstance().GetLanguage();
     if (!LanguageManager::GetInstance().LoadLanguageByCode(configuredLanguage)) {
@@ -433,35 +444,52 @@ int CommandLineManager::RunCommandLine() const {
 
     int lastReportedProgress = -1;
     std::vector<std::wstring> stageTimings;
-    if (m_options.lazyTypeInventory && !m_options.listClasses && m_options.exportFormat.empty()) {
-        WriteCommandLineLine(errorOutput, L"--lazy-types currently requires --list; targeted exports always materialize full records.");
-        if (SUCCEEDED(comResult)) CoUninitialize();
-        return 2;
+    PdbLoadResult loadResult;
+    if (!m_options.typeFilters.empty() && !m_options.lazyTypeInventory) {
+        loadResult = LoadSelectedPdbTypes(
+            pdbPath,
+            m_options.cachePath,
+            m_options.useCache && configCacheEnabled,
+            true,
+            m_options.typeFilters,
+            [&](int percent, const std::wstring& status) {
+                if (m_options.quietMode) return;
+                if (percent < 100 && percent - lastReportedProgress < 5) return;
+                lastReportedProgress = percent;
+                WriteCommandLineLine(errorOutput, L"Progress " + std::to_wstring(percent) + L"%: " + status);
+            },
+            nullptr,
+            ConfigManager::GetInstance().GetExportSettings().reconstructNestedTypes,
+            m_options.includeBaseTypes);
+    } else {
+        loadResult = PdbLoadService::Load(
+            pdbPath,
+            m_options.cachePath,
+            m_options.useCache && configCacheEnabled,
+            m_options.useCache && configCacheEnabled,
+            [&](int percent, const std::wstring& status) {
+                if (m_options.quietMode) return;
+                if (percent < 100 && percent - lastReportedProgress < 5) return;
+                lastReportedProgress = percent;
+                WriteCommandLineLine(errorOutput, L"Progress " + std::to_wstring(percent) + L"%: " + status);
+            },
+            nullptr,
+            ConfigManager::GetInstance().GetExportSettings().reconstructNestedTypes,
+            m_options.lazyTypeInventory && m_options.listClasses);
     }
-    PdbLoadResult loadResult = PdbLoadService::Load(
-        pdbPath,
-        m_options.cachePath,
-        m_options.useCache && configCacheEnabled,
-        m_options.useCache && configCacheEnabled,
-        [&](int percent, const std::wstring& status) {
-            if (m_options.quietMode) return;
-            if (percent < 100 && percent - lastReportedProgress < 5) return;
-            lastReportedProgress = percent;
-            WriteCommandLineLine(errorOutput, L"Progress " + std::to_wstring(percent) + L"%: " + status);
-        },
-        nullptr,
-        ConfigManager::GetInstance().GetExportSettings().reconstructNestedTypes,
-        m_options.lazyTypeInventory && m_options.listClasses);
     if (!loadResult.success) {
         WriteCommandLineLine(errorOutput, L"Failed to open PDB: " + loadResult.errorMessage);
         return 3;
     }
     ModuleInfo module = std::move(loadResult.module);
     module.pdbFileName = pdbPath;
-    FilterCommandLineTypes(module, m_options.typeFilters, m_options.includeBaseTypes);
+    if (m_options.typeFilters.empty() || m_options.lazyTypeInventory) {
+        FilterCommandLineTypes(module, m_options.typeFilters, m_options.includeBaseTypes);
+    }
     if (m_options.showCacheStatus) {
         WriteCommandLineLine(output, loadResult.fromCache
             ? L"Cache: hit" : L"Cache: miss");
+        WriteCommandLineLine(output, L"Cache key: " + loadResult.pdbIdentity);
     }
 
 
@@ -565,6 +593,10 @@ int CommandLineManager::RunCommandLine() const {
     } else if (m_options.exportFormat == L"json") {
         outputPath = ResolveCommandLineFile(outputPath, L"layout.json");
         success = PDBExporter::ExportToJson(module, outputPath, expandBaseClasses);
+    } else if (m_options.exportFormat == L"schema" ||
+               m_options.exportFormat == L"json-schema") {
+        outputPath = ResolveCommandLineFile(outputPath, L"layout.schema.json");
+        success = PDBExporter::ExportSymbolJsonSchema(outputPath);
     } else if (m_options.exportFormat == L"enums") {
         outputPath = ResolveCommandLineFile(outputPath, L"enums.h");
         success = PDBHeaderGenerator::GenerateExplicitEnumsHeader(module, outputPath, settings,

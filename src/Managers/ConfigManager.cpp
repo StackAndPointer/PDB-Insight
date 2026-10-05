@@ -66,6 +66,8 @@ bool ConfigManager::Load() {
                 m_exportSettings.includeEnumsInEnumsH = (value == L"1");
             } else if (key == L"exportReconstructNestedTypes") {
                 m_exportSettings.reconstructNestedTypes = (value == L"1");
+            } else if (key == L"exportTemplatePlaceholder") {
+                if (!value.empty()) m_exportSettings.templatePlaceholder = value;
             } else if (key == L"useMirrorSource") {
                 m_useMirrorSource = (value == L"1");
             } else if (key == L"mirrorSourceUrl") {
@@ -105,6 +107,7 @@ bool ConfigManager::Save() {
     file << L"exportIDACompatible=" << (m_exportSettings.idaCompatible ? L"1" : L"0") << L"\n";
     file << L"exportIncludeEnumsInEnumsH=" << (m_exportSettings.includeEnumsInEnumsH ? L"1" : L"0") << L"\n";
     file << L"exportReconstructNestedTypes=" << (m_exportSettings.reconstructNestedTypes ? L"1" : L"0") << L"\n";
+    file << L"exportTemplatePlaceholder=" << m_exportSettings.templatePlaceholder << L"\n";
     file << L"useMirrorSource=" << (m_useMirrorSource ? L"1" : L"0") << L"\n";
     file << L"mirrorSourceUrl=" << m_mirrorSourceUrl << L"\n";
     file << L"uiFontName=" << m_uiFontName << L"\n";

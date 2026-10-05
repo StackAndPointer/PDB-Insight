@@ -300,10 +300,30 @@ HeaderRenderPlan BuildHeaderRenderPlanFromModel(
     return plan;
 }
 
+size_t MapRichEditModelOffset(const std::wstring& modelText,
+                              size_t modelOffset) {
+    const size_t target = (std::min)(modelOffset, modelText.size());
+    size_t controlOffset = 0;
+    size_t modelPos = 0;
+    while (modelPos < target) {
+        if (modelText[modelPos] == L'\r' &&
+            modelPos + 1 < modelText.size() &&
+            modelText[modelPos + 1] == L'\n') {
+            modelPos += 2;
+            continue;
+        }
+        ++modelPos;
+        ++controlOffset;
+    }
+    return controlOffset;
+}
+
 bool ApplyHeaderRenderPlan(HWND hRichEdit, const HeaderRenderPlan& plan) {
     if (!hRichEdit || plan.text.empty()) return false;
     const std::wstring actualText = ReadRichEditText(hRichEdit);
-    if (actualText != plan.text) return false;
+    if (actualText.empty()) return false;
+    const size_t controlLength = (std::min)(
+        actualText.size(), MapRichEditModelOffset(plan.text, plan.text.size()));
 
     ApplyRichEditCodeFont(hRichEdit);
 
@@ -320,6 +340,11 @@ bool ApplyHeaderRenderPlan(HWND hRichEdit, const HeaderRenderPlan& plan) {
 
     for (const auto& span : plan.spans) {
         if (span.begin >= span.end || span.end > plan.text.size()) continue;
+        const size_t start = (std::min)(
+            MapRichEditModelOffset(plan.text, span.begin), controlLength);
+        const size_t end = (std::min)(
+            MapRichEditModelOffset(plan.text, span.end), controlLength);
+        if (start >= end) continue;
         COLORREF color = plan.defaultColor;
         switch (span.kind) {
         case SyntaxKind::Keyword: color = RGB(0, 0, 255); break;
@@ -330,11 +355,11 @@ bool ApplyHeaderRenderPlan(HWND hRichEdit, const HeaderRenderPlan& plan) {
         case SyntaxKind::Literal: color = RGB(163, 21, 21); break;
         default: break;
         }
-        SetRichEditRangeColor(hRichEdit, static_cast<LONG>(span.begin),
-                              static_cast<LONG>(span.end), color);
+        SetRichEditRangeColor(hRichEdit, static_cast<LONG>(start),
+                              static_cast<LONG>(end), color);
     }
 
-    const LONG textLength = static_cast<LONG>(plan.text.size());
+    const LONG textLength = static_cast<LONG>(controlLength);
     // Do not overwrite an active selection. Applying colors moves the internal
     // selection as a side effect; restoring blindly would cancel a drag-select
     // that the user just performed.

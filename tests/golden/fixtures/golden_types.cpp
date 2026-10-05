@@ -102,6 +102,24 @@ struct GoldenNestedAnonymous
     int trailing;
 };
 
+// Nested anonymous aggregates inside an anonymous struct. The union members
+// share offset 0 of the inner aggregate, while the struct still advances its
+// own tail. A parser that groups by repeated offsets alone can mistake this for
+// one outer union group.
+struct GoldenAnonymousStructWithUnion
+{
+    struct
+    {
+        union
+        {
+            int asInt;
+            float asFloat;
+        };
+        int tail;
+    };
+    int trailing;
+};
+
 // A named nested UDT nested two levels deep must keep each level's body
 // indentation and must not push the enclosing member list one level deeper
 // after the nested block closes.
@@ -137,6 +155,16 @@ struct GoldenNested
     Inner *pointer;
 };
 
+// Complex declarators used by the cross-language exports. Rust and C# cannot
+// consume C++ declaration text directly, so these fields must be mapped from
+// the structured TypeRef.
+struct GoldenComplexDeclarations
+{
+    int values[4];
+    const unsigned char *bytes;
+    void (*callback)(int, float *);
+};
+
 template <typename T>
 struct GoldenTemplate
 {
@@ -147,7 +175,11 @@ struct GoldenTemplate
 // Instantiates a template while also holding a member whose type identity is
 // only reachable through a pointer. DIA keeps the pointer spelling readable but
 // the target UDT is external, so the header must stay partial (readable
-// instantiation) rather than silently becoming exact.
+// instantiation) rather than silently becoming exact. The intentionally
+// incomplete forward declaration exercises the cache round-trip gate: after a
+// parse-cache load, the unresolved target identity must still be preserved.
+struct GoldenOpaqueExternal;
+
 struct GoldenTemplateWithExternal
 {
     GoldenTemplate<int> concrete;
@@ -220,8 +252,10 @@ extern "C" __declspec(dllexport) int GoldenFixtureAnchor(GoldenDerived *d,
                                                          GoldenSharedTail *ril,
                                                          GoldenNestedAnonymous *na,
                                                          GoldenNestedWithAnonymous *nwa,
+                                                         GoldenAnonymousStructWithUnion *asu,
                                                          GoldenBitfield *b,
                                                          GoldenNested *n,
+                                                         GoldenComplexDeclarations *cd,
                                                          GoldenWithVTable *v,
                                                          GoldenUsesTemplate *t,
                                                          GoldenTemplateWithExternal *te,
@@ -235,7 +269,9 @@ extern "C" __declspec(dllexport) int GoldenFixtureAnchor(GoldenDerived *d,
     return d->derived + a->asInt + ft->leading + ft->second +
            lfu->leading + lfu->second + lfu->asInt +
            ril->mKind + ril->mDepth + (ril->mSource ? 1 : 0) +
-           na->trailing + nwa->value.payload.asInt + static_cast<int>(b->low) + n->inner.value +
+           na->trailing + nwa->value.payload.asInt + asu->trailing + asu->asInt +
+           static_cast<int>(b->low) + n->inner.value +
+           cd->values[0] + (cd->bytes != nullptr ? 1 : 0) +
            v->payload + static_cast<int>(t->concrete.value) +
            static_cast<int>(te->concrete.value) + ti->value +
            ie->payload +

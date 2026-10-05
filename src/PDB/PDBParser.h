@@ -86,11 +86,12 @@ private:
     void ParseClassDetails(IDiaSymbol* pClass, ClassInfo& classInfo);
     void ParseNestedTypes(IDiaSymbol* pClass, ClassInfo& classInfo, int depth = 0);
     void ParseMemberVariables(IDiaSymbol* owner, std::vector<MemberVariableInfo>& members,
-                              int depth = 0, bool ownerIsUnion = false);
+                              int depth = 0, bool ownerIsUnion = false,
+                              unsigned int anonymousGroup = 0);
     void ReconstructMemberOffsetsIfNeeded(std::vector<MemberVariableInfo>& members,
                                           bool ownerIsUnion);
     static void DetectFlattenedAnonymousUnionMembers(
-        std::vector<MemberVariableInfo>& members);
+        std::vector<MemberVariableInfo>& members, bool ownerIsUnion);
     void ParseFunctionDetails(IDiaSymbol* pFunction, FunctionInfo& funcInfo);
     void ParseParameters(IDiaSymbol* pFunction, std::vector<ParameterInfo>& params);
     TypeRef BuildTypeRef(IDiaSymbol* pType, int depth = 0);
