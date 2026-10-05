@@ -48,6 +48,9 @@ public:
     std::wstring GetCodeFontName() const { return m_codeFontName; }
     void SetCodeFontName(const std::wstring& name) { m_codeFontName = name; }
 
+    std::wstring GetOverrideProfilePath() const { return m_overrideProfilePath; }
+    void SetOverrideProfilePath(const std::wstring& path) { m_overrideProfilePath = path; }
+
     bool GetParseCacheEnabled() const { return m_parseCacheEnabled; }
     void SetParseCacheEnabled(bool enabled) { m_parseCacheEnabled = enabled; }
 
@@ -71,6 +74,7 @@ private:
     std::wstring m_uiFontName;
     std::wstring m_codeFontName;
     bool m_parseCacheEnabled;
+    std::wstring m_overrideProfilePath;
     ExportSettings m_exportSettings;
     std::vector<std::wstring> m_searchHistory;
     static const size_t MAX_SEARCH_HISTORY = 20;

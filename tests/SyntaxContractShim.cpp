@@ -4,6 +4,7 @@
 #include "PDBParser.h"
 #include <fstream>
 #include <map>
+#include <string>
 
 ModuleInfo g_moduleInfo;
 bool g_pdbLoaded = false;
@@ -18,6 +19,48 @@ HFONT FontManager::GetCodeFont() { return nullptr; }
 int FontManager::GetDPI() { return 96; }
 
 namespace {
+std::string ReadUtf8File(const char* path) {
+    std::ifstream file(path, std::ios::binary);
+    if (!file.is_open()) return std::string();
+    return std::string((std::istreambuf_iterator<char>(file)),
+                       std::istreambuf_iterator<char>());
+}
+
+std::wstring Utf8ToWide(const std::string& text) {
+    if (text.empty()) return std::wstring();
+    const int length = MultiByteToWideChar(CP_UTF8, 0, text.data(),
+                                           static_cast<int>(text.size()),
+                                           nullptr, 0);
+    if (length <= 0) return std::wstring();
+    std::wstring result(static_cast<size_t>(length), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, text.data(),
+                        static_cast<int>(text.size()), result.data(), length);
+    return result;
+}
+
+std::wstring DecodeJsonString(const std::wstring& value) {
+    std::wstring decoded;
+    decoded.reserve(value.size());
+    for (size_t i = 0; i < value.size(); ++i) {
+        if (value[i] != L'\\' || i + 1 >= value.size()) {
+            decoded.push_back(value[i]);
+            continue;
+        }
+        switch (value[++i]) {
+        case L'n': decoded.push_back(L'\n'); break;
+        case L'r': decoded.push_back(L'\r'); break;
+        case L't': decoded.push_back(L'\t'); break;
+        case L'"': decoded.push_back(L'"'); break;
+        case L'\\': decoded.push_back(L'\\'); break;
+        case L'/': decoded.push_back(L'/'); break;
+        case L'b': decoded.push_back(L'\b'); break;
+        case L'f': decoded.push_back(L'\f'); break;
+        default: decoded.push_back(value[i]); break;
+        }
+    }
+    return decoded;
+}
+
 // Loads the real i18n catalog so the generator's localized comments render the
 // same text the application shows. The syntax contract then fails if a key the
 // generator relies on is missing or renamed, which a fallback-only stub would
@@ -25,10 +68,8 @@ namespace {
 std::map<std::wstring, std::wstring>& Catalog() {
     static std::map<std::wstring, std::wstring> catalog = [] {
         std::map<std::wstring, std::wstring> strings;
-        std::wifstream file("i18n/en-US.json");
-        if (!file.is_open()) return strings;
-        std::wstring content((std::istreambuf_iterator<wchar_t>(file)),
-                             std::istreambuf_iterator<wchar_t>());
+        const std::wstring content = Utf8ToWide(ReadUtf8File("i18n/en-US.json"));
+        if (content.empty()) return strings;
         size_t pos = 0;
         while (pos < content.size()) {
             pos = content.find(L'"', pos);
@@ -44,7 +85,8 @@ std::map<std::wstring, std::wstring>& Catalog() {
             const size_t valueStart = pos + 1;
             pos = content.find(L'"', valueStart);
             if (pos == std::wstring::npos) break;
-            strings[key] = content.substr(valueStart, pos - valueStart);
+            strings[key] =
+                DecodeJsonString(content.substr(valueStart, pos - valueStart));
             ++pos;
         }
         return strings;

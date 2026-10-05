@@ -106,11 +106,13 @@ bool IsBuiltInType(const std::wstring& name) {
 
 void AddIssue(std::vector<TypeLayoutIssue>& issues,
               const wchar_t* code, const std::wstring& detail,
-              bool blocksCompile = false) {
+              bool blocksCompile = false,
+              bool requiresExternalDeclaration = false) {
     for (const auto& issue : issues) {
         if (issue.code == code && issue.detail == detail) return;
     }
-    issues.push_back({code, detail, blocksCompile});
+    issues.push_back({code, detail, blocksCompile,
+                       requiresExternalDeclaration});
 }
 
 void InspectTypeRef(const TypeRef& type, const ModuleInfo* module,
@@ -134,13 +136,26 @@ void InspectTypeRef(const TypeRef& type, const ModuleInfo* module,
             // or an external UDT. Every unresolved named type lowers trust in
             // the declaration, so surface it explicitly instead of emitting a
             // header that merely looks complete.
-            AddIssue(issues, L"external_type", type.name, true);
+            AddIssue(issues, L"external_type", type.name, true, true);
         }
         break;
     case TypeRefKind::Pointer:
     case TypeRefKind::Reference:
     case TypeRefKind::Array:
-        if (type.child) InspectTypeRef(*type.child, module, issues);
+        if (type.child) {
+            InspectTypeRef(*type.child, module, issues);
+        }
+        // A forward-declared pointer target is still a real compile-time
+        // dependency. DIA can render the spelling even when the target UDT is
+        // not materialized in this module, so treat a named target that the
+        // module does not define as requiring a declaration.
+        if (type.child && type.child->kind == TypeRefKind::Named &&
+            !type.child->name.empty() && !type.child->isUnresolved &&
+            !IsBuiltInType(type.child->name) &&
+            !ContainsTemplateSyntax(type.child->name) &&
+            !FindClass(type.child->name, module)) {
+            AddIssue(issues, L"external_type", type.child->name, true, true);
+        }
         break;
     case TypeRefKind::Function:
         if (type.child) InspectTypeRef(*type.child, module, issues);
@@ -292,7 +307,8 @@ TypeLayoutModel TypeLayoutModel::Build(const ClassInfo& type,
         if (!flattenForC && !fromBase) {
             for (const auto& base : current.baseClasses) {
                 if (!FindClass(base.name, module)) {
-                    AddIssue(model.issues, L"external_base", base.name, true);
+                    AddIssue(model.issues, L"external_base", base.name, true,
+                             true);
                 }
             }
         }
@@ -305,7 +321,8 @@ TypeLayoutModel TypeLayoutModel::Build(const ClassInfo& type,
                 }
                 const ClassInfo* baseType = FindClass(base.name, module);
                 if (!baseType) {
-                    AddIssue(model.issues, L"external_base", base.name, true);
+                    AddIssue(model.issues, L"external_base", base.name, true,
+                             true);
                     continue;
                 }
                 const LONG baseOrigin = offsetKnown
@@ -327,7 +344,8 @@ TypeLayoutModel TypeLayoutModel::Build(const ClassInfo& type,
                 }
                 const ClassInfo* baseType = FindClass(base.name, module);
                 if (!baseType) {
-                    AddIssue(model.issues, L"external_base", base.name, true);
+                    AddIssue(model.issues, L"external_base", base.name, true,
+                             true);
                     continue;
                 }
                 const LONG baseOrigin = offsetKnown
@@ -377,6 +395,17 @@ TypeLayoutModel TypeLayoutModel::Build(const ClassInfo& type,
             }
             if (member.isAnonymous) {
                 AddIssue(model.issues, L"anonymous_type", member.name, true);
+            }
+            if (!member.isStatic &&
+                member.typeRef.kind == TypeRefKind::Pointer) {
+                const std::wstring pointerTarget = PDBHeaderGenerator::RenderDeclaration(
+                    member.typeRef.child ? *member.typeRef.child : member.typeRef, L"", true);
+                if (!pointerTarget.empty() && !IsBuiltInType(pointerTarget) &&
+                    !FindClass(pointerTarget, module) &&
+                    !ContainsTemplateSyntax(pointerTarget)) {
+                    AddIssue(model.issues, L"external_type", pointerTarget, true,
+                             true);
+                }
             }
             InspectTypeRef(member.typeRef, module, model.issues);
         }

@@ -1,5 +1,10 @@
 #include "ExportManager.h"
+#include "AbiDiffer.h"
+#include "PDBCache.h"
+#include "PdbLoadService.h"
+#include "TemplateExporter.h"
 #include "TreeNodeHelper.h"
+
 
 namespace {
 bool EnsureLoaded(HWND owner) {
@@ -88,6 +93,90 @@ void ExportToXML(HWND owner) {
     ShowResult(owner, PDBExporter::ExportToXML(g_moduleInfo, path, g_expandBaseClasses));
 }
 
+void ExportToJson(HWND owner) {
+    if (!EnsureLoaded(owner)) return;
+    std::wstring path;
+    std::wstring filter = MakeFilter(LANG_STR(L"filter_json") + L" (*.json)", L"*.json");
+    if (!PromptSaveFile(owner, filter, L"export.json", L"json", path)) return;
+    ShowResult(owner, PDBExporter::ExportToJson(g_moduleInfo, path, g_expandBaseClasses));
+}
+
+void ExportToIdl(HWND owner) {
+    if (!EnsureLoaded(owner)) return;
+    std::wstring path;
+    std::wstring filter = MakeFilter(LANG_STR(L"filter_idl") + L" (*.idl)", L"*.idl");
+    if (!PromptSaveFile(owner, filter, L"export.idl", L"idl", path)) return;
+    ShowResult(owner, PDBExporter::ExportToIdl(g_moduleInfo, path, g_expandBaseClasses));
+}
+
+void ExportToRust(HWND owner) {
+    if (!EnsureLoaded(owner)) return;
+    std::wstring path;
+    std::wstring filter = MakeFilter(LANG_STR(L"filter_rust") + L" (*.rs)", L"*.rs");
+    if (!PromptSaveFile(owner, filter, L"layout.rs", L"rs", path)) return;
+    ShowResult(owner, PDBExporter::ExportToRust(g_moduleInfo, path, g_expandBaseClasses));
+}
+
+void ExportToCSharp(HWND owner) {
+    if (!EnsureLoaded(owner)) return;
+    std::wstring path;
+    std::wstring filter = MakeFilter(LANG_STR(L"filter_csharp") + L" (*.cs)", L"*.cs");
+    if (!PromptSaveFile(owner, filter, L"layout.cs", L"cs", path)) return;
+    ShowResult(owner, PDBExporter::ExportToCSharp(g_moduleInfo, path, g_expandBaseClasses));
+}
+
+void ExportTemplate(HWND owner) {
+    if (!EnsureLoaded(owner)) return;
+    std::wstring path;
+    std::wstring filter = MakeFilter(LANG_STR(L"filter_text") + L" (*.txt)", L"*.txt");
+    if (!PromptSaveFile(owner, filter, L"template-export.txt", L"txt", path)) return;
+
+    std::wstring templatePath;
+    std::wstring templateFilter = MakeFilter(LANG_STR(L"filter_template") + L" (*.tpl)", L"*.tpl");
+    OPENFILENAMEW dialog{};
+    std::vector<WCHAR> file(MAX_PATH);
+    dialog.lStructSize = sizeof(dialog);
+    dialog.hwndOwner = owner;
+    dialog.lpstrFilter = templateFilter.c_str();
+    dialog.lpstrFile = file.data();
+    dialog.nMaxFile = static_cast<DWORD>(file.size());
+    dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
+    dialog.lpstrDefExt = L"tpl";
+    if (!GetOpenFileNameW(&dialog)) return;
+    templatePath = file.data();
+    ShowResult(owner, TemplateExporter::ExportFile(g_moduleInfo, templatePath,
+        path, g_expandBaseClasses));
+}
+void ExportAbiDiff(HWND owner) {
+    if (!EnsureLoaded(owner)) return;
+    std::wstring baselinePath;
+    std::wstring filter = MakeFilter(LANG_STR(L"filter_pdb") + L" (*.pdb)", L"*.pdb");
+    OPENFILENAMEW dialog{};
+    std::vector<WCHAR> file(MAX_PATH);
+    dialog.lStructSize = sizeof(dialog);
+    dialog.hwndOwner = owner;
+    dialog.lpstrFilter = filter.c_str();
+    dialog.lpstrFile = file.data();
+    dialog.nMaxFile = static_cast<DWORD>(file.size());
+    dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
+    dialog.lpstrDefExt = L"pdb";
+    if (!GetOpenFileNameW(&dialog)) return;
+    baselinePath = file.data();
+
+    const std::wstring cachePath = PDBCache::GetDefaultCachePath(baselinePath);
+    PdbLoadResult baseline = PdbLoadService::Load(
+        baselinePath, cachePath, true, false, nullptr, nullptr, true, false);
+    if (!baseline.success) {
+        MessageBoxW(owner, LANG_STR(L"msg_open_pdb_first").c_str(), LANG_STR(L"msg_error").c_str(),
+            MB_OK | MB_ICONERROR);
+        return;
+    }
+    AbiDiffResult diff = AbiDiffer::Compare(baseline.module, g_moduleInfo);
+    std::wstring outputPath = baselinePath + L".abi-diff.json";
+    std::wstring outputFilter = MakeFilter(LANG_STR(L"filter_json") + L" (*.json)", L"*.json");
+    if (!PromptSaveFile(owner, outputFilter, L"abi-diff.json", L"json", outputPath)) return;
+    ShowResult(owner, AbiDiffer::WriteJson(diff, outputPath));
+}
 void ExportFunctionsToCSV(HWND owner) {
     if (!EnsureLoaded(owner)) return;
     std::wstring path;

@@ -12,6 +12,8 @@
 #include "SettingsManager.h"
 #include "CommandLineManager.h"
 #include "LoadingManager.h"
+#include "TypeOverrideStore.h"
+#include "TypeRecoveryManager.h"
 
 #pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "shell32.lib")
@@ -52,6 +54,8 @@ BOOL InitInstance(HINSTANCE hInstance, int nCmdShow, LPWSTR lpCmdLine) {
     g_numberMode = ConfigManager::GetInstance().GetNumberMode();
     g_expandBaseClasses = ConfigManager::GetInstance().GetExpandBaseClasses();
     g_currentLanguage = ConfigManager::GetInstance().GetLanguage();
+    const std::wstring overrideProfile = ConfigManager::GetInstance().GetOverrideProfilePath();
+    if (!overrideProfile.empty()) TypeOverrideStore::GetInstance().Load(overrideProfile);
     DPIManager::Initialize();
     FontManager::Initialize();
     FontManager::ApplyFontSettings(ConfigManager::GetInstance().GetUiFontName(),
@@ -116,6 +120,12 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam) 
             return 0;
         case ID_MENU_EXPORT_CSV: ExportToCSV(hWnd); return 0;
         case ID_MENU_EXPORT_XML: ExportToXML(hWnd); return 0;
+        case ID_MENU_EXPORT_JSON: ExportToJson(hWnd); return 0;
+        case ID_MENU_EXPORT_ABI_DIFF: ExportAbiDiff(hWnd); return 0;
+        case ID_MENU_EXPORT_IDL: ExportToIdl(hWnd); return 0;
+        case ID_MENU_EXPORT_RUST: ExportToRust(hWnd); return 0;
+        case ID_MENU_EXPORT_CSHARP: ExportToCSharp(hWnd); return 0;
+        case ID_MENU_EXPORT_TEMPLATE: ExportTemplate(hWnd); return 0;
         case ID_MENU_EXPORT_FUNCTIONS_CSV: ExportFunctionsToCSV(hWnd); return 0;
         case ID_MENU_EXPORT_CLASSES_CSV: ExportClassesToCSV(hWnd); return 0;
         case ID_MENU_EXPORT_HEADER: ExportHeader(hWnd); return 0;
@@ -137,6 +147,9 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam) 
             return 0;
         case ID_EDIT_COPY:
             CopyFocusedContent();
+            return 0;
+        case ID_BUTTON_RECOVER_TYPE:
+            RecoverCurrentType(hWnd);
             return 0;
         case ID_BUTTON_COPY_HEADER:
             CopyHeaderText();

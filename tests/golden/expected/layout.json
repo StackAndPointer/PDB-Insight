@@ -87,6 +87,89 @@
       ]
     },
     {
+      "name": "GoldenLeadingThenFlattenedUnion",
+      "kind": "struct",
+      "size": 12,
+      "members": [
+        {
+          "name": "leading",
+          "type": "int",
+          "offset": 0
+        },
+        {
+          "name": "second",
+          "type": "int",
+          "offset": 4
+        },
+        {
+          "name": "asInt",
+          "type": "int",
+          "offset": 8,
+          "isUnionMember": true,
+          "unionGroup": 1
+        },
+        {
+          "name": "asFloat",
+          "type": "float",
+          "offset": 8,
+          "isUnionMember": true,
+          "unionGroup": 1
+        }
+      ]
+    },
+    {
+      "name": "GoldenSharedTail",
+      "kind": "struct",
+      "size": 16,
+      "members": [
+        {
+          "name": "mKind",
+          "type": "int",
+          "offset": 0
+        },
+        {
+          "name": "mDepth",
+          "type": "int",
+          "offset": 4
+        },
+        {
+          "name": "mGameObject",
+          "type": "void *",
+          "offset": 8,
+          "isUnionMember": true,
+          "unionGroup": 1
+        },
+        {
+          "name": "mSource",
+          "type": "void *",
+          "offset": 8,
+          "isUnionMember": true,
+          "unionGroup": 1
+        },
+        {
+          "name": "mTarget",
+          "type": "void *",
+          "offset": 8,
+          "isUnionMember": true,
+          "unionGroup": 1
+        },
+        {
+          "name": "mValue",
+          "type": "void *",
+          "offset": 8,
+          "isUnionMember": true,
+          "unionGroup": 1
+        },
+        {
+          "name": "mIndex",
+          "type": "int",
+          "offset": 8,
+          "isUnionMember": true,
+          "unionGroup": 1
+        }
+      ]
+    },
+    {
       "name": "GoldenNestedAnonymous",
       "kind": "struct",
       "size": 12,
@@ -164,6 +247,10 @@
       "kind": "struct",
       "size": 16,
       "grade": "partial",
+      "compileability": {
+        "blocksCompile": false,
+        "requiresExternalDeclarations": false
+      },
       "members": [
         { "name": "value", "type": "int", "offset": 0 },
         { "name": "pointer", "type": "int *", "offset": 8 }
@@ -184,9 +271,29 @@
       "kind": "struct",
       "size": 24,
       "grade": "partial",
+      "compileability": {
+        "blocksCompile": false,
+        "requiresExternalDeclarations": false
+      },
       "members": [
         { "name": "concrete", "type": "GoldenTemplate<int>", "offset": 0 },
         { "name": "pointer", "type": "GoldenTemplate<float> *", "offset": 16 }
+      ]
+    },
+    {
+      "name": "GoldenInheritsExternal",
+      "kind": "struct",
+      "size": 8,
+      "grade": "unresolved",
+      "compileability": {
+        "blocksCompile": true,
+        "requiresExternalDeclarations": true
+      },
+      "bases": [
+        { "name": "GoldenExternalBase", "offset": 0, "access": "public" }
+      ],
+      "members": [
+        { "name": "payload", "type": "int", "offset": 4 }
       ]
     },
     {

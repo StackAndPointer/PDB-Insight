@@ -16,7 +16,11 @@ Every generated header starts with the grade and a list of known issues. JSON
 exports expose the same information in each type's `grade` and `issues` fields,
 plus structured `compileability` flags (`blocksCompile` and
 `requiresExternalDeclarations`) so automation can distinguish a readable layout
-from a declaration that should compile with local dependencies. The golden test
+from a declaration that should compile with local dependencies.
+`requiresExternalDeclarations` is true specifically when an external type or
+base spelling blocks compilation but could be unblocked by supplying a
+declaration; unresolved type identity leaves it false even when `blocksCompile`
+is true. The golden test
 suite renders the fixture PDB and asserts grades, sizes, member offsets, base
 offsets, bitfield positions, vtable slots, and structured compileability against
 `tests/golden/expected/layout.json`. Graded headers that claim they are not
@@ -55,6 +59,24 @@ syntax highlighting preserve these where they affect the declaration.
 PDB Insight is designed for Microsoft DIA Symbol PDBs, especially PDBs produced
 by Visual C++ toolchains. Other producers may expose less type information.
 
+## Type-Recovery Overrides
+
+The shared export pipeline resolves type spellings through a user override
+profile before rendering. Pass `--rename old=new` (repeatable) for ad-hoc
+corrections, or `--overrides <path>` for a profile with one `Original=Renamed`
+entry per line. Overrides apply to declaration names, member type spellings,
+and base-class lists, so corrected names show up consistently in headers,
+JSON, CSV, XML, IDL, Rust, C#, and template output.
+
+Override profiles only replace spellings; they do not fabricate layout data.
+When a type's structure is unknown, the reconstruction grade and issue list
+still report that gap.
+
+The type-recovery dialog can also persist a full replacement declaration.
+`--declaration Original=text` applies the same field from the command line.
+When a replacement declaration is present it is emitted by the shared header
+pipeline instead of the reconstructed body, so the recovered text is what GUI
+and CLI exports actually consume.
 The parser does not promise:
 
 - original template parameter names
@@ -128,6 +150,30 @@ compilable. Pass `--no-base-types` to keep only the selected records.
 Filtering happens before layout and text generation, so it directly bounds the
 cost of `classes-csv`, `json`, `xml`, header, and cross-language exports on
 multi-hundred-megabyte PDBs.
+## Export Surfaces
+
+The same `PDBExporter` and `TemplateExporter` entry points back both command
+line and GUI exports. The File menu exposes CSV, classes CSV, functions CSV,
+XML, JSON, ABI diff JSON, IDL, Rust, C#, template, current-class header, all
+headers, and Enums.h, so a reconstruction feature added to the shared exporter
+is reachable from either surface. CLI formats remain the automation contract and
+the golden suite exercises them directly.
+
+JSON layout output, ABI diff JSON output, and the cross-language exports are all
+covered by the golden suite against the fixture PDBs. The ABI diff gate asserts
+type additions, member additions and removals, base-offset movement, member type
+changes, vtable slot additions, and vtable slot index movement, and verifies the
+`breaking` flag for each class of change.
+
+## Adjacent-Type Prefetch
+
+The lazy inventory materializes a selected record on demand and then queues a
+bounded low-priority window of adjacent records through the same serialized
+parser worker. The selected record always runs first; neighbors warm the module
+and grade caches so continued scrolling hits detail records that are already
+resolved instead of paying a fresh DIA detail walk per row. Prefetched results
+update the module without forcing a UI rebuild unless the user is actually
+looking at that row.
 
 ## ABI Diff Semantics
 
@@ -155,12 +201,9 @@ This avoids false reports with empty member details.
   claiming a known value.
 - Header text is a rendering of the layout model. The structured JSON export is
   the canonical machine-readable representation.
-- The UI uses a shared parse and export pipeline. For class, struct, and union
-  records the header view renders through
-  `PDBHeaderGenerator::GenerateClassHeaderViewDocument`, which reports the token
-  range of every name, keyword, comment, and literal it emits (banner,
-  declaration body, virtual-function table, and additional-information block),
-  so those sections are coloured from parsed data rather than by re-lexing the
-  text. Enums, functions, and global variables still classify from names carried
-  by the parsed record plus a lexical pass over the rendered text, so those
-  views are not yet a fully independent semantic render graph.
+- The UI uses a shared parse and export pipeline. Class, struct, union, enum,
+  function, and global-variable header views render through
+  `PDBHeaderGenerator::Generate*HeaderViewDocument`, which report the token range
+  of every name, keyword, comment, and literal they emit (banner, declaration
+  body, virtual-function table, and additional-information block). Those views
+  are coloured from parsed model data rather than by re-lexing the rendered text.

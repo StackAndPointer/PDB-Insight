@@ -166,10 +166,12 @@
     <ClInclude Include="src\Managers\SettingsManager.h" />
     <ClInclude Include="src\Managers\TreeNodeHelper.h" />
     <ClInclude Include="src\Managers\TreeViewManager.h" />
+    <ClInclude Include="src\Managers\TypeRecoveryManager.h" />
     <ClInclude Include="src\PDB\cvConst.h" />
     <ClInclude Include="src\PDB\dia2.h" />
     <ClInclude Include="src\PDB\diaCreate.h" />
     <ClInclude Include="src\PDB\PDBCache.h" />
+    <ClInclude Include="src\PDB\TypeOverrideStore.h" />
     <ClInclude Include="src\PDB\PdbLoadService.h" />
     <ClInclude Include="src\PDB\TemplateExporter.h" />
     <ClInclude Include="src\PDB\PDBData.h" />
@@ -209,10 +211,12 @@
     <ClCompile Include="src\Managers\SettingsManager.cpp" />
     <ClCompile Include="src\Managers\TreeNodeHelper.cpp" />
     <ClCompile Include="src\Managers\TreeViewManager.cpp" />
+    <ClCompile Include="src\Managers\TypeRecoveryManager.cpp" />
     <ClCompile Include="src\PDB\diaCreate.cpp" />
     <ClCompile Include="src\PDB\PDBExporter.cpp" />
     <ClCompile Include="src\PDB\PDBHeaderGenerator.cpp" />
     <ClCompile Include="src\PDB\PDBCache.cpp" />
+    <ClCompile Include="src\PDB\TypeOverrideStore.cpp" />
     <ClCompile Include="src\PDB\PdbLoadService.cpp" />
     <ClCompile Include="src\PDB\TemplateExporter.cpp" />
     <ClCompile Include="src\PDB\AbiDiffer.cpp" />

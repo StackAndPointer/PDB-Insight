@@ -7,6 +7,9 @@ public:
     static SettingsManager& GetInstance();
     void ShowSettingsWindow(HWND parent);
     void CloseSettingsWindow();
+    // Writes the current TypeOverrideStore contents back to the configured
+    // override profile so in-app corrections survive a restart.
+    void PersistOverrideProfile();
 
 private:
     SettingsManager();
@@ -20,6 +23,7 @@ private:
     bool SaveSettings(HWND owner);
     void OnSize(HWND window);
     void UpdateMirrorControls();
+    void BrowseOverrideProfile(HWND owner);
     void PopulateFontControls();
     void RefreshFontControls();
 
@@ -37,6 +41,9 @@ private:
     HWND m_comboUiFont;
     HWND m_labelCodeFont;
     HWND m_comboCodeFont;
+    HWND m_groupOverrides;
+    HWND m_editOverrideProfile;
+    HWND m_buttonBrowseOverride;
     HWND m_groupDownload;
     HWND m_checkUseMirror;
     HWND m_labelMirrorUrl;

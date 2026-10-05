@@ -88,6 +88,11 @@ public:
     static std::wstring RenderDeclaration(const TypeRef& type, const std::wstring& name);
     static std::wstring RenderDeclaration(const TypeRef& type, const std::wstring& name,
                                           bool annotateUnresolved);
+    // Returns a user-supplied full declaration for a type when one exists in
+    // the shared override store. Callers should prefer this over regenerating a
+    // declaration for records DIA could not reconstruct.
+    static bool TryRenderOverrideDeclaration(const std::wstring& originalName,
+                                             std::wstring& declaration);
     static std::wstring RemoveVoidParams(const std::wstring& signature);
     static std::wstring AccessTypeToString(AccessType access);
     static void CollectAllMembersFromOffsetZero(const ClassInfo& classInfo,

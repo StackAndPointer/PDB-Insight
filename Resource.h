@@ -46,6 +46,12 @@
 #define ID_MENU_OPEN_DLL                2011
 #define ID_MENU_SETTINGS                2012
 #define ID_EDIT_COPY                    2013
+#define ID_MENU_EXPORT_JSON             2014
+#define ID_MENU_EXPORT_ABI_DIFF         2015
+#define ID_MENU_EXPORT_IDL              2016
+#define ID_MENU_EXPORT_RUST             2017
+#define ID_MENU_EXPORT_CSHARP           2018
+#define ID_MENU_EXPORT_TEMPLATE         2019
 
 #define ID_BUTTON_CLEAR_SEARCH          1108
 #define ID_BUTTON_CANCEL_TASK           1109
@@ -59,6 +65,7 @@
 #define ID_BUTTON_SEARCH                1007
 #define ID_BUTTON_SEARCH_HISTORY        3011
 #define ID_BUTTON_COPY_HEADER           1110
+#define ID_BUTTON_RECOVER_TYPE          1111
 
 #define ID_EXPAND_BASE_CLASSES          3004
 #define ID_LANGUAGE_ZH_CN               3005

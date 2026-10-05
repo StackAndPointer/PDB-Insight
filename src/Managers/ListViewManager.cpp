@@ -773,40 +773,8 @@ void PopulateListView(HTREEITEM hItem)
             AddListViewColumn(0, LanguageManager::GetInstance().GetString(L"col_property", L"属性"), 150);
             AddListViewColumn(1, LanguageManager::GetInstance().GetString(L"col_value", L"值"), 450);
             
-            auto addItem = [&](const std::wstring& name, const std::wstring& value) {
-                g_detailRows.push_back({name, value});
-            };
-
             const EnumLayoutModel enumLayout = TypeLayoutModel::BuildEnum(enm);
-
-            addItem(LanguageManager::GetInstance().GetString(L"prop_name", L"名称"), enm.name);
-            addItem(LanguageManager::GetInstance().GetString(L"col_type", L"底层类型"), enm.underlyingType);
-            addItem(LanguageManager::GetInstance().GetString(L"col_member_count", L"值数量"), std::to_wstring(enm.values.size()));
-            addItem(LanguageManager::GetInstance().GetString(L"prop_reconstruction", L"重建"),
-                    TypeLayoutModel::GradeName(enumLayout.grade));
-            std::wstring enumIssues;
-            for (const auto& issue : enumLayout.issues) {
-                if (!enumIssues.empty()) enumIssues += L"; ";
-                enumIssues += LanguageManager::GetInstance().GetString(
-                    std::wstring(L"comment_issue_") + issue.code, issue.code);
-                if (!issue.detail.empty()) enumIssues += L": " + issue.detail;
-            }
-            if (enumIssues.empty()) {
-                enumIssues = LanguageManager::GetInstance().GetString(L"prop_no_issues", L"(none)");
-            }
-            addItem(LanguageManager::GetInstance().GetString(L"prop_reconstruction_issues", L"重建问题"),
-                    enumIssues);
-            addItem(L"", L"");
-            addItem(LanguageManager::GetInstance().GetString(L"prop_members_list", L"--- 枚举值列表 ---"), L"");
-            
-            for (size_t i = 0; i < enm.values.size(); ++i)
-            {
-                std::wstringstream ssValue;
-                ssValue << enm.values[i].name;
-                std::wstringstream ssVal;
-                ssVal << std::hex << std::showbase << enm.values[i].value;
-                addItem(ssValue.str(), ssVal.str());
-            }
+            g_detailRows = BuildEnumDetailRows(enm, enumLayout, g_numberMode);
         }
     }
     else if (TreeNodeParamHelper::IsGlobalVarNode(param))

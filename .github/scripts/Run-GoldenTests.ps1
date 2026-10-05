@@ -206,7 +206,7 @@ if (-not (Test-Path $syntaxFixturePdb)) {
 $syntaxContractSource = Join-Path $repoRoot 'tests\SyntaxContractTests.cpp'
 $syntaxContractShim = Join-Path $repoRoot 'tests\SyntaxContractShim.cpp'
 $syntaxContractExe = Join-Path $repoRoot 'SyntaxContractTests.exe'
-$syntaxContractCommand = "call `"$vcvars`" >nul && cl.exe /nologo /std:c++17 /EHsc /I`"$repoRoot\src\Managers`" /I`"$repoRoot\src\PDB`" /I`"$repoRoot`" /I`"$repoRoot\src`" `"$syntaxContractSource`" `"$syntaxContractShim`" `"$repoRoot\src\Managers\HeaderSyntaxSpans.cpp`" `"$repoRoot\src\Managers\HeaderRenderPlan.cpp`" `"$repoRoot\src\Managers\LayoutDetailRows.cpp`" `"$repoRoot\src\PDB\PDBHeaderGenerator.cpp`" `"$repoRoot\src\PDB\TypeLayoutModel.cpp`" /link user32.lib gdi32.lib /Fe:`"$syntaxContractExe`""
+$syntaxContractCommand = "call `"$vcvars`" >nul && cl.exe /nologo /std:c++17 /EHsc /I`"$repoRoot\src\Managers`" /I`"$repoRoot\src\PDB`" /I`"$repoRoot`" /I`"$repoRoot\src`" `"$syntaxContractSource`" `"$syntaxContractShim`" `"$repoRoot\src\Managers\HeaderSyntaxSpans.cpp`" `"$repoRoot\src\Managers\HeaderRenderPlan.cpp`" `"$repoRoot\src\Managers\LayoutDetailRows.cpp`" `"$repoRoot\src\PDB\PDBHeaderGenerator.cpp`" `"$repoRoot\src\PDB\TypeLayoutModel.cpp`" `"$repoRoot\src\PDB\TypeOverrideStore.cpp`" /link user32.lib gdi32.lib /Fe:`"$syntaxContractExe`""
 cmd.exe /d /s /c $syntaxContractCommand
 if ($LASTEXITCODE -ne 0) {
     throw "Failed to build syntax contract tests (exit code $LASTEXITCODE)."
@@ -230,7 +230,7 @@ $expectedPath = Join-Path $repoRoot 'tests\golden\expected\layout.json'
 $expected = Get-Content -LiteralPath $expectedPath -Raw -Encoding UTF8 | ConvertFrom-Json
 $formatRunStamp = [DateTime]::UtcNow.Ticks
 
-foreach ($typeName in @('GoldenDerived','GoldenAnonymous','GoldenFlattenedUnionTail','GoldenNestedAnonymous','GoldenBitfield','GoldenNested','GoldenWithVTable')) {
+foreach ($typeName in @('GoldenDerived','GoldenAnonymous','GoldenFlattenedUnionTail','GoldenLeadingThenFlattenedUnion','GoldenSharedTail','GoldenNestedAnonymous','GoldenBitfield','GoldenNested','GoldenWithVTable')) {
     $headerPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot "$typeName-$formatRunStamp.h"))
     Invoke-PdbInsight @('--no-cache', '-e', 'header', '-c', $typeName, '-o', $headerPath, $fixturePdb) | Out-Null
     $headerDeadline = (Get-Date).AddSeconds(10)
@@ -290,6 +290,20 @@ Assert-Contains $flattenedTailHeader 'void *asGameObject; // 0x8' 'GoldenFlatten
 Assert-Contains $flattenedTailHeader 'int asGridY; // 0x8' 'GoldenFlattenedUnionTail overlapping tail must keep the shared offset'
 Assert-NotContains $flattenedTailHeader '(reconstructed)' 'GoldenFlattenedUnionTail offsets must not be reconstructed'
 Assert-Contains $flattenedTailHeader 'union' 'GoldenFlattenedUnionTail must render its overlapping tail as a union'
+
+$leadingUnionHeader = Get-Content -LiteralPath (Join-Path $exportRoot "GoldenLeadingThenFlattenedUnion-$formatRunStamp.h") -Raw -Encoding UTF8
+Assert-Contains $leadingUnionHeader 'int leading; // 0x0' 'GoldenLeadingThenFlattenedUnion leading member must stay at 0x0'
+Assert-Contains $leadingUnionHeader 'int second; // 0x4' 'GoldenLeadingThenFlattenedUnion second member must stay at 0x4'
+Assert-Contains $leadingUnionHeader 'float asFloat; // 0x8' 'GoldenLeadingThenFlattenedUnion union member must stay at 0x8'
+Assert-NotContains $leadingUnionHeader '(reconstructed)' 'GoldenLeadingThenFlattenedUnion offsets must not be reconstructed'
+Assert-NotContains $leadingUnionHeader 'asFloat; // 0x0' 'GoldenLeadingThenFlattenedUnion leading pair must not be collapsed into an all-zero record'
+Assert-Contains $leadingUnionHeader 'union' 'GoldenLeadingThenFlattenedUnion must render its overlapping tail as a union'
+
+$renderItemLikeHeader = Get-Content -LiteralPath (Join-Path $exportRoot "GoldenSharedTail-$formatRunStamp.h") -Raw -Encoding UTF8
+Assert-Contains $renderItemLikeHeader 'int mKind; // 0x0' 'GoldenSharedTail first member must stay at 0x0'
+Assert-Contains $renderItemLikeHeader 'int mDepth; // 0x4' 'GoldenSharedTail second member must stay at 0x4'
+Assert-Contains $renderItemLikeHeader 'void *mSource; // 0x8' 'GoldenSharedTail union member must stay at 0x8'
+Assert-NotContains $renderItemLikeHeader 'mKind; // 0x4' 'GoldenSharedTail first member must not be rebuilt sequentially'
 
 $nestedAnonymousHeader = Get-Content -LiteralPath (Join-Path $exportRoot "GoldenNestedAnonymous-$formatRunStamp.h") -Raw -Encoding UTF8
 Assert-Contains $nestedAnonymousHeader 'union' 'GoldenNestedAnonymous must preserve the nested anonymous union'
@@ -409,6 +423,41 @@ if ($xmlEnum -notmatch 'grade="exact"') {
 $derivedHeader = Get-Content -LiteralPath (Join-Path $exportRoot 'GoldenDerived.h') -Raw -Encoding UTF8
 Assert-Contains $derivedHeader 'int derived; // 0x8' 'GoldenDerived must preserve the derived-member offset'
 Assert-Contains $derivedHeader 'struct GoldenDerived : GoldenBaseA, GoldenBaseB' 'GoldenDerived must preserve base classes'
+# Type-recovery override: --rename must flow through the shared header pipeline
+# so a corrected base-class spelling appears in emitted headers.
+$overrideHeaderPath = Join-Path $exportRoot 'GoldenDerived_overridden.h'
+Invoke-PdbInsight @('-q', '--no-cache', '--rename', 'GoldenBaseA=RenamedBaseA',
+    '-e', 'header', '-c', 'GoldenDerived', '-o', $overrideHeaderPath, $fixturePdb) | Out-Null
+$overrideDeadline = (Get-Date).AddSeconds(20)
+while ((Get-Date) -lt $overrideDeadline) {
+    if (Test-Path -LiteralPath $overrideHeaderPath -PathType Leaf) { break }
+    Start-Sleep -Milliseconds 100
+}
+if (-not (Test-Path -LiteralPath $overrideHeaderPath -PathType Leaf)) {
+    throw '--rename header export produced no file.'
+}
+Assert-Contains (Get-Content -LiteralPath $overrideHeaderPath -Raw -Encoding UTF8) 'RenamedBaseA' '--rename must apply the corrected base-class spelling'
+
+# Full replacement declarations are the other half of the type-recovery
+# workbench contract. The replacement must be consumed by the shared header
+# path, not merely persisted in the override profile.
+$replacementHeaderPath = Join-Path $exportRoot 'GoldenDerived_replaced.h'
+$replacementDeclaration = 'struct GoldenDerived { int recovered; };'
+Invoke-PdbInsight @('-q', '--no-cache', '--declaration',
+    "GoldenDerived=$replacementDeclaration", '-e', 'header', '-c',
+    'GoldenDerived', '-o', $replacementHeaderPath, $fixturePdb) | Out-Null
+$replacementDeadline = (Get-Date).AddSeconds(20)
+while ((Get-Date) -lt $replacementDeadline) {
+    if (Test-Path -LiteralPath $replacementHeaderPath -PathType Leaf) { break }
+    Start-Sleep -Milliseconds 100
+}
+if (-not (Test-Path -LiteralPath $replacementHeaderPath -PathType Leaf)) {
+    throw '--declaration header export produced no file.'
+}
+$replacementHeader = Get-Content -LiteralPath $replacementHeaderPath -Raw -Encoding UTF8
+if ($replacementHeader -notmatch [regex]::Escape($replacementDeclaration)) {
+    throw '--declaration must replace the reconstructed type declaration.'
+}
 
 # Structured layout contract. The JSON export is the canonical machine-readable
 # representation; assert offsets, sizes, bases, grades and vtable slots against
@@ -768,6 +817,43 @@ if (-not $mixedLayout) { throw 'JSON layout is missing GoldenTemplateWithExterna
 if ($mixedLayout.grade -ne 'partial') {
     throw "GoldenTemplateWithExternal grade was '$($mixedLayout.grade)', expected 'partial'."
 }
+if ($mixedLayout.compileability.blocksCompile -ne $false -or
+    $mixedLayout.compileability.requiresExternalDeclarations -ne $false) {
+    throw 'GoldenTemplateWithExternal must stay partial without treating a forward-declared pointer target as a compile block in this fixture.'
+}
+
+$templateLayout = $typesByName['GoldenTemplate<int>']
+if (-not $templateLayout) { throw 'JSON layout is missing GoldenTemplate<int>.' }
+if ($templateLayout.compileability.blocksCompile -ne $false -or
+    $templateLayout.compileability.requiresExternalDeclarations -ne $false) {
+    throw 'GoldenTemplate<int> must report that template readability alone does not block compilation or require external declarations.'
+}
+
+$externalBaseJsonPath = Join-Path $exportRoot 'external-base-json'
+New-Item -ItemType Directory -Path $externalBaseJsonPath -Force | Out-Null
+$externalBaseLayoutPath = Join-Path $externalBaseJsonPath 'layout.json'
+if (Test-Path -LiteralPath $externalBaseLayoutPath) {
+    Remove-Item -LiteralPath $externalBaseLayoutPath -Force
+}
+Invoke-PdbInsight @('-q', '--no-cache', '--type', 'GoldenInheritsExternal',
+    '--no-base-types', '-e', 'json', '-o', $externalBaseLayoutPath, $fixturePdb) | Out-Null
+$externalBaseDeadline = (Get-Date).AddSeconds(20)
+$externalBaseLayout = $null
+while ((Get-Date) -lt $externalBaseDeadline) {
+    try {
+        $candidate = Get-Content -LiteralPath $externalBaseLayoutPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($candidate.types.Count -gt 0) { $externalBaseLayout = $candidate; break }
+    } catch { }
+    Start-Sleep -Milliseconds 100
+}
+if (-not $externalBaseLayout) {
+    throw 'External-base JSON export produced no layout.'
+}
+$externalBaseType = @($externalBaseLayout.types | Where-Object { $_.name -eq 'GoldenInheritsExternal' })[0]
+if (-not $externalBaseType) {
+    throw 'External-base JSON export is missing GoldenInheritsExternal.'
+}
+
 $mixedHeaderPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot 'GoldenTemplateWithExternal.h'))
 Invoke-PdbInsight @('--no-cache', '-e', 'header', '-c', 'GoldenTemplateWithExternal', '-o', $mixedHeaderPath, $fixturePdb) | Out-Null
 $mixedDeadline = (Get-Date).AddSeconds(20)
@@ -916,6 +1002,20 @@ if ($vtableAdded.Count -ne 1) {
 $bitfieldAdded = @($abiDiff.changes | Where-Object { $_.kind -eq 'member-added' -and $_.type -eq 'GoldenBitfield' -and $_.detail -eq 'extra' })
 if ($bitfieldAdded.Count -ne 1) {
     throw 'ABI diff must report the added GoldenBitfield member.'
+}
+$vtableSlotChanged = @($abiDiff.changes | Where-Object { $_.kind -eq 'virtual-function-index-changed' -and $_.type -eq 'GoldenWithVTable' })
+if ($vtableSlotChanged.Count -lt 1) {
+    throw 'ABI diff must report moved sibling vtable slot indices as virtual-function-index-changed.'
+}
+if ($vtableSlotChanged[0].breaking -ne $true) {
+    throw 'A changed vtable slot index must be marked as an ABI-breaking change.'
+}
+$vtablePayloadRemoved = @($abiDiff.changes | Where-Object { $_.kind -eq 'member-removed' -and $_.type -eq 'GoldenWithVTable' -and $_.detail -eq 'payload' })
+if ($vtablePayloadRemoved.Count -lt 1) {
+    throw 'ABI diff must report a removed GoldenWithVTable payload member.'
+}
+if ($vtablePayloadRemoved[0].breaking -ne $true) {
+    throw 'A removed member must be marked as an ABI-breaking change.'
 }
 
 # Cross-surface consistency: the exported header text and the JSON layout model
@@ -1221,7 +1321,7 @@ foreach ($required in @('GoldenDerived', 'GoldenBaseA', 'GoldenBaseB')) {
         throw "--type GoldenDerived must retain $required for compilability."
     }
 }
-foreach ($unrelated in @('GoldenAnonymous', 'GoldenFlattenedUnionTail', 'GoldenBitfield', 'GoldenNested')) {
+foreach ($unrelated in @('GoldenAnonymous', 'GoldenFlattenedUnionTail', 'GoldenLeadingThenFlattenedUnion', 'GoldenSharedTail', 'GoldenBitfield')) {
     if ($filteredTypeNames -contains $unrelated) {
         throw "--type GoldenDerived must drop unrelated type $unrelated, but it was emitted."
     }
@@ -1254,7 +1354,7 @@ $substringNames = @($substringJson.types | ForEach-Object { $_.name })
 if ($substringNames -notcontains 'GoldenAnonymous') {
     throw "--type GoldenAnon must match GoldenAnonymous through the substring rule."
 }
-foreach ($unrelated in @('GoldenDerived', 'GoldenFlattenedUnionTail', 'GoldenBitfield')) {
+foreach ($unrelated in @('GoldenDerived', 'GoldenFlattenedUnionTail', 'GoldenLeadingThenFlattenedUnion', 'GoldenSharedTail', 'GoldenBitfield')) {
     if ($substringNames -contains $unrelated) {
         throw "--type GoldenAnon must not emit unrelated type $unrelated."
     }

@@ -57,6 +57,37 @@ struct GoldenFlattenedUnionTail
     };
 };
 
+// This shape is the exact RenderItem regression: a leading 0x0/0x4 pair is
+// ordinary layout data, not a broken all-zero record. Only the repeated-offset
+// tail may be restored as a flattened anonymous union.
+struct GoldenLeadingThenFlattenedUnion
+{
+    int leading;
+    int second;
+    union
+    {
+        int asInt;
+        float asFloat;
+    };
+};
+
+// Test a full record with a shared tail: leading 0x0 and 0x4 fields,
+// then a repeated-offset tail. It must not be interpreted as an all-zero
+// record just because the first member sits at offset zero.
+struct GoldenSharedTail
+{
+    int mKind;
+    int mDepth;
+    union
+    {
+        void *mGameObject;
+        void *mSource;
+        void *mTarget;
+        void *mValue;
+        int mIndex;
+    };
+};
+
 struct GoldenNestedAnonymous
 {
     struct
@@ -123,6 +154,16 @@ struct GoldenTemplateWithExternal
     struct GoldenOpaqueExternal* opaque;
 };
 
+struct GoldenExternalBase
+{
+    int baseValue;
+};
+
+struct GoldenInheritsExternal : GoldenExternalBase
+{
+    int payload;
+};
+
 struct GoldenUsesTemplate
 {
     GoldenTemplate<int> concrete;
@@ -175,6 +216,8 @@ struct GoldenVirtualDiamond : GoldenVirtualDiamondLeft, GoldenVirtualDiamondRigh
 extern "C" __declspec(dllexport) int GoldenFixtureAnchor(GoldenDerived *d,
                                                          GoldenAnonymous *a,
                                                          GoldenFlattenedUnionTail *ft,
+                                                         GoldenLeadingThenFlattenedUnion *lfu,
+                                                         GoldenSharedTail *ril,
                                                          GoldenNestedAnonymous *na,
                                                          GoldenNestedWithAnonymous *nwa,
                                                          GoldenBitfield *b,
@@ -182,15 +225,20 @@ extern "C" __declspec(dllexport) int GoldenFixtureAnchor(GoldenDerived *d,
                                                          GoldenWithVTable *v,
                                                          GoldenUsesTemplate *t,
                                                          GoldenTemplateWithExternal *te,
+                                                         GoldenInheritsExternal *ie,
                                                          GoldenTemplate<int> *ti,
                                                          GoldenTemplate<float> *tf,
                                                          GoldenEnum *e,
                                                          GoldenPaddedDerived *pd,
                                                          GoldenVirtualDiamond *vd)
 {
-    return d->derived + a->asInt + ft->leading + ft->second + na->trailing + nwa->value.payload.asInt + static_cast<int>(b->low) + n->inner.value +
+    return d->derived + a->asInt + ft->leading + ft->second +
+           lfu->leading + lfu->second + lfu->asInt +
+           ril->mKind + ril->mDepth + (ril->mSource ? 1 : 0) +
+           na->trailing + nwa->value.payload.asInt + static_cast<int>(b->low) + n->inner.value +
            v->payload + static_cast<int>(t->concrete.value) +
            static_cast<int>(te->concrete.value) + ti->value +
+           ie->payload +
            static_cast<int>(tf->value) + static_cast<int>(*e) +
            pd->tail + vd->bottom;
 }

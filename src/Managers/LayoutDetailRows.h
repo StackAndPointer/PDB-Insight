@@ -27,3 +27,10 @@ std::wstring DescribeMemberDeclarationRow(const TypeLayoutMember& member,
 std::vector<LayoutDetailRow> BuildClassDetailRows(
     const ClassInfo& type, const TypeLayoutModel& layout,
     NumberDisplayMode numberMode, bool expandBaseClasses, bool inventoryOnly);
+
+// Build the complete details table for an enum from the shared enum layout
+// model so the GUI, header banner, and JSON export report the same grade and
+// issue list.
+std::vector<LayoutDetailRow> BuildEnumDetailRows(
+    const EnumInfo& type, const EnumLayoutModel& layout,
+    NumberDisplayMode numberMode);
