@@ -295,7 +295,7 @@
       "name": "GoldenInheritsExternal",
       "kind": "struct",
       "size": 8,
-      "grade": "unresolved",
+      "grade": "layout-only",
       "compileability": {
         "blocksCompile": true,
         "requiresExternalDeclarations": true
