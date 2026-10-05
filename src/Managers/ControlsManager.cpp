@@ -528,16 +528,17 @@ void LayoutMainWindow(HWND hWnd) {
         SetWindowPos(hProgressTask, nullptr, margin, y, progressWidth, controlHeight, SWP_NOZORDER);
         SetWindowPos(hButtonCancelTask, nullptr, margin + progressWidth + gap, y, cancelWidth, controlHeight, SWP_NOZORDER);
     } else {
-        int fixedWidth = clearWidth + searchWidth + historyWidth + gap * 3;
-        int editWidth = max(DPIManager::ScaleX(140), rect.right - margin * 2 - fixedWidth);
-        int x = margin;
-        SetWindowPos(hEditSearch, nullptr, x, y, editWidth, controlHeight, SWP_NOZORDER);
-        x += editWidth + gap;
-        SetWindowPos(hButtonClearSearch, nullptr, x, y, clearWidth, controlHeight, SWP_NOZORDER);
-        x += clearWidth + gap;
-        SetWindowPos(hButtonSearch, nullptr, x, y, searchWidth, controlHeight, SWP_NOZORDER);
-        x += searchWidth + gap;
-        SetWindowPos(hButtonSearchHistory, nullptr, x, y, historyWidth, controlHeight, SWP_NOZORDER);
+        // Lay the action buttons out from the right edge so the clear,
+        // search, and history controls can never overflow or clip the window
+        // at the minimum width; the edit box absorbs whatever space remains.
+        int historyX = rect.right - margin - historyWidth;
+        int searchX = historyX - gap - searchWidth;
+        int clearX = searchX - gap - clearWidth;
+        int editWidth = max(DPIManager::ScaleX(80), clearX - gap - margin);
+        SetWindowPos(hEditSearch, nullptr, margin, y, editWidth, controlHeight, SWP_NOZORDER);
+        SetWindowPos(hButtonClearSearch, nullptr, clearX, y, clearWidth, controlHeight, SWP_NOZORDER);
+        SetWindowPos(hButtonSearch, nullptr, searchX, y, searchWidth, controlHeight, SWP_NOZORDER);
+        SetWindowPos(hButtonSearchHistory, nullptr, historyX, y, historyWidth, controlHeight, SWP_NOZORDER);
     }
 
     ClampSplitter(hWnd);
