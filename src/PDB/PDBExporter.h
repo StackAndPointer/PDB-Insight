@@ -23,6 +23,8 @@ private:
     static std::wstring SanitizeIdentifier(const std::wstring& name);
     static std::wstring MapTypeForRust(const std::wstring& type);
     static std::wstring MapTypeForCSharp(const std::wstring& type);
+    static std::wstring MapTypeRefForRust(const TypeRef& type, bool annotateUnresolved = true);
+    static std::wstring MapTypeRefForCSharp(const TypeRef& type, bool annotateUnresolved = true);
     static std::wstring GetCurrentDateTime();
     static const ClassInfo* FindClassInfo(const std::wstring& className, const ModuleInfo* moduleInfo);
 };

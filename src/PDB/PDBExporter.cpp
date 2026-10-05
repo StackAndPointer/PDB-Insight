@@ -752,8 +752,7 @@ bool PDBExporter::ExportToRust(const ModuleInfo& moduleInfo, const std::wstring&
                     continue;
                 }
                 out << L"    pub " << SanitizeIdentifier(member.name) << L": "
-                    << MapTypeForRust(PDBHeaderGenerator::RenderDeclaration(
-                           member.typeRef, L"", true)) << L",\r\n";
+                    << MapTypeRefForRust(member.typeRef, true) << L",\r\n";
             }
             out << L"}\r\n\r\n";
         }
@@ -795,8 +794,7 @@ bool PDBExporter::ExportToCSharp(const ModuleInfo& moduleInfo, const std::wstrin
                     continue;
                 }
                 out << L"    [FieldOffset(" << member.offset << L")] public "
-                    << MapTypeForCSharp(PDBHeaderGenerator::RenderDeclaration(
-                           member.typeRef, L"", true)) << L" "
+                    << MapTypeRefForCSharp(member.typeRef, true) << L" "
                     << SanitizeIdentifier(member.name) << L";\r\n";
             }
             out << L"}\r\n\r\n";
@@ -925,6 +923,83 @@ std::wstring PDBExporter::MapTypeForCSharp(const std::wstring& type) {
         return MapTypeForCSharp(base) + L"*";
     }
     return result;
+}
+
+std::wstring PDBExporter::MapTypeRefForRust(const TypeRef& type, bool annotateUnresolved) {
+    switch (type.kind) {
+    case TypeRefKind::Pointer:
+    case TypeRefKind::Reference:
+        return (type.child && type.child->isConst ? L"*const " : L"*mut ") +
+            (type.child ? MapTypeRefForRust(*type.child, annotateUnresolved)
+                        : std::wstring(L"core::ffi::c_void"));
+    case TypeRefKind::Array: {
+        const std::wstring element = type.child ? MapTypeRefForRust(*type.child, annotateUnresolved)
+                                                : std::wstring(L"u8");
+        return L"[" + element + L"; " +
+            (type.hasKnownArrayCount ? std::to_wstring(type.arrayCount) : L"0") + L"]";
+    }
+    case TypeRefKind::Function: {
+        const std::wstring returnType = type.child
+            ? MapTypeRefForRust(*type.child, annotateUnresolved)
+            : std::wstring(L"()");
+        std::wstring parameters;
+        for (size_t i = 0; i < type.functionParameters.size(); ++i) {
+            if (i > 0) parameters += L", ";
+            parameters += MapTypeRefForRust(type.functionParameters[i], annotateUnresolved);
+        }
+        if (type.isVariadic) {
+            parameters += parameters.empty() ? L"..." : L", ...";
+        }
+        const std::wstring rustReturn =
+            (type.child && type.child->kind == TypeRefKind::Named &&
+             type.child->name == L"void")
+                ? std::wstring(L"()") : returnType;
+        return L"Option<unsafe extern \"C\" fn(" + parameters + L") -> " + rustReturn + L">";
+    }
+    case TypeRefKind::Named:
+    default:
+        if (type.isUnresolved && annotateUnresolved) {
+            return L"*mut core::ffi::c_void";
+        }
+        {
+            TypeRef unqualified = type;
+            unqualified.isConst = false;
+            unqualified.isVolatile = false;
+            return MapTypeForRust(
+                PDBHeaderGenerator::RenderDeclaration(unqualified, L"", annotateUnresolved));
+        }
+    }
+}
+
+std::wstring PDBExporter::MapTypeRefForCSharp(const TypeRef& type, bool annotateUnresolved) {
+    switch (type.kind) {
+    case TypeRefKind::Pointer:
+    case TypeRefKind::Reference:
+        if (type.child && type.child->kind == TypeRefKind::Function) {
+            return MapTypeRefForCSharp(*type.child, annotateUnresolved);
+        }
+        return (type.child ? MapTypeRefForCSharp(*type.child, annotateUnresolved)
+                           : std::wstring(L"void")) + L"*";
+    case TypeRefKind::Array: {
+        const std::wstring element = type.child
+            ? MapTypeRefForCSharp(*type.child, annotateUnresolved)
+            : std::wstring(L"byte");
+        return element + L"[" +
+            (type.hasKnownArrayCount ? std::to_wstring(type.arrayCount) : L"") + L"]";
+    }
+    case TypeRefKind::Function:
+        return L"IntPtr";
+    case TypeRefKind::Named:
+    default:
+        if (type.isUnresolved && annotateUnresolved) return L"IntPtr";
+        {
+            TypeRef unqualified = type;
+            unqualified.isConst = false;
+            unqualified.isVolatile = false;
+            return MapTypeForCSharp(
+                PDBHeaderGenerator::RenderDeclaration(unqualified, L"", annotateUnresolved));
+        }
+    }
 }
 
 std::wstring PDBExporter::EscapeJson(const std::wstring& str) {

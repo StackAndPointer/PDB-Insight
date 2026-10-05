@@ -58,6 +58,27 @@ function Assert-NotContains {
         throw "Golden check failed: $Description. Unexpected '$Needle'."
     }
 }
+function Read-TextWhenAvailable {
+    param(
+        [string]$Path,
+        [int]$TimeoutSeconds = 10
+    )
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ((Get-Date) -lt $deadline) {
+        if (Test-Path -LiteralPath $Path -PathType Leaf) {
+            try {
+                return Get-Content -LiteralPath $Path -Raw -Encoding UTF8 -ErrorAction Stop
+            } catch {
+                # Exporters publish through a temp file and rename it into place;
+                # Windows can briefly hold the destination open during that
+                # transition. Wait for readability instead of failing the gate.
+            }
+        }
+        Start-Sleep -Milliseconds 100
+    }
+    throw "Timed out waiting for readable export: $Path"
+}
+
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $fixtureSource = Join-Path $repoRoot 'tests\golden\fixtures\golden_types.cpp'
@@ -247,7 +268,7 @@ foreach ($typeName in @('GoldenDerived','GoldenAnonymous','GoldenFlattenedUnionT
         }
         $headerPath = $matches[0].FullName
     }
-    $header = Get-Content -LiteralPath $headerPath -Raw -Encoding UTF8
+    $header = Read-TextWhenAvailable -Path $headerPath
     $expectedType = $expected.types | Where-Object { $_.name -eq $typeName }
     if (-not $expectedType) {
         throw "Missing expected layout for $typeName"
@@ -1615,6 +1636,30 @@ if ($paddedCsharp -notmatch '\[FieldOffset\(8\)\] public double wide;') {
 if ($paddedCsharp -notmatch '\[FieldOffset\(16\)\] public int tail;') {
     throw 'C# export must place the padded tail member at FieldOffset(16).'
 }
+
+# Complex declarators must be rendered from TypeRef, not through a C++ text
+# suffix mapper. Arrays are the first regression: `int values[4]` cannot become
+# an invalid Rust/C# field type by string replacement.
+Invoke-PdbInsight @('-q', '--no-cache', '--type', 'GoldenComplexDeclarations',
+    '-e', 'rust', '-o', (Join-Path $paddedExportDir 'GoldenComplexDeclarations.rs'),
+    $fixturePdb) | Out-Null
+Invoke-PdbInsight @('-q', '--no-cache', '--type', 'GoldenComplexDeclarations',
+    '-e', 'csharp', '-o', (Join-Path $paddedExportDir 'GoldenComplexDeclarations.cs'),
+    $fixturePdb) | Out-Null
+$complexRustDeadline = (Get-Date).AddSeconds(20)
+while ((Get-Date) -lt $complexRustDeadline) {
+    if ((Test-Path -LiteralPath (Join-Path $paddedExportDir 'GoldenComplexDeclarations.rs') -PathType Leaf) -and
+        (Test-Path -LiteralPath (Join-Path $paddedExportDir 'GoldenComplexDeclarations.cs') -PathType Leaf)) { break }
+    Start-Sleep -Milliseconds 100
+}
+$complexRust = Get-Content -LiteralPath (Join-Path $paddedExportDir 'GoldenComplexDeclarations.rs') -Raw -Encoding UTF8
+$complexCSharp = Get-Content -LiteralPath (Join-Path $paddedExportDir 'GoldenComplexDeclarations.cs') -Raw -Encoding UTF8
+Assert-Contains $complexRust 'pub values: [i32; 4],' 'Rust export must map array members structurally.'
+Assert-Contains $complexRust 'pub bytes: *const u8,' 'Rust export must map const pointer members structurally.'
+Assert-Contains $complexRust 'pub callback: *mut Option<unsafe extern "C" fn(i32, *mut f32) -> ()>,' 'Rust export must map function pointer members structurally.'
+Assert-Contains $complexCSharp 'public int[4] values;' 'C# export must map array members structurally.'
+Assert-Contains $complexCSharp 'public byte* bytes;' 'C# export must map const pointer members structurally.'
+Assert-Contains $complexCSharp 'public IntPtr callback;' 'C# export must map function pointer members to IntPtr.'
 
 # Object exports must preserve the flattened anonymous-union semantics rather
 # than emitting overlapping members as if they were sequential fields.

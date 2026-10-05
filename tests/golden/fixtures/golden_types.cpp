@@ -155,6 +155,16 @@ struct GoldenNested
     Inner *pointer;
 };
 
+// Complex declarators used by the cross-language exports. Rust and C# cannot
+// consume C++ declaration text directly, so these fields must be mapped from
+// the structured TypeRef.
+struct GoldenComplexDeclarations
+{
+    int values[4];
+    const unsigned char *bytes;
+    void (*callback)(int, float *);
+};
+
 template <typename T>
 struct GoldenTemplate
 {
@@ -245,6 +255,7 @@ extern "C" __declspec(dllexport) int GoldenFixtureAnchor(GoldenDerived *d,
                                                          GoldenAnonymousStructWithUnion *asu,
                                                          GoldenBitfield *b,
                                                          GoldenNested *n,
+                                                         GoldenComplexDeclarations *cd,
                                                          GoldenWithVTable *v,
                                                          GoldenUsesTemplate *t,
                                                          GoldenTemplateWithExternal *te,
@@ -260,6 +271,7 @@ extern "C" __declspec(dllexport) int GoldenFixtureAnchor(GoldenDerived *d,
            ril->mRenderObjectType + ril->mZPos + (ril->mPlant ? 1 : 0) +
            na->trailing + nwa->value.payload.asInt + asu->trailing + asu->asInt +
            static_cast<int>(b->low) + n->inner.value +
+           cd->values[0] + (cd->bytes != nullptr ? 1 : 0) +
            v->payload + static_cast<int>(t->concrete.value) +
            static_cast<int>(te->concrete.value) + ti->value +
            ie->payload +
