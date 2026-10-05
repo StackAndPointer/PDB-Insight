@@ -255,15 +255,19 @@ void SettingsManager::OnSize(HWND window) {
     int gap = DPIManager::ScaleY(8);
     int groupWidth = max(DPIManager::ScaleX(320), client.right - margin * 2);
     int y = margin;
-    int groupEnhancedHeight = DPIManager::ScaleY(104);
+    int checkHeight = DPIManager::ScaleY(20);
+    // Advanced checkboxes use a taller current-language label at high DPI so
+    // long translated strings are not clipped to a single line.
+    int checkRowHeight = max(checkHeight, DPIManager::ScaleY(24));
+    int checkStep = checkRowHeight + DPIManager::ScaleY(2);
+    int groupEnhancedHeight = DPIManager::ScaleY(22) + checkStep * 4 + DPIManager::ScaleY(8);
     SetWindowPos(m_groupEnhanced, nullptr, margin, y, groupWidth, groupEnhancedHeight, SWP_NOZORDER);
     int checkX = margin + DPIManager::ScaleX(18);
     int checkWidth = groupWidth - DPIManager::ScaleX(32);
-    int checkHeight = DPIManager::ScaleY(20);
-    SetWindowPos(m_checkFlattenNamespaces, nullptr, checkX, y + DPIManager::ScaleY(22), checkWidth, checkHeight, SWP_NOZORDER);
-    SetWindowPos(m_checkRemoveVoidParams, nullptr, checkX, y + DPIManager::ScaleY(44), checkWidth, checkHeight, SWP_NOZORDER);
-    SetWindowPos(m_checkIncludeEnums, nullptr, checkX, y + DPIManager::ScaleY(62), checkWidth, checkHeight, SWP_NOZORDER);
-    SetWindowPos(m_checkExpandAnonymous, nullptr, checkX, y + DPIManager::ScaleY(84), checkWidth, checkHeight, SWP_NOZORDER);
+    SetWindowPos(m_checkFlattenNamespaces, nullptr, checkX, y + DPIManager::ScaleY(22), checkWidth, checkRowHeight, SWP_NOZORDER);
+    SetWindowPos(m_checkRemoveVoidParams, nullptr, checkX, y + DPIManager::ScaleY(22) + checkStep, checkWidth, checkRowHeight, SWP_NOZORDER);
+    SetWindowPos(m_checkIncludeEnums, nullptr, checkX, y + DPIManager::ScaleY(22) + checkStep * 2, checkWidth, checkRowHeight, SWP_NOZORDER);
+    SetWindowPos(m_checkExpandAnonymous, nullptr, checkX, y + DPIManager::ScaleY(22) + checkStep * 3, checkWidth, checkRowHeight, SWP_NOZORDER);
 
     y += groupEnhancedHeight + gap;
     int groupIdaHeight = DPIManager::ScaleY(48);

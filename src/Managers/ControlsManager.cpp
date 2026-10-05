@@ -125,7 +125,8 @@ void AddTooltip(HWND tool, const WCHAR* text, UINT id) {
 }
 
 void UpdateTooltipText(HWND tool, UINT id, WCHAR* buffer, size_t capacity, const std::wstring& text) {
-    wcscpy_s(buffer, capacity, text.c_str());
+    if (!buffer || capacity == 0) return;
+    wcsncpy_s(buffer, capacity, text.c_str(), _TRUNCATE);
     TOOLINFOW info{};
     info.cbSize = sizeof(info);
     info.hwnd = tool;
@@ -134,6 +135,35 @@ void UpdateTooltipText(HWND tool, UINT id, WCHAR* buffer, size_t capacity, const
     info.lpszText = buffer;
     GetClientRect(tool, &info.rect);
     SendMessageW(hTooltip, TTM_UPDATETIPTEXT, 0, reinterpret_cast<LPARAM>(&info));
+}
+
+int UiTextHeight() {
+    HDC dc = GetDC(g_hMainWindow);
+    if (!dc) return DPIManager::ScaleY(18);
+    HFONT oldFont = reinterpret_cast<HFONT>(SelectObject(dc, FontManager::GetDefaultFont()));
+    TEXTMETRICW metrics{};
+    GetTextMetricsW(dc, &metrics);
+    if (oldFont) SelectObject(dc, oldFont);
+    ReleaseDC(g_hMainWindow, dc);
+    return metrics.tmHeight;
+}
+
+int ButtonTextWidth(HWND button) {
+    if (!button) return 0;
+    const int length = GetWindowTextLengthW(button);
+    if (length <= 0) return 0;
+    std::wstring text(static_cast<size_t>(length) + 1, L'\0');
+    GetWindowTextW(button, &text[0], length + 1);
+    text.resize(static_cast<size_t>(length));
+    HDC dc = GetDC(button);
+    if (!dc) return 0;
+    HFONT oldFont = reinterpret_cast<HFONT>(SelectObject(dc,
+        reinterpret_cast<HFONT>(SendMessageW(button, WM_GETFONT, 0, 0))));
+    SIZE size{};
+    GetTextExtentPoint32W(dc, text.c_str(), length, &size);
+    if (oldFont) SelectObject(dc, oldFont);
+    ReleaseDC(button, dc);
+    return size.cx + DPIManager::ScaleX(24);
 }
 }
 
@@ -378,9 +408,17 @@ void CreateControls(HWND hWnd) {
         0, 0, 0, 0, hTabCtrl, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(ID_LISTVIEW)), hInst, nullptr);
     g_pOldListViewProc = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(hListView, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(ListViewProc)));
 
-    hRichEdit = CreateWindowExW(WS_EX_CLIENTEDGE, RICHEDIT_CLASSW, L"",
+    // Prefer the RichEdit 4.1 window class. RichEdit 2.0 (RICHEDIT_CLASSW)
+    // silently stops honouring EM_SETCHARFORMAT after ~32K of text, which left
+    // large header-view documents only half syntax-highlighted.
+    hRichEdit = CreateWindowExW(WS_EX_CLIENTEDGE, MSFTEDIT_CLASS, L"",
         WS_CHILD | WS_TABSTOP | WS_VSCROLL | WS_HSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | ES_AUTOHSCROLL | ES_NOHIDESEL,
         0, 0, 0, 0, hTabCtrl, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(ID_RICHEDIT)), hInst, nullptr);
+    if (!hRichEdit) {
+        hRichEdit = CreateWindowExW(WS_EX_CLIENTEDGE, RICHEDIT_CLASSW, L"",
+            WS_CHILD | WS_TABSTOP | WS_VSCROLL | WS_HSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | ES_AUTOHSCROLL | ES_NOHIDESEL,
+            0, 0, 0, 0, hTabCtrl, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(ID_RICHEDIT)), hInst, nullptr);
+    }
     g_pOldRichEditProc = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(hRichEdit, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(RichEditProc)));
     ShowWindow(hRichEdit, SW_HIDE);
     hButtonCopyHeader = CreateWindowExW(0, L"BUTTON", LANG_STR(L"menu_copy").c_str(),
@@ -472,24 +510,26 @@ void LayoutMainWindow(HWND hWnd) {
     int statusHeight = statusRect.bottom - statusRect.top;
     int margin = DPIManager::ScaleX(8);
     int gap = DPIManager::ScaleX(kGap);
-    int topHeight = DPIManager::ScaleY(kTopHeight);
+    int controlHeight = max(DPIManager::ScaleY(24), UiTextHeight() + DPIManager::ScaleY(6));
+    int topHeight = max(DPIManager::ScaleY(kTopHeight),
+        DPIManager::ScaleY(6) + controlHeight + DPIManager::ScaleY(6));
     int contentBottom = max(topHeight, rect.bottom - statusHeight);
 
     bool taskActive = IsWindowVisible(hProgressTask);
     int clearWidth = DPIManager::ScaleX(32);
-    int searchWidth = DPIManager::ScaleX(82);
+    int searchWidth = max(DPIManager::ScaleX(82), ButtonTextWidth(hButtonSearch));
     int historyWidth = DPIManager::ScaleX(34);
-    int cancelWidth = DPIManager::ScaleX(88);
+    int cancelWidth = max(DPIManager::ScaleX(88), ButtonTextWidth(hButtonCancelTask));
     int y = DPIManager::ScaleY(6);
-    int controlHeight = DPIManager::ScaleY(24);
 
     if (taskActive) {
-        int progressWidth = max(DPIManager::ScaleX(180), rect.right - margin * 2 - cancelWidth - gap);
+        int progressWidth = max(DPIManager::ScaleX(120),
+            rect.right - margin * 2 - cancelWidth - gap);
         SetWindowPos(hProgressTask, nullptr, margin, y, progressWidth, controlHeight, SWP_NOZORDER);
         SetWindowPos(hButtonCancelTask, nullptr, margin + progressWidth + gap, y, cancelWidth, controlHeight, SWP_NOZORDER);
     } else {
         int fixedWidth = clearWidth + searchWidth + historyWidth + gap * 3;
-        int editWidth = max(DPIManager::ScaleX(220), rect.right - margin * 2 - fixedWidth);
+        int editWidth = max(DPIManager::ScaleX(140), rect.right - margin * 2 - fixedWidth);
         int x = margin;
         SetWindowPos(hEditSearch, nullptr, x, y, editWidth, controlHeight, SWP_NOZORDER);
         x += editWidth + gap;
