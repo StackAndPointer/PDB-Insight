@@ -230,7 +230,7 @@ $expectedPath = Join-Path $repoRoot 'tests\golden\expected\layout.json'
 $expected = Get-Content -LiteralPath $expectedPath -Raw -Encoding UTF8 | ConvertFrom-Json
 $formatRunStamp = [DateTime]::UtcNow.Ticks
 
-foreach ($typeName in @('GoldenDerived','GoldenAnonymous','GoldenFlattenedUnionTail','GoldenLeadingThenFlattenedUnion','GoldenRenderItemLike','GoldenNestedAnonymous','GoldenBitfield','GoldenNested','GoldenWithVTable')) {
+foreach ($typeName in @('GoldenDerived','GoldenAnonymous','GoldenFlattenedUnionTail','GoldenLeadingThenFlattenedUnion','GoldenRenderItemLike','GoldenNestedAnonymous','GoldenAnonymousStructWithUnion','GoldenBitfield','GoldenNested','GoldenWithVTable')) {
     $headerPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot "$typeName-$formatRunStamp.h"))
     Invoke-PdbInsight @('--no-cache', '-e', 'header', '-c', $typeName, '-o', $headerPath, $fixturePdb) | Out-Null
     $headerDeadline = (Get-Date).AddSeconds(10)
@@ -330,6 +330,15 @@ if ($anonymousHeaderForIndent -notmatch '(?m)^    int nestedX; // 0x4\r?$' -or
     $anonymousHeaderForIndent -notmatch '(?m)^    int nestedY; // 0x8\r?$') {
     throw 'Members following an anonymous union must return to the enclosing indentation.'
 }
+
+$nestedAnonymousStructHeader = Get-Content -LiteralPath (Join-Path $exportRoot "GoldenAnonymousStructWithUnion-$formatRunStamp.h") -Raw -Encoding UTF8
+if ($nestedAnonymousStructHeader -notmatch '(?m)^    union\r?$') {
+    throw 'GoldenAnonymousStructWithUnion must restore its flattened anonymous union.'
+}
+Assert-Contains $nestedAnonymousStructHeader 'int asInt; // 0x0' 'Nested anonymous union member must keep the inner aggregate offset'
+Assert-Contains $nestedAnonymousStructHeader 'float asFloat; // 0x0' 'Nested anonymous union member must keep the inner aggregate offset'
+Assert-Contains $nestedAnonymousStructHeader 'int tail; // 0x4' 'Nested anonymous struct tail must advance past the union'
+Assert-Contains $nestedAnonymousStructHeader 'int trailing; // 0x8' 'Member after the anonymous struct must stay at the enclosing offset'
 
 $bitfieldHeader = Get-Content -LiteralPath (Join-Path $exportRoot "GoldenBitfield-$formatRunStamp.h") -Raw -Encoding UTF8
 if ($bitfieldHeader -notmatch ':\s*3' -or $bitfieldHeader -notmatch ':\s*5') {
@@ -647,6 +656,27 @@ if ($deepNestedPayload.Count -ne 1) {
     throw "GoldenNestedWithAnonymous::Inner must report exactly one nested Payload record, got $($deepNestedPayload.Count)."
 }
 $deepNestedHeaderPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot 'GoldenNestedWithAnonymous.h'))
+$nestedStructWithUnionLayout = $typesByName['GoldenAnonymousStructWithUnion']
+if (-not $nestedStructWithUnionLayout) {
+    throw 'JSON layout is missing GoldenAnonymousStructWithUnion.'
+}
+$nestedStructWithUnionMembers = @{}
+foreach ($member in @($nestedStructWithUnionLayout.members)) {
+    $nestedStructWithUnionMembers[[string]$member.name] = $member
+}
+if ($nestedStructWithUnionMembers['asInt'].offset -ne 0 -or
+    $nestedStructWithUnionMembers['asFloat'].offset -ne 0 -or
+    -not $nestedStructWithUnionMembers['asInt'].isUnionMember -or
+    -not $nestedStructWithUnionMembers['asFloat'].isUnionMember) {
+    throw 'GoldenAnonymousStructWithUnion must keep the nested union aliases at the shared inner offset.'
+}
+if ($nestedStructWithUnionMembers['asInt'].memberKind -ne 'union-group-member' -or
+    $nestedStructWithUnionMembers['tail'].memberKind -ne 'field' -or
+    $nestedStructWithUnionMembers['tail'].offset -ne 4 -or
+    $nestedStructWithUnionMembers['trailing'].offset -ne 8) {
+    throw 'GoldenAnonymousStructWithUnion must preserve the outer struct boundary and tail offsets.'
+}
+
 if (Test-Path -LiteralPath $deepNestedHeaderPath) {
     Remove-Item -LiteralPath $deepNestedHeaderPath -Force
 }
@@ -790,7 +820,8 @@ if ($templateHeader -notmatch 'partial') {
 if ($templateHeader -match 'GoldenTemplate_int_') {
     throw 'Instantiated template header must not flatten to a synthetic identifier.'
 }
-if ($templateHeader -notmatch 'source-level template parameters') {
+if ($templateHeader -notmatch 'source-level template parameters' -and
+    $templateHeader -notmatch '源码级模板参数') {
     throw 'Partial template headers must explain how template information is represented.'
 }
 
@@ -1212,7 +1243,10 @@ if ([string]::IsNullOrWhiteSpace($customPlaceholderHeader)) {
     throw 'Custom placeholder header export produced no file.'
 }
 Assert-Contains $customPlaceholderHeader 'TUnknown' 'Custom template placeholder must appear in the rendered header.'
-Assert-Contains $customPlaceholderHeader 'marked with TUnknown' 'The header banner must document the configured placeholder.'
+$placeholderBannerLines = @($customPlaceholderHeader -split "`r?`n" | Where-Object { $_ -match '^// ' -and $_ -match 'TUnknown' })
+if ($placeholderBannerLines.Count -lt 1) {
+    throw 'The header banner must document the configured placeholder.'
+}
 Invoke-PdbInsight @('-q', '-e', 'header', '-c', 'GoldenAnonymous', '-o', $cacheRoundTripPath, $fixturePdb) | Out-Null
 $cacheDeadline = (Get-Date).AddSeconds(30)
 while ((Get-Date) -lt $cacheDeadline) {

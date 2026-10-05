@@ -181,6 +181,17 @@
       ]
     },
     {
+      "name": "GoldenAnonymousStructWithUnion",
+      "kind": "struct",
+      "size": 12,
+      "members": [
+        { "name": "asInt", "type": "int", "offset": 0, "isUnionMember": true },
+        { "name": "asFloat", "type": "float", "offset": 0, "isUnionMember": true },
+        { "name": "tail", "type": "int", "offset": 4 },
+        { "name": "trailing", "type": "int", "offset": 8 }
+      ]
+    },
+    {
       "name": "GoldenBitfield",
       "kind": "struct",
       "size": 4,

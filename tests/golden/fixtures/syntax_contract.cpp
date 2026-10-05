@@ -36,4 +36,18 @@ enum class __declspec(dllexport) Mode2D : std::uint8_t
     Mode2D = 2
 };
 
+struct __declspec(dllexport) NestedAnonymousContract
+{
+    struct
+    {
+        union
+        {
+            int asInt;
+            float asFloat;
+        };
+        int tail;
+    };
+    int trailing;
+};
+
 

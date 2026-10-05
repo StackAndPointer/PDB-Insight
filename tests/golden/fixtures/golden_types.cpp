@@ -102,6 +102,24 @@ struct GoldenNestedAnonymous
     int trailing;
 };
 
+// Nested anonymous aggregates inside an anonymous struct. The union members
+// share offset 0 of the inner aggregate, while the struct still advances its
+// own tail. A parser that groups by repeated offsets alone can mistake this for
+// one outer union group.
+struct GoldenAnonymousStructWithUnion
+{
+    struct
+    {
+        union
+        {
+            int asInt;
+            float asFloat;
+        };
+        int tail;
+    };
+    int trailing;
+};
+
 // A named nested UDT nested two levels deep must keep each level's body
 // indentation and must not push the enclosing member list one level deeper
 // after the nested block closes.
@@ -220,6 +238,7 @@ extern "C" __declspec(dllexport) int GoldenFixtureAnchor(GoldenDerived *d,
                                                          GoldenRenderItemLike *ril,
                                                          GoldenNestedAnonymous *na,
                                                          GoldenNestedWithAnonymous *nwa,
+                                                         GoldenAnonymousStructWithUnion *asu,
                                                          GoldenBitfield *b,
                                                          GoldenNested *n,
                                                          GoldenWithVTable *v,
@@ -235,7 +254,8 @@ extern "C" __declspec(dllexport) int GoldenFixtureAnchor(GoldenDerived *d,
     return d->derived + a->asInt + ft->leading + ft->second +
            lfu->leading + lfu->second + lfu->asInt +
            ril->mRenderObjectType + ril->mZPos + (ril->mPlant ? 1 : 0) +
-           na->trailing + nwa->value.payload.asInt + static_cast<int>(b->low) + n->inner.value +
+           na->trailing + nwa->value.payload.asInt + asu->trailing + asu->asInt +
+           static_cast<int>(b->low) + n->inner.value +
            v->payload + static_cast<int>(t->concrete.value) +
            static_cast<int>(te->concrete.value) + ti->value +
            ie->payload +
