@@ -440,17 +440,6 @@ TypeLayoutModel TypeLayoutModel::Build(const ClassInfo& type,
             if (member.isAnonymous) {
                 AddIssue(model.issues, L"anonymous_type", member.name, true);
             }
-            if (!member.isStatic &&
-                member.typeRef.kind == TypeRefKind::Pointer) {
-                const std::wstring pointerTarget = PDBHeaderGenerator::RenderDeclaration(
-                    member.typeRef.child ? *member.typeRef.child : member.typeRef, L"", true);
-                if (!pointerTarget.empty() && !IsBuiltInType(pointerTarget) &&
-                    !FindClass(pointerTarget, module) &&
-                    !ContainsTemplateSyntax(pointerTarget)) {
-                    AddIssue(model.issues, L"external_type", pointerTarget, true,
-                             true);
-                }
-            }
             InspectTypeRef(member.typeRef, module, model.issues);
         }
 

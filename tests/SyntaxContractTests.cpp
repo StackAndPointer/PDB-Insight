@@ -534,6 +534,66 @@ int main() {
         std::wcerr << L"External-only dependency must grade layout-only, not unresolved.\n";
         return 38;
     }
+    bool externalDependencyRequiresDeclaration = false;
+    for (const auto& issue : externalDependencyLayout.issues) {
+        if (issue.code == L"external_type" &&
+            issue.requiresExternalDeclaration) {
+            externalDependencyRequiresDeclaration = true;
+        }
+    }
+    if (!externalDependencyRequiresDeclaration) {
+        std::wcerr << L"External pointer dependencies must require a declaration.\n";
+        return 43;
+    }
+
+    // An unresolved wrapper must not hide the wrapper's own target identity.
+    // Pointer and reference wrappers are transparent for grading: the target
+    // decides whether the member is a resolvable external dependency or an
+    // unrepairable unresolved identity. This mirrors DIA output where the
+    // pointee symbol exists but its spelling does not.
+    ClassInfo unresolvedWrapperType;
+    unresolvedWrapperType.name = L"UnresolvedWrapper";
+    unresolvedWrapperType.isStruct = true;
+    unresolvedWrapperType.size = 8;
+    MemberVariableInfo unresolvedWrapperMember;
+    unresolvedWrapperMember.name = L"wrapper";
+    unresolvedWrapperMember.type = L"MissingExternal *";
+    unresolvedWrapperMember.typeRef.kind = TypeRefKind::Pointer;
+    unresolvedWrapperMember.typeRef.name = L"MissingExternal *";
+    unresolvedWrapperMember.typeRef.isUnresolved = true;
+    unresolvedWrapperMember.typeRef.child = std::make_shared<TypeRef>();
+    unresolvedWrapperMember.typeRef.child->kind = TypeRefKind::Named;
+    unresolvedWrapperMember.typeRef.child->name = L"MissingExternal";
+    unresolvedWrapperMember.offset = 0;
+    unresolvedWrapperMember.typeSize = 8;
+    unresolvedWrapperMember.typeSizeKnown = true;
+    unresolvedWrapperType.members.push_back(unresolvedWrapperMember);
+    ModuleInfo unresolvedWrapperModule;
+    const TypeLayoutModel unresolvedWrapperLayout = TypeLayoutModel::Build(
+        unresolvedWrapperType, &unresolvedWrapperModule, false, false);
+    if (unresolvedWrapperLayout.grade != ReconstructionGrade::LayoutOnly) {
+        std::wcerr << L"Unresolved pointer wrappers with external targets must grade layout-only.\n";
+        return 44;
+    }
+    bool unresolvedWrapperRequiresDeclaration = false;
+    bool unresolvedWrapperHasUnresolvedIdentity = false;
+    bool unresolvedWrapperHasExternalDependency = false;
+    for (const auto& issue : unresolvedWrapperLayout.issues) {
+        if (issue.code == L"external_type" &&
+            issue.requiresExternalDeclaration) {
+            unresolvedWrapperRequiresDeclaration = true;
+            unresolvedWrapperHasExternalDependency = true;
+        }
+        if (issue.code == L"unresolved_type" && issue.blocksCompile) {
+            unresolvedWrapperHasUnresolvedIdentity = true;
+        }
+    }
+    if (!unresolvedWrapperRequiresDeclaration ||
+        !unresolvedWrapperHasExternalDependency ||
+        unresolvedWrapperHasUnresolvedIdentity) {
+        std::wcerr << L"Unresolved pointer wrappers must not turn external targets into unresolved identities.\n";
+        return 45;
+    }
 
     ClassInfo unresolvedIdentityType;
     unresolvedIdentityType.name = L"UnresolvedIdentity";
@@ -558,6 +618,25 @@ int main() {
     if (unresolvedIdentityLayout.grade != ReconstructionGrade::Unresolved) {
         std::wcerr << L"Unknown type identity must remain graded unresolved.\n";
         return 39;
+    }
+    ClassInfo unresolvedWrapperIdentityType;
+    unresolvedWrapperIdentityType.name = L"UnresolvedWrapperIdentity";
+    unresolvedWrapperIdentityType.isStruct = true;
+    unresolvedWrapperIdentityType.size = 8;
+    MemberVariableInfo unresolvedWrapperIdentityMember =
+        unresolvedPointerMember;
+    unresolvedWrapperIdentityMember.name = L"unknownWrapper";
+    unresolvedWrapperIdentityMember.typeRef.isUnresolved = true;
+    unresolvedWrapperIdentityType.members.push_back(
+        unresolvedWrapperIdentityMember);
+    ModuleInfo unresolvedWrapperIdentityModule;
+    const TypeLayoutModel unresolvedWrapperIdentityLayout =
+        TypeLayoutModel::Build(unresolvedWrapperIdentityType,
+                               &unresolvedWrapperIdentityModule, false, false);
+    if (unresolvedWrapperIdentityLayout.grade !=
+        ReconstructionGrade::Unresolved) {
+        std::wcerr << L"Unresolved pointer wrappers with unresolved targets must stay unresolved.\n";
+        return 46;
     }
 
     // MemberKind is the single canonical classification consumed by header,
@@ -767,4 +846,3 @@ int main() {
     std::wcout << L"Syntax contract checks passed.\n";
     return 0;
 }
-
