@@ -9,8 +9,8 @@ semantic reconstruction, not source-level restoration.
 | --- | --- |
 | `exact` | Type size and member layout are complete, and emitted declarations should compile with minimal external dependencies. |
 | `partial` | Member layout is complete, but template arguments, anonymous names, or external type spellings are incomplete. |
-| `layout-only` | Size and offsets are trustworthy, but names or declaration forms may not be source-compatible. |
-| `unresolved` | The PDB does not contain enough information to reconstruct the type reliably. |
+| `layout-only` | Size and offsets are trustworthy, but the declaration needs a caller-supplied dependency (external type/base) or carries reconstructed offsets, so it is not source-compatible on its own. |
+| `unresolved` | The type identity itself is unknown (unresolved type, anonymous name, cyclic base), so even the reconstructed layout cannot be trusted. |
 
 Every generated header starts with the grade and a list of known issues. JSON
 exports expose the same information in each type's `grade` and `issues` fields,
@@ -27,10 +27,17 @@ offsets, bitfield positions, vtable slots, and structured compileability against
 compile-blocked are also compiled with the local fixture headers as an
 independent gate.
 
-Grade precedence is conservative: any unresolved or external type issue keeps a
-type at `unresolved`, even when the same declaration also contains a readable
-template instantiation. A type is only `partial` when its remaining gaps are
-limited to template spelling or anonymous naming.
+Grade precedence is conservative and, critically, distinguishes a *resolvable*
+gap from an *unrepairable* one. A `layout-only` type has trustworthy
+size/offsets but cannot compile standalone: an external type, external base, or
+virtual base must be supplied, or an offset had to be reconstructed. Supplying
+the missing declaration raises it toward `exact`/`partial`; it is never silently
+claimed as `exact`. An `unresolved` type is different in kind: the type identity
+itself is unknown, so no caller action can make the emitted layout trustworthy.
+An unresolved identity therefore wins over template spelling, and a type is only
+`partial` when its remaining gaps are limited to template spelling or anonymous
+naming. `requiresExternalDeclarations` marks the `layout-only` dependency case so
+automation can tell the two apart without parsing issue codes.
 
 ## Type Coverage
 
@@ -45,7 +52,8 @@ limited to template spelling or anonymous naming.
 | Enums | `exact` or `partial` | Underlying type and values are emitted. Scoped and anonymous names can differ from source. |
 | Instantiated templates | `partial` | Concrete instantiations keep the readable specialization name, such as `GoldenTemplate<int>`, and are graded partial because original template parameter names are generally unavailable. |
 | Uninstantiated templates | `unresolved` | PDBs usually do not contain enough source information to reconstruct these. If DIA gives no usable type spelling, the declaration carries a `/* template-param */` placeholder instead of a guessed name. |
-| External or forward-declared types | `layout-only` or `unresolved` | Output may need user-provided declarations or include files. |
+| External or forward-declared types | `layout-only` | Output needs a user-provided declaration or include file; the offsets are otherwise trustworthy. |
+| Unknown type identity (DIA gave no usable spelling) | `unresolved` | No caller action can repair the missing identity; the declaration carries a `/* template-param */` placeholder and reports `unresolved_type`. |
 | Function pointer and complex declarators | `partial` | Structured type references preserve arrays, pointers, references, and calling conventions; spelling can still require review. |
 
 ## Calling Conventions

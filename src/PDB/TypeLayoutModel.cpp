@@ -169,22 +169,41 @@ void InspectTypeRef(const TypeRef& type, const ModuleInfo* module,
 void ClassifyGrade(std::vector<TypeLayoutIssue>& issues,
                    ReconstructionGrade* grade) {
     if (!grade) return;
-    // A declaration that contains an unresolved type identity can never be
-    // classified as merely partial, regardless of issue order. Track the
-    // strongest signal explicitly so an unresolved member is not overwritten
-    // by a later template-instance issue.
+    // Four grades, in descending order of trust:
+    //   exact      - nothing below applies
+    //   partial    - template/anonymous spelling gaps, declaration still compiles
+    //   layout-only- size/offsets trustworthy, but a dependency must be supplied
+    //   unresolved - type identity itself is unknown, so even the layout is a guess
+    //
+    // The key distinction is *why* a declaration is blocked. An external
+    // dependency (`requiresExternalDeclaration`) is a resolvable gap: supplying
+    // the include/forward-declaration makes the declaration compile, so the
+    // layout stays trustworthy and the grade is `layout-only`. An unresolved
+    // type identity cannot be repaired by the caller, so it is `unresolved`.
+    // Track the strongest signal explicitly so a later partial/layout issue
+    // cannot overwrite an already-established stronger one.
     bool unresolved = false;
-    bool partial = false;
     bool layoutOnly = false;
+    bool partial = false;
     for (const auto& issue : issues) {
-        if (issue.blocksCompile) {
+        if (issue.code == L"unresolved_type" || issue.code == L"anonymous_type" ||
+            issue.code == L"cyclic_base" || issue.code == L"depth_limit") {
+            unresolved = true;
+        } else if (issue.code == L"external_type" ||
+                   issue.code == L"external_base" ||
+                   issue.code == L"virtual_base") {
+            // External/virtual dependencies block a standalone compile but do
+            // not invalidate the recovered offsets.
+            layoutOnly = true;
+        } else if (issue.blocksCompile) {
+            // Unknown blocking issue: be conservative.
             unresolved = true;
         }
+
         if (issue.code == L"template_instance") {
             partial = true;
         } else if (issue.code == L"offset_unknown" ||
                    issue.code == L"offset_reconstructed" ||
-                   issue.code == L"virtual_base" ||
                    issue.code == L"bitfield" ||
                    issue.code == L"vtable_slot") {
             layoutOnly = true;
@@ -192,10 +211,10 @@ void ClassifyGrade(std::vector<TypeLayoutIssue>& issues,
     }
     if (unresolved) {
         *grade = ReconstructionGrade::Unresolved;
-    } else if (partial) {
-        *grade = ReconstructionGrade::Partial;
     } else if (layoutOnly) {
         *grade = ReconstructionGrade::LayoutOnly;
+    } else if (partial) {
+        *grade = ReconstructionGrade::Partial;
     }
 }
 

@@ -853,6 +853,16 @@ $externalBaseType = @($externalBaseLayout.types | Where-Object { $_.name -eq 'Go
 if (-not $externalBaseType) {
     throw 'External-base JSON export is missing GoldenInheritsExternal.'
 }
+if ($externalBaseType.grade -ne 'layout-only') {
+    throw "GoldenInheritsExternal grade was '$($externalBaseType.grade)', expected 'layout-only'."
+}
+$externalBaseIssueCodes = @($externalBaseType.issues | ForEach-Object { $_.code })
+if ($externalBaseIssueCodes -notcontains 'external_base') {
+    throw 'GoldenInheritsExternal must report external_base as the reason it is layout-only.'
+}
+if ($externalBaseType.compileability.requiresExternalDeclarations -ne $true) {
+    throw 'GoldenInheritsExternal must report that a supplied base declaration unblocks compilation.'
+}
 
 $mixedHeaderPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot 'GoldenTemplateWithExternal.h'))
 Invoke-PdbInsight @('--no-cache', '-e', 'header', '-c', 'GoldenTemplateWithExternal', '-o', $mixedHeaderPath, $fixturePdb) | Out-Null
@@ -871,13 +881,28 @@ if ($mixedHeader -notmatch 'partial') {
     throw 'A type with a readable template instantiation and an external pointer target must be graded partial.'
 }
 
-# Grade precedence: a type carrying any unresolved/external issue must never be
-# downgraded to partial, regardless of issue order or additional template data.
+# Grade precedence. The four grades encode *why* a declaration is weak, and the
+# distinction is load-bearing:
+#   - unresolved_type / anonymous_type / cyclic_base => `unresolved`, because
+#     the caller cannot repair a missing identity.
+#   - external_type / external_base / virtual_base => `layout-only`, because the
+#     offsets are real and supplying a declaration unblocks the compile.
+#   - nothing above but template spelling gaps => `partial`.
+# This loop pins that contract so a future issue-type change cannot silently
+# collapse the taxonomy back into "everything unknown is unresolved".
 foreach ($type in @($layout.types)) {
     $codes = @($type.issues | ForEach-Object { $_.code })
-    $hasUnresolved = $codes -contains 'unresolved_type' -or $codes -contains 'external_type' -or $codes -contains 'anonymous_type' -or $codes -contains 'external_base'
-    if ($hasUnresolved -and $type.grade -ne 'unresolved') {
-        throw "Type '$($type.name)' has unresolved issues but was graded '$($type.grade)'."
+    $hasUnresolvedIdentity = $codes -contains 'unresolved_type' -or
+        $codes -contains 'anonymous_type'
+    $hasResolvableDependency = $codes -contains 'external_type' -or
+        $codes -contains 'external_base' -or
+        $codes -contains 'virtual_base'
+    if ($hasUnresolvedIdentity -and $type.grade -ne 'unresolved') {
+        throw "Type '$($type.name)' has unresolved identity issues but was graded '$($type.grade)'."
+    }
+    if ($hasResolvableDependency -and -not $hasUnresolvedIdentity -and
+        $type.grade -ne 'layout-only') {
+        throw "Type '$($type.name)' has only a resolvable dependency but was graded '$($type.grade)', expected 'layout-only'."
     }
 }
 

@@ -507,6 +507,59 @@ int main() {
         return 31;
     }
 
+    // Grade precedence is a machine-readable contract. An external dependency
+    // is resolvable by supplying a declaration, so it must grade `layout-only`,
+    // not `unresolved`; an unknown type identity must stay `unresolved` even
+    // when a later template issue would otherwise push it to `partial`.
+    ClassInfo externalDependencyType;
+    externalDependencyType.name = L"ExternalDependent";
+    externalDependencyType.isStruct = true;
+    externalDependencyType.size = 4;
+    MemberVariableInfo externalPointerMember;
+    externalPointerMember.name = L"external";
+    externalPointerMember.type = L"MissingExternal *";
+    externalPointerMember.typeRef.kind = TypeRefKind::Pointer;
+    externalPointerMember.typeRef.name = L"MissingExternal *";
+    externalPointerMember.typeRef.child = std::make_shared<TypeRef>();
+    externalPointerMember.typeRef.child->kind = TypeRefKind::Named;
+    externalPointerMember.typeRef.child->name = L"MissingExternal";
+    externalPointerMember.offset = 0;
+    externalPointerMember.typeSize = 8;
+    externalPointerMember.typeSizeKnown = true;
+    externalDependencyType.members.push_back(externalPointerMember);
+    ModuleInfo externalDependencyModule;
+    const TypeLayoutModel externalDependencyLayout = TypeLayoutModel::Build(
+        externalDependencyType, &externalDependencyModule, false, false);
+    if (externalDependencyLayout.grade != ReconstructionGrade::LayoutOnly) {
+        std::wcerr << L"External-only dependency must grade layout-only, not unresolved.\n";
+        return 38;
+    }
+
+    ClassInfo unresolvedIdentityType;
+    unresolvedIdentityType.name = L"UnresolvedIdentity";
+    unresolvedIdentityType.isStruct = true;
+    unresolvedIdentityType.size = 4;
+    MemberVariableInfo unresolvedPointerMember;
+    unresolvedPointerMember.name = L"unknown";
+    unresolvedPointerMember.type = L"MissingUnknown *";
+    unresolvedPointerMember.typeRef.kind = TypeRefKind::Pointer;
+    unresolvedPointerMember.typeRef.name = L"MissingUnknown *";
+    unresolvedPointerMember.typeRef.child = std::make_shared<TypeRef>();
+    unresolvedPointerMember.typeRef.child->kind = TypeRefKind::Named;
+    unresolvedPointerMember.typeRef.child->name = L"MissingUnknown";
+    unresolvedPointerMember.typeRef.child->isUnresolved = true;
+    unresolvedPointerMember.offset = 0;
+    unresolvedPointerMember.typeSize = 8;
+    unresolvedPointerMember.typeSizeKnown = true;
+    unresolvedIdentityType.members.push_back(unresolvedPointerMember);
+    ModuleInfo unresolvedIdentityModule;
+    const TypeLayoutModel unresolvedIdentityLayout = TypeLayoutModel::Build(
+        unresolvedIdentityType, &unresolvedIdentityModule, false, false);
+    if (unresolvedIdentityLayout.grade != ReconstructionGrade::Unresolved) {
+        std::wcerr << L"Unknown type identity must remain graded unresolved.\n";
+        return 39;
+    }
+
     // Type-recovery declarations must flow through the shared render path, not
     // only stay in the override store.
     TypeOverrideStore::GetInstance().Clear();
