@@ -993,7 +993,7 @@ if ($added[0].breaking -ne $false) {
 }
 # Member- and vtable-level changes must always name the affected symbol; only
 # whole-type additions/removals legitimately have no member detail.
-$memberChangeKinds = @('member-added','member-removed','member-offset-changed','member-size-changed','member-type-changed','virtual-function-added','virtual-function-removed','virtual-function-index-changed')
+$memberChangeKinds = @('member-overlap-changed','member-added','member-removed','member-offset-changed','member-size-changed','member-type-changed','virtual-function-added','virtual-function-removed','virtual-function-index-changed')
 $emptyDetail = @($abiDiff.changes | Where-Object {
     $memberChangeKinds -contains $_.kind -and [string]::IsNullOrWhiteSpace([string]$_.detail)
 })
@@ -1007,6 +1007,23 @@ if ($derivedSize.Count -ne 1 -or $derivedSize[0].before -ne '0xc' -or $derivedSi
 $derivedMemberType = @($abiDiff.changes | Where-Object { $_.kind -eq 'member-type-changed' -and $_.type -eq 'GoldenDerived' -and $_.detail -eq 'derived' })
 if ($derivedMemberType.Count -ne 1 -or $derivedMemberType[0].after -ne 'long long') {
     throw 'ABI diff must report the GoldenDerived member type change to long long.'
+}
+# Flattened anonymous-union membership must participate in ABI diffing. A v2
+# that adds another alias to a union group is an ABI-visible overlap change even
+# though no named member offset moves, and the raw ClassInfo member list would
+# not have exposed it.
+$flattenedOverlap = @($abiDiff.changes | Where-Object { $_.kind -eq 'member-overlap-changed' -and $_.type -eq 'GoldenFlattenedUnionTail' })
+if ($flattenedOverlap.Count -lt 1) {
+    throw 'ABI diff must report the added anonymous-union alias as a member-overlap change.'
+}
+if ($flattenedOverlap[0].breaking -ne $true -or $flattenedOverlap[0].after -ne '6') {
+    throw 'ABI diff must treat the new union alias as a breaking overlap change with 6 aliases.'
+}
+# The union alias participates as a real member as well, not only as an overlap
+# count, so tooling can name the added field.
+$scoreAlias = @($abiDiff.changes | Where-Object { $_.kind -eq 'member-added' -and $_.type -eq 'GoldenFlattenedUnionTail' -and $_.detail -eq 'asScore' })
+if ($scoreAlias.Count -ne 1) {
+    throw 'ABI diff must surface the added anonymous-union alias as a member addition.'
 }
 $derivedBaseMove = @($abiDiff.changes | Where-Object {
     $_.kind -eq 'base-changed' -and

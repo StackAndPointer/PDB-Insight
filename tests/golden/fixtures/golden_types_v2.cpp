@@ -59,6 +59,7 @@ struct GoldenFlattenedUnionTail
         void *asZombie;
         void *asCoin;
         int asGridY;
+        long long asScore;
     };
 };
 

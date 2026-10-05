@@ -9,6 +9,7 @@ enum class AbiChangeKind {
     TypeRemoved,
     TypeSizeChanged,
     BaseChanged,
+    MemberOverlapChanged,
     MemberAdded,
     MemberRemoved,
     MemberOffsetChanged,

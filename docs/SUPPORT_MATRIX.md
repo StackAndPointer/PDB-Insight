@@ -134,7 +134,7 @@ what each surface guarantees.
 | Rust | Layout-complete | `#[repr(C)]` structs; explicit field offsets preserved; flattened anonymous unions flagged because `repr(C)` cannot express overlap. |
 | C# | Layout-complete | `[StructLayout(LayoutKind.Explicit)]` with `[FieldOffset]` per member, so overlapping anonymous-union members and padded bases are preserved exactly. |
 | Template / scripted | Model variables | `{{type.template.*}}` exposes recovered template instance base name and arguments; issue and type filters select records. |
-| ABI diff JSON | Model diff | Added/removed types and members, offset/size changes, base changes, and vtable index changes, with a `breaking` flag. |
+| ABI diff JSON | Model diff | Added/removed types and members, offset/size/type changes, base changes, vtable index changes, and flattened anonymous-union overlap changes (`member-overlap-changed`), with a `breaking` flag. |
 
 | Format | Intended use |
 | --- | --- |
@@ -186,12 +186,15 @@ looking at that row.
 ## ABI Diff Semantics
 
 ABI diff reports type additions and removals, size changes, base changes,
-member additions and removals, offset and size changes, member type changes,
-and virtual-function additions, removals, and index changes.
+member additions and removals, offset/size/type changes, virtual-function
+additions, removals, and index changes, and flattened anonymous-union alias
+changes. Membership is taken from the shared `TypeLayoutModel`, not the raw
+`ClassInfo` list, so DIA-flattened anonymous-union members and base-expanded
+members participate in the diff instead of being silently ignored.
 
 Breaking changes are marked conservatively. Removing a type or member, changing
-an offset or size, changing a base class, and changing a vtable slot are treated
-as breaking. Adding a type is non-breaking.
+an offset, size, or type, changing a base class, changing a vtable slot, and
+changing an anonymous-union overlap group are treated as breaking. Adding a type is non-breaking.
 
 Unnamed members are not matched by name during diffing; they are omitted from
 member comparisons rather than compared against unrelated anonymous members.
