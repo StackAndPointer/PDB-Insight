@@ -45,9 +45,16 @@ BOOL InitInstance(HINSTANCE hInstance, int nCmdShow, LPWSTR lpCmdLine) {
         return FALSE;
     }
 
-    if (!LoadLibraryW(L"riched20.dll")) {
-        MessageBoxW(nullptr, L"Failed to load riched20.dll!", L"Error", MB_OK | MB_ICONERROR);
-        return FALSE;
+    // RichEdit 2.0 (riched20.dll / RichEdit20W) silently drops character
+    // formatting past roughly 32K of text, which left large header-view
+    // documents half-coloured. RichEdit 4.1 (msftedit.dll) has no such limit
+    // and is present on every supported Windows version.
+    if (!LoadLibraryW(L"msftedit.dll")) {
+        if (!LoadLibraryW(L"riched20.dll")) {
+            MessageBoxW(nullptr, L"Failed to load msftedit.dll or riched20.dll!",
+                        L"Error", MB_OK | MB_ICONERROR);
+            return FALSE;
+        }
     }
 
     ConfigManager::GetInstance().Load();

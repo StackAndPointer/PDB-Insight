@@ -345,7 +345,16 @@ bool ApplyHeaderRenderPlan(HWND hRichEdit, const HeaderRenderPlan& plan) {
         const size_t end = (std::min)(
             MapRichEditModelOffset(plan.text, span.end), controlLength);
         if (start >= end) continue;
-        const COLORREF color = SyntaxColorForKind(span.kind, plan.defaultColor);
+        COLORREF color = plan.defaultColor;
+        switch (span.kind) {
+        case SyntaxKind::Keyword: color = RGB(0, 0, 255); break;
+        case SyntaxKind::Type: color = RGB(43, 145, 175); break;
+        case SyntaxKind::Function: color = RGB(121, 94, 38); break;
+        case SyntaxKind::QualifiedIdentifier: color = RGB(38, 127, 153); break;
+        case SyntaxKind::Comment: color = RGB(0, 128, 0); break;
+        case SyntaxKind::Literal: color = RGB(163, 21, 21); break;
+        default: break;
+        }
         SetRichEditRangeColor(hRichEdit, static_cast<LONG>(start),
                               static_cast<LONG>(end), color);
     }

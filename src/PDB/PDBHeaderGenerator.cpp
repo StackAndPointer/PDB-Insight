@@ -97,19 +97,49 @@ void AppendDeclarationAnnotated(std::wostringstream& ss, const TypeRef& type,
     const std::wstring rendered = PDBHeaderGenerator::RenderDeclaration(type, name);
     const size_t begin = ss.str().size();
     ss << rendered;
-    const std::wstring typeSpelling = PDBHeaderGenerator::RenderDeclaration(type, L"");
-    if (!typeSpelling.empty()) {
-        const size_t pos = rendered.find(typeSpelling);
-        if (pos != std::wstring::npos) {
-            spans->push_back({ begin + pos, begin + pos + typeSpelling.size(),
-                               SyntaxKind::Type });
+    // Render the same declarator with a sentinel in the name slot. Comparing the
+    // two spellings lets us record the exact type-name range even for compound
+    // declarators such as arrays and function pointers, where rendering with an
+    // empty name produces a different string than the named declaration.
+    const std::wstring sentinel = L"__pdb_insight_declarator__";
+    const std::wstring sentinelRendered =
+        PDBHeaderGenerator::RenderDeclaration(type, sentinel);
+    const size_t sentinelPos = sentinelRendered.find(sentinel);
+    // For a Named type the renderer joins the base type and the declarator with
+    // a space; that separator belongs to neither span, so trim it from the type
+    // range. Pointer/array/function decorations attached to the name are kept
+    // with the type spelling (a leading space is the only thing trimmed).
+    size_t typeEnd = sentinelPos == std::wstring::npos ? 0 : sentinelPos;
+    while (typeEnd > 0 && sentinelRendered[typeEnd - 1] == L' ') --typeEnd;
+    if (sentinelPos != std::wstring::npos &&
+        sentinelRendered.size() - sentinel.size() + name.size() == rendered.size() &&
+        rendered.compare(0, typeEnd, sentinelRendered, 0, typeEnd) == 0) {
+        // The type spelling is everything before the declarator name, and the
+        // middle is the declared name. Record both from the model.
+        if (typeEnd != 0) {
+            spans->push_back({ begin, begin + typeEnd, SyntaxKind::Type });
         }
-    }
-    if (!name.empty()) {
-        const size_t pos = rendered.rfind(name);
-        if (pos != std::wstring::npos) {
-            spans->push_back({ begin + pos, begin + pos + name.size(),
+        if (!name.empty()) {
+            spans->push_back({ begin + sentinelPos, begin + sentinelPos + name.size(),
                                SyntaxKind::Identifier });
+        }
+    } else {
+        // Fallback for declarators the sentinel cannot be embedded in: record
+        // the leading type spelling and the last occurrence of the name.
+        const std::wstring typeSpelling = PDBHeaderGenerator::RenderDeclaration(type, L"");
+        if (!typeSpelling.empty()) {
+            const size_t pos = rendered.find(typeSpelling);
+            if (pos != std::wstring::npos) {
+                spans->push_back({ begin + pos, begin + pos + typeSpelling.size(),
+                                   SyntaxKind::Type });
+            }
+        }
+        if (!name.empty()) {
+            const size_t pos = rendered.rfind(name);
+            if (pos != std::wstring::npos) {
+                spans->push_back({ begin + pos, begin + pos + name.size(),
+                                   SyntaxKind::Identifier });
+            }
         }
     }
     if (type.kind == TypeRefKind::Function && !name.empty()) {
@@ -1098,6 +1128,7 @@ std::wstring PDBHeaderGenerator::GenerateClassHeaderViewDocument(
 
     // Declaration body: model-anchored spans come from the annotated generator.
     const size_t declarationBegin = ss.str().size();
+    const size_t spansBeforeDeclaration = spans.size();
     std::wstring declarationText;
     if (classInfo.isUnion) {
         declarationText = GenerateUnionDeclarationAnnotated(
@@ -1113,17 +1144,17 @@ std::wstring PDBHeaderGenerator::GenerateClassHeaderViewDocument(
             spans);
     }
     // Spans appended by the annotated generators are relative to the
-    // declaration text; rebase them onto the document stream.
-    if (declarationBegin != 0) {
-        for (auto& span : spans) {
-            if (span.begin >= declarationBegin) continue;
-            span.begin += declarationBegin;
-            span.end += declarationBegin;
-        }
+    // declaration text. Rebase only those; the banner spans above are already
+    // document-relative, and shifting them again moved highlight colors onto
+    // the wrong characters.
+    for (size_t i = spansBeforeDeclaration; i < spans.size(); ++i) {
+        spans[i].begin += declarationBegin;
+        spans[i].end += declarationBegin;
     }
     ss << declarationText;
 
-    // Virtual-function table.
+    // Virtual-function table. These spans are recorded with ss.str().size(),
+    // so they are already document-relative and need no rebasing.
     if (!classInfo.virtualFunctions.empty()) {
         ss << L"\r\n"
            << lang.GetString(L"comment_virtual_function_table",

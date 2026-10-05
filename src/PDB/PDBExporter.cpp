@@ -62,8 +62,11 @@ void AppendLayoutMemberForObjectExport(std::wostringstream& out,
         return;
     }
     out << pad
-        << PDBHeaderGenerator::RenderDeclaration(member.typeRef, member.name, true)
-        << L";";
+        << PDBHeaderGenerator::RenderDeclaration(member.typeRef, member.name, true);
+    if (member.isBitfield && member.bitSize > 0) {
+        out << L" : " << member.bitSize;
+    }
+    out << L";";
     if (member.offsetKnown) out << L" // offset " << member.offset;
     out << L"\r\n";
 }

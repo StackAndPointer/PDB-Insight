@@ -75,9 +75,6 @@
     <ClInclude Include="src\Managers\HeaderRenderPlan.h">
       <Filter>头文件</Filter>
     </ClInclude>
-    <ClInclude Include="src\Syntax\SyntaxToken.h">
-      <Filter>头文件</Filter>
-    </ClInclude>
     <ClInclude Include="src\Managers\ListViewManager.h">
       <Filter>头文件</Filter>
     </ClInclude>
@@ -165,9 +162,6 @@
       <Filter>源文件</Filter>
     </ClCompile>
     <ClCompile Include="src\Managers\HeaderSyntaxSpans.cpp">
-      <Filter>源文件</Filter>
-    </ClCompile>
-    <ClCompile Include="src\Syntax\SyntaxToken.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
     <ClCompile Include="src\Managers\ListViewManager.cpp">
