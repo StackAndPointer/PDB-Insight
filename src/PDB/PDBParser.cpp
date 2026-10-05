@@ -1427,39 +1427,30 @@ void PDBParser::DetectFlattenedAnonymousUnionMembers(
 }
 void PDBParser::ReconstructMemberOffsetsIfNeeded(std::vector<MemberVariableInfo>& members,
                                                  bool ownerIsUnion) {
-    // Some PDBs report 0 for every non-static member of a class. Other broken
-    // layouts report 0 for a leading run of ordinary members before real
-    // offsets appear.
-    // Repeated offsets are also the norm for flattened anonymous unions, so
-    // only rebuild the unambiguous all-zero prefix and stop before any member
-    // that already has a real offset or belongs to a detected union group.
+    // Some PDBs report 0 for every non-static member of a class. Repeated
+    // offsets are also the norm for flattened anonymous unions, so only the
+    // unambiguous all-zero signature may be rebound. A leading 0x0 prefix
+    // followed by real offsets is normal layout data (for example a first
+    // member at 0, a second at 4, then a flattened union at 8), not a broken
+    // class-wide offset table.
     if (ownerIsUnion) {
         return;
     }
 
-    size_t zeroPrefixEnd = 0;
-    while (zeroPrefixEnd < members.size()) {
-        const MemberVariableInfo& member = members[zeroPrefixEnd];
-        if (member.isStatic || member.offset < 0) break;
-        if (member.isUnionMember) break;
-        if (member.offset != 0 || !member.typeSizeKnown || member.typeSize == 0) {
-            break;
+    size_t instanceCount = 0;
+    for (const auto& member : members) {
+        if (member.isStatic || member.offset < 0) continue;
+        ++instanceCount;
+        if (member.offset != 0) {
+            return;
         }
-        ++zeroPrefixEnd;
     }
-    if (zeroPrefixEnd < 2) {
+    if (instanceCount < 2) {
         return;
     }
 
-    // If the zero run is the entire record, it is the classic all-zero PDB
-    // signature and can still be rebuilt. If real offsets follow, only rebuild
-    // the broken prefix and leave the rest of the PDB layout untouched.
-    bool rebuildWholeRecord = zeroPrefixEnd == members.size();
-
     LONG runningOffset = 0;
-    for (size_t index = 0; index < (rebuildWholeRecord ? members.size() : zeroPrefixEnd);
-         ++index) {
-        MemberVariableInfo& member = members[index];
+    for (auto& member : members) {
         if (member.isStatic || member.offset < 0) continue;
 
         if (!member.typeSizeKnown || member.typeSize == 0) {

@@ -230,7 +230,7 @@ $expectedPath = Join-Path $repoRoot 'tests\golden\expected\layout.json'
 $expected = Get-Content -LiteralPath $expectedPath -Raw -Encoding UTF8 | ConvertFrom-Json
 $formatRunStamp = [DateTime]::UtcNow.Ticks
 
-foreach ($typeName in @('GoldenDerived','GoldenAnonymous','GoldenFlattenedUnionTail','GoldenNestedAnonymous','GoldenBitfield','GoldenNested','GoldenWithVTable')) {
+foreach ($typeName in @('GoldenDerived','GoldenAnonymous','GoldenFlattenedUnionTail','GoldenLeadingThenFlattenedUnion','GoldenRenderItemLike','GoldenNestedAnonymous','GoldenBitfield','GoldenNested','GoldenWithVTable')) {
     $headerPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot "$typeName-$formatRunStamp.h"))
     Invoke-PdbInsight @('--no-cache', '-e', 'header', '-c', $typeName, '-o', $headerPath, $fixturePdb) | Out-Null
     $headerDeadline = (Get-Date).AddSeconds(10)
@@ -290,6 +290,20 @@ Assert-Contains $flattenedTailHeader 'void *asGameObject; // 0x8' 'GoldenFlatten
 Assert-Contains $flattenedTailHeader 'int asGridY; // 0x8' 'GoldenFlattenedUnionTail overlapping tail must keep the shared offset'
 Assert-NotContains $flattenedTailHeader '(reconstructed)' 'GoldenFlattenedUnionTail offsets must not be reconstructed'
 Assert-Contains $flattenedTailHeader 'union' 'GoldenFlattenedUnionTail must render its overlapping tail as a union'
+
+$leadingUnionHeader = Get-Content -LiteralPath (Join-Path $exportRoot "GoldenLeadingThenFlattenedUnion-$formatRunStamp.h") -Raw -Encoding UTF8
+Assert-Contains $leadingUnionHeader 'int leading; // 0x0' 'GoldenLeadingThenFlattenedUnion leading member must stay at 0x0'
+Assert-Contains $leadingUnionHeader 'int second; // 0x4' 'GoldenLeadingThenFlattenedUnion second member must stay at 0x4'
+Assert-Contains $leadingUnionHeader 'float asFloat; // 0x8' 'GoldenLeadingThenFlattenedUnion union member must stay at 0x8'
+Assert-NotContains $leadingUnionHeader '(reconstructed)' 'GoldenLeadingThenFlattenedUnion offsets must not be reconstructed'
+Assert-NotContains $leadingUnionHeader 'asFloat; // 0x0' 'GoldenLeadingThenFlattenedUnion leading pair must not be collapsed into an all-zero record'
+Assert-Contains $leadingUnionHeader 'union' 'GoldenLeadingThenFlattenedUnion must render its overlapping tail as a union'
+
+$renderItemLikeHeader = Get-Content -LiteralPath (Join-Path $exportRoot "GoldenRenderItemLike-$formatRunStamp.h") -Raw -Encoding UTF8
+Assert-Contains $renderItemLikeHeader 'int mRenderObjectType; // 0x0' 'GoldenRenderItemLike first member must stay at 0x0'
+Assert-Contains $renderItemLikeHeader 'int mZPos; // 0x4' 'GoldenRenderItemLike second member must stay at 0x4'
+Assert-Contains $renderItemLikeHeader 'void *mPlant; // 0x8' 'GoldenRenderItemLike union member must stay at 0x8'
+Assert-NotContains $renderItemLikeHeader 'mRenderObjectType; // 0x4' 'GoldenRenderItemLike first member must not be rebuilt sequentially'
 
 $nestedAnonymousHeader = Get-Content -LiteralPath (Join-Path $exportRoot "GoldenNestedAnonymous-$formatRunStamp.h") -Raw -Encoding UTF8
 Assert-Contains $nestedAnonymousHeader 'union' 'GoldenNestedAnonymous must preserve the nested anonymous union'
@@ -1307,7 +1321,7 @@ foreach ($required in @('GoldenDerived', 'GoldenBaseA', 'GoldenBaseB')) {
         throw "--type GoldenDerived must retain $required for compilability."
     }
 }
-foreach ($unrelated in @('GoldenAnonymous', 'GoldenFlattenedUnionTail', 'GoldenBitfield', 'GoldenNested')) {
+foreach ($unrelated in @('GoldenAnonymous', 'GoldenFlattenedUnionTail', 'GoldenLeadingThenFlattenedUnion', 'GoldenRenderItemLike', 'GoldenBitfield')) {
     if ($filteredTypeNames -contains $unrelated) {
         throw "--type GoldenDerived must drop unrelated type $unrelated, but it was emitted."
     }
@@ -1340,7 +1354,7 @@ $substringNames = @($substringJson.types | ForEach-Object { $_.name })
 if ($substringNames -notcontains 'GoldenAnonymous') {
     throw "--type GoldenAnon must match GoldenAnonymous through the substring rule."
 }
-foreach ($unrelated in @('GoldenDerived', 'GoldenFlattenedUnionTail', 'GoldenBitfield')) {
+foreach ($unrelated in @('GoldenDerived', 'GoldenFlattenedUnionTail', 'GoldenLeadingThenFlattenedUnion', 'GoldenRenderItemLike', 'GoldenBitfield')) {
     if ($substringNames -contains $unrelated) {
         throw "--type GoldenAnon must not emit unrelated type $unrelated."
     }

@@ -62,6 +62,17 @@ struct GoldenFlattenedUnionTail
     };
 };
 
+struct GoldenLeadingThenFlattenedUnion
+{
+    int leading;
+    int second;
+    union
+    {
+        int asInt;
+        float asFloat;
+    };
+};
+
 struct GoldenBitfield
 {
     unsigned int low : 3;
@@ -113,12 +124,14 @@ struct GoldenAdded
 
 extern "C" __declspec(dllexport) int GoldenFixtureAnchorV2(
     GoldenDerived *d, GoldenAnonymous *a, GoldenFlattenedUnionTail *ft,
-    GoldenBitfield *b,
+    GoldenLeadingThenFlattenedUnion *lfu, GoldenBitfield *b,
     GoldenNested *n, GoldenWithVTable *v, GoldenUsesTemplate *t,
     GoldenTemplate<int> *ti, GoldenTemplate<float> *tf, GoldenEnum *e,
     GoldenAdded *added)
 {
-    return d->derived + a->asInt + ft->leading + ft->second + static_cast<int>(b->low) + n->inner.value +
+    return d->derived + a->asInt + ft->leading + ft->second +
+           lfu->leading + lfu->second + lfu->asInt +
+           static_cast<int>(b->low) + n->inner.value +
            static_cast<int>(t->concrete.value) + ti->value +
            static_cast<int>(tf->value) + static_cast<int>(*e) + added->added;
 }

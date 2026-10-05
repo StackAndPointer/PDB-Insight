@@ -87,6 +87,89 @@
       ]
     },
     {
+      "name": "GoldenLeadingThenFlattenedUnion",
+      "kind": "struct",
+      "size": 12,
+      "members": [
+        {
+          "name": "leading",
+          "type": "int",
+          "offset": 0
+        },
+        {
+          "name": "second",
+          "type": "int",
+          "offset": 4
+        },
+        {
+          "name": "asInt",
+          "type": "int",
+          "offset": 8,
+          "isUnionMember": true,
+          "unionGroup": 1
+        },
+        {
+          "name": "asFloat",
+          "type": "float",
+          "offset": 8,
+          "isUnionMember": true,
+          "unionGroup": 1
+        }
+      ]
+    },
+    {
+      "name": "GoldenRenderItemLike",
+      "kind": "struct",
+      "size": 16,
+      "members": [
+        {
+          "name": "mRenderObjectType",
+          "type": "int",
+          "offset": 0
+        },
+        {
+          "name": "mZPos",
+          "type": "int",
+          "offset": 4
+        },
+        {
+          "name": "mGameObject",
+          "type": "void *",
+          "offset": 8,
+          "isUnionMember": true,
+          "unionGroup": 1
+        },
+        {
+          "name": "mPlant",
+          "type": "void *",
+          "offset": 8,
+          "isUnionMember": true,
+          "unionGroup": 1
+        },
+        {
+          "name": "mZombie",
+          "type": "void *",
+          "offset": 8,
+          "isUnionMember": true,
+          "unionGroup": 1
+        },
+        {
+          "name": "mCoin",
+          "type": "void *",
+          "offset": 8,
+          "isUnionMember": true,
+          "unionGroup": 1
+        },
+        {
+          "name": "mBoardGridY",
+          "type": "int",
+          "offset": 8,
+          "isUnionMember": true,
+          "unionGroup": 1
+        }
+      ]
+    },
+    {
       "name": "GoldenNestedAnonymous",
       "kind": "struct",
       "size": 12,

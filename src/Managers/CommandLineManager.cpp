@@ -260,7 +260,32 @@ bool CommandLineTypeMatches(const ClassInfo& type, const std::wstring& filter) {
     // types with namespace and template qualifiers that users rarely type in
     // full. Keep the exact and flattened comparisons first so a precise filter
     // cannot accidentally pull in unrelated records.
-    if (type.name.find(filter) != std::wstring::npos) return true;
+    const bool filterHasScopeOrTemplate =
+        filter.find(L"::") != std::wstring::npos ||
+        filter.find(L'<') != std::wstring::npos ||
+        filter.find(L'*') != std::wstring::npos ||
+        filter.find(L'?') != std::wstring::npos;
+    if (filterHasScopeOrTemplate ||
+        filter.size() >= static_cast<size_t>(6)) {
+        // Substring matching is safe when the filter has enough identity to be
+        // useful (qualified/template spellings or a reasonably long bare name).
+        if (type.name.find(filter) != std::wstring::npos) return true;
+        if (!filterHasScopeOrTemplate) return false;
+    } else {
+        // A bare filter is exact-only. Substring matching on a short name such
+        // as "Board" or "RenderItem" is too broad and can pull tens of
+        // thousands of records into a targeted export on a large PDB.
+        const size_t scopePos = type.name.rfind(L"::");
+        if (scopePos != std::wstring::npos &&
+            type.name.compare(scopePos + 2, std::wstring::npos, filter) == 0) {
+            return true;
+        }
+        const size_t templatePos = type.name.find(L'<');
+        if (templatePos != std::wstring::npos &&
+            type.name.compare(0, templatePos, filter) == 0) {
+            return true;
+        }
+    }
     const std::wstring flattenedFilter = PDBHeaderGenerator::FlattenName(filter);
     return _wcsicmp(PDBHeaderGenerator::FlattenName(type.name).c_str(),
                     flattenedFilter.c_str()) == 0;

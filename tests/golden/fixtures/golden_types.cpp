@@ -57,6 +57,37 @@ struct GoldenFlattenedUnionTail
     };
 };
 
+// This shape is the exact RenderItem regression: a leading 0x0/0x4 pair is
+// ordinary layout data, not a broken all-zero record. Only the repeated-offset
+// tail may be restored as a flattened anonymous union.
+struct GoldenLeadingThenFlattenedUnion
+{
+    int leading;
+    int second;
+    union
+    {
+        int asInt;
+        float asFloat;
+    };
+};
+
+// This is the full PlantsVsZombies-style layout: leading 0x0 and 0x4 fields,
+// then a repeated-offset tail. It must not be interpreted as an all-zero
+// record just because the first member sits at offset zero.
+struct GoldenRenderItemLike
+{
+    int mRenderObjectType;
+    int mZPos;
+    union
+    {
+        void *mGameObject;
+        void *mPlant;
+        void *mZombie;
+        void *mCoin;
+        int mBoardGridY;
+    };
+};
+
 struct GoldenNestedAnonymous
 {
     struct
@@ -185,6 +216,8 @@ struct GoldenVirtualDiamond : GoldenVirtualDiamondLeft, GoldenVirtualDiamondRigh
 extern "C" __declspec(dllexport) int GoldenFixtureAnchor(GoldenDerived *d,
                                                          GoldenAnonymous *a,
                                                          GoldenFlattenedUnionTail *ft,
+                                                         GoldenLeadingThenFlattenedUnion *lfu,
+                                                         GoldenRenderItemLike *ril,
                                                          GoldenNestedAnonymous *na,
                                                          GoldenNestedWithAnonymous *nwa,
                                                          GoldenBitfield *b,
@@ -199,7 +232,10 @@ extern "C" __declspec(dllexport) int GoldenFixtureAnchor(GoldenDerived *d,
                                                          GoldenPaddedDerived *pd,
                                                          GoldenVirtualDiamond *vd)
 {
-    return d->derived + a->asInt + ft->leading + ft->second + na->trailing + nwa->value.payload.asInt + static_cast<int>(b->low) + n->inner.value +
+    return d->derived + a->asInt + ft->leading + ft->second +
+           lfu->leading + lfu->second + lfu->asInt +
+           ril->mRenderObjectType + ril->mZPos + (ril->mPlant ? 1 : 0) +
+           na->trailing + nwa->value.payload.asInt + static_cast<int>(b->low) + n->inner.value +
            v->payload + static_cast<int>(t->concrete.value) +
            static_cast<int>(te->concrete.value) + ti->value +
            ie->payload +
