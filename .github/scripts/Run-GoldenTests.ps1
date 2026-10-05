@@ -1249,6 +1249,19 @@ foreach ($format in $formatOutputs.Keys) {
     }
 }
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['csv'] -Raw -Encoding UTF8) '=== Functions ===' 'CLI csv export must produce the full inventory'
+$summaryCsvText = Get-Content -LiteralPath $formatOutputs['csv'] -Raw -Encoding UTF8
+if ($summaryCsvText -notmatch '(?m)^Kind,Name,Grade,Issues,Size,Alignment,Base Classes,Member Count,Virtual Function Count') {
+    throw 'Full CSV class summary must expose kind and the shared layout-model counts.'
+}
+if ($summaryCsvText -notmatch '(?m)^struct,GoldenNested,') {
+    throw 'Full CSV class summary must include structs, not only classes.'
+}
+if ($summaryCsvText -notmatch '(?m)^union,') {
+    throw 'Full CSV class summary must include unions.'
+}
+if ($summaryCsvText -notmatch '(?m)^struct,GoldenAnonymous,.*,0x4,0\r?$') {
+    throw 'Full CSV class summary must count the shared layout-model members for GoldenAnonymous.'
+}
 Assert-Contains (Get-Content -LiteralPath $formatOutputs['classes-csv'] -Raw -Encoding UTF8) 'GoldenNested' 'CLI classes-csv export must include structs'
 $classesCsvText = Get-Content -LiteralPath $formatOutputs['classes-csv'] -Raw -Encoding UTF8
 if ($classesCsvText -notmatch 'Member Type,Member Kind,Size,Offset') {

@@ -77,8 +77,8 @@ bool PDBExporter::ExportToCSV(const ModuleInfo& moduleInfo, const std::wstring& 
 
     bool isChinese = (language == L"zh-CN");
     
-    file << (isChinese ? L"=== Functions ===\n" : L"=== Functions ===\n");
-    file << (isChinese ? L"Name,Undecorated Name,Return Type,Calling Convention,RVA,Virtual Address,Size,Is Static,Is Virtual,Class Name\n" : L"Name,Undecorated Name,Return Type,Calling Convention,RVA,Virtual Address,Size,Is Static,Is Virtual,Class Name\n");
+    file << L"=== Functions ===\n";
+    file << L"Name,Undecorated Name,Return Type,Calling Convention,RVA,Virtual Address,Size,Is Static,Is Virtual,Class Name\n";
     for (const auto& func : moduleInfo.functions) {
         std::wstring paramsStr;
         for (size_t i = 0; i < func.parameters.size(); ++i) {
@@ -98,35 +98,43 @@ bool PDBExporter::ExportToCSV(const ModuleInfo& moduleInfo, const std::wstring& 
              << EscapeCSV(func.className) << L"\n";
     }
 
-    file << (isChinese ? L"\n=== Classes ===\n" : L"\n=== Classes ===\n");
-    file << (isChinese ? L"Name,Grade,Issues,Size,Alignment,Base Classes,Member Count,Virtual Function Count\n" : L"Name,Grade,Issues,Size,Alignment,Base Classes,Member Count,Virtual Function Count\n");
-    for (const auto& cls : moduleInfo.classes) {
-        std::wstring baseClassesStr;
-        for (size_t i = 0; i < cls.baseClasses.size(); ++i) {
-            if (i > 0) baseClassesStr += L"; ";
-            baseClassesStr += cls.baseClasses[i].name;
+    file << L"\n=== Classes ===\n";
+    file << L"Kind,Name,Grade,Issues,Size,Alignment,Base Classes,Member Count,Virtual Function Count\n";
+    // Consume the shared layout model for the summary columns the same way the
+    // per-member classes CSV and every other export does. Member count and base
+    // list then reflect what was actually reconstructed (including expanded
+    // bases), instead of the raw ClassInfo list.
+    auto writeCsvClassSummary = [&](const std::vector<ClassInfo>& types, const wchar_t* kind) {
+        for (const auto& cls : types) {
+            const TypeLayoutModel layout = TypeLayoutModel::Build(
+                cls, &moduleInfo, expandBaseClasses, false);
+            std::wstring baseClassesStr;
+            for (size_t i = 0; i < layout.bases.size(); ++i) {
+                if (i > 0) baseClassesStr += L"; ";
+                baseClassesStr += layout.bases[i].name;
+            }
+            std::wstring issueCodes;
+            for (const auto& issue : layout.issues) {
+                if (!issueCodes.empty()) issueCodes += L"; ";
+                issueCodes += issue.code;
+            }
+            file << kind << L","
+                 << EscapeCSV(cls.name) << L","
+                 << EscapeCSV(TypeLayoutModel::GradeName(layout.grade)) << L","
+                 << EscapeCSV(issueCodes) << L","
+                 << cls.size << L","
+                 << cls.alignment << L","
+                 << EscapeCSV(baseClassesStr) << L","
+                 << layout.members.size() << L","
+                 << cls.virtualFunctions.size() << L"\n";
         }
+    };
+    writeCsvClassSummary(moduleInfo.classes, L"class");
+    writeCsvClassSummary(moduleInfo.structs, L"struct");
+    writeCsvClassSummary(moduleInfo.unions, L"union");
 
-        const TypeLayoutModel layout = TypeLayoutModel::Build(
-            cls, &moduleInfo, expandBaseClasses, false);
-        std::wstring issueCodes;
-        for (const auto& issue : layout.issues) {
-            if (!issueCodes.empty()) issueCodes += L"; ";
-            issueCodes += issue.code;
-        }
-
-        file << EscapeCSV(cls.name) << L","
-             << EscapeCSV(TypeLayoutModel::GradeName(layout.grade)) << L","
-             << EscapeCSV(issueCodes) << L","
-             << cls.size << L"," 
-             << cls.alignment << L"," 
-             << EscapeCSV(baseClassesStr) << L"," 
-             << cls.members.size() << L"," 
-             << cls.virtualFunctions.size() << L"\n";
-    }
-
-    file << (isChinese ? L"\n=== Virtual Functions ===\n" : L"\n=== Virtual Functions ===\n");
-    file << (isChinese ? L"Class Name,Function Name,Return Type,Parameters,RVA,Virtual Address,VTable Index\n" : L"Class Name,Function Name,Return Type,Parameters,RVA,Virtual Address,VTable Index\n");
+    file << L"\n=== Virtual Functions ===\n";
+    file << L"Class Name,Function Name,Return Type,Parameters,RVA,Virtual Address,VTable Index\n";
     for (const auto& cls : moduleInfo.classes) {
         for (const auto& vfunc : cls.virtualFunctions) {
             std::wstring paramsStr;
@@ -145,8 +153,8 @@ bool PDBExporter::ExportToCSV(const ModuleInfo& moduleInfo, const std::wstring& 
         }
     }
 
-    file << (isChinese ? L"\n=== Global Variables ===\n" : L"\n=== Global Variables ===\n");
-    file << (isChinese ? L"Name,Type,RVA,Virtual Address,Size\n" : L"Name,Type,RVA,Virtual Address,Size\n");
+    file << L"\n=== Global Variables ===\n";
+    file << L"Name,Type,RVA,Virtual Address,Size\n";
     for (const auto& var : moduleInfo.globalVariables) {
         file << EscapeCSV(var.name) << L","
              << EscapeCSV(var.type) << L","
