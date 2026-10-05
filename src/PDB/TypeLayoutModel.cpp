@@ -118,6 +118,12 @@ void AddIssue(std::vector<TypeLayoutIssue>& issues,
 void InspectTypeRef(const TypeRef& type, const ModuleInfo* module,
                     std::vector<TypeLayoutIssue>& issues) {
     if (type.isUnresolved) {
+        if ((type.kind == TypeRefKind::Pointer ||
+             type.kind == TypeRefKind::Reference) &&
+            type.child) {
+            InspectTypeRef(*type.child, module, issues);
+            return;
+        }
         // The renderer will emit a /* template-param */ placeholder for this
         // position. Any declaration containing it cannot be treated as exact.
         AddIssue(issues, L"unresolved_type", type.name, true);
