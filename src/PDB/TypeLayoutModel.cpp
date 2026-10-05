@@ -395,6 +395,7 @@ TypeLayoutModel TypeLayoutModel::Build(const ClassInfo& type,
             layout.isAnonymous = member.isAnonymous;
             layout.unionGroup = member.unionGroup;
             layout.isUnionMember = member.isUnionMember;
+            layout.anonymousGroup = member.anonymousGroup;
             layout.fromBaseClass = fromBase || member.fromBaseClass;
             layout.fromExpandedBase = fromBase;
             layout.baseClassName = fromBase ? baseName : member.baseClassName;

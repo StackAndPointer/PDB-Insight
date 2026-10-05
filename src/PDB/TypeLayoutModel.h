@@ -62,6 +62,7 @@ struct TypeLayoutMember {
     unsigned int unionGroup = 0;
     // Member came from a DIA-flattened anonymous union.
     bool isUnionMember = false;
+    unsigned int anonymousGroup = 0;
     bool fromBaseClass = false;
     bool fromExpandedBase = false;
     std::wstring baseClassName;

@@ -127,6 +127,11 @@ struct MemberVariableInfo {
     // True when this member belongs to a repeating-offset group that DIA
     // flattened out of an anonymous union in the enclosing record.
     bool isUnionMember = false;
+    // Index of the anonymous aggregate this member was parsed from. 0 means
+    // the member belongs directly to the enclosing record. This keeps
+    // repeated-offset detection inside its real aggregate boundary instead of
+    // merging a nested anonymous struct with the synthetic union group.
+    unsigned int anonymousGroup = 0;
     std::shared_ptr<ClassInfo> anonymousType;
 };
 

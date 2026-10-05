@@ -1314,15 +1314,18 @@ void PDBParser::ParseNestedTypes(IDiaSymbol* pClass, ClassInfo& classInfo, int d
 }
 
 void PDBParser::ParseMemberVariables(IDiaSymbol* owner, std::vector<MemberVariableInfo>& members,
-                                     int depth, bool ownerIsUnion) {
+                                     int depth, bool ownerIsUnion,
+                                     unsigned int anonymousGroup) {
     if (!owner || depth > 32) return;
     IDiaEnumSymbols* enumData = nullptr;
     if (FAILED(owner->findChildren(SymTagData, nullptr, nsNone, &enumData)) || !enumData) return;
 
     IDiaSymbol* data = nullptr;
     ULONG count = 0;
+    unsigned int nextAnonymousGroup = anonymousGroup + 1;
     while (!IsCancelled() && SUCCEEDED(enumData->Next(1, &data, &count)) && count == 1) {
         MemberVariableInfo member;
+        member.anonymousGroup = anonymousGroup;
         member.name = GetSymbolName(data);
         member.isAnonymous = IsAnonymousTypeName(member.name);
         if (member.isAnonymous) member.name.clear();
@@ -1352,7 +1355,7 @@ void PDBParser::ParseMemberVariables(IDiaSymbol* owner, std::vector<MemberVariab
                 aggregate->isStruct = udtKind == UdtStruct;
                 type->get_length(&aggregate->size);
                 ParseMemberVariables(type, aggregate->members, depth + 1,
-                                     udtKind == UdtUnion);
+                                     udtKind == UdtUnion, nextAnonymousGroup++);
                 member.anonymousType = std::move(aggregate);
             }
             type->Release();
@@ -1387,7 +1390,7 @@ void PDBParser::ParseMemberVariables(IDiaSymbol* owner, std::vector<MemberVariab
     }
     enumData->Release();
 
-    DetectFlattenedAnonymousUnionMembers(members);
+    DetectFlattenedAnonymousUnionMembers(members, ownerIsUnion);
     ReconstructMemberOffsetsIfNeeded(members, ownerIsUnion);
 }
 
@@ -1398,9 +1401,12 @@ bool PDBParser::IsAnonymousTypeName(const std::wstring& name) const {
 }
 
 void PDBParser::DetectFlattenedAnonymousUnionMembers(
-    std::vector<MemberVariableInfo>& members) {
-    // DIA can flatten an anonymous union into its enclosing record: the union's
-    // members all keep the union offset and appear as consecutive siblings.
+    std::vector<MemberVariableInfo>& members, bool ownerIsUnion) {
+    if (ownerIsUnion) return;
+
+    // DIA can flatten an anonymous union into the enclosing record. Keep the
+    // raw repeated-offset run marked so renderers can reconstruct the union
+    // without inventing an aggregate boundary DIA did not actually expose.
     unsigned int nextGroup = 1;
     size_t groupBegin = 0;
     while (groupBegin < members.size()) {

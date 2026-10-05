@@ -196,6 +196,7 @@ void AppendLayoutMemberDeclarationAnnotated(
             layoutChild.isAnonymous = child.isAnonymous;
             layoutChild.unionGroup = child.unionGroup;
             layoutChild.isUnionMember = child.isUnionMember;
+            layoutChild.anonymousGroup = child.anonymousGroup;
             layoutChild.fromBaseClass = child.fromBaseClass;
             layoutChild.baseClassName = child.baseClassName;
             layoutChild.bitPosition = child.bitPosition;
