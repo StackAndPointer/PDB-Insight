@@ -7,6 +7,20 @@
 #include <unordered_set>
 
 namespace {
+std::wstring NormalizeRichEditText(const std::wstring& text) {
+    std::wstring normalized;
+    normalized.reserve(text.size());
+    for (size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == L'\r') {
+            if (i + 1 < text.size() && text[i + 1] == L'\n') continue;
+            normalized.push_back(L'\n');
+        } else {
+            normalized.push_back(text[i]);
+        }
+    }
+    return normalized;
+}
+
 void FillFontFields(CHARFORMAT2& cf, const HeaderRenderPlan& plan, COLORREF color) {
     cf.dwMask = CFM_COLOR | CFM_BOLD | CFM_FACE | CFM_SIZE;
     cf.dwEffects = plan.fontWeight >= FW_SEMIBOLD ? CFE_BOLD : 0;
@@ -303,7 +317,10 @@ HeaderRenderPlan BuildHeaderRenderPlanFromModel(
 bool ApplyHeaderRenderPlan(HWND hRichEdit, const HeaderRenderPlan& plan) {
     if (!hRichEdit || plan.text.empty()) return false;
     const std::wstring actualText = ReadRichEditText(hRichEdit);
-    if (actualText != plan.text) return false;
+    if (NormalizeRichEditText(actualText) !=
+        NormalizeRichEditText(plan.text)) {
+        return false;
+    }
 
     ApplyRichEditCodeFont(hRichEdit);
 
