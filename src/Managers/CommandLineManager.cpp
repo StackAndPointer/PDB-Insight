@@ -148,7 +148,7 @@ std::wstring CommandLineManager::GetHelpText() const {
     help += L"  -q, --quiet        Quiet mode (no UI, for batch processing)\n";
     help += L"      --cache <path> Use a specific parser cache file\n";
     help += L"      --no-cache     Disable parser cache for this run\n";
-    help += L"      --cache-status Print whether the run loaded from cache\n";
+    help += L"      --cache-status Print whether the run loaded from cache and its PDB identity key\n";
     help += L"      --lazy-types   Enumerate types only; skip member layout reconstruction\n";
     help += L"      --diff <pdb>   Compare another PDB and report ABI changes\n";
     help += L"      --diff-output <path> Write ABI diff JSON to a file\n";
@@ -473,6 +473,7 @@ int CommandLineManager::RunCommandLine() const {
     if (m_options.showCacheStatus) {
         WriteCommandLineLine(output, loadResult.fromCache
             ? L"Cache: hit" : L"Cache: miss");
+        WriteCommandLineLine(output, L"Cache key: " + loadResult.pdbIdentity);
     }
 
 

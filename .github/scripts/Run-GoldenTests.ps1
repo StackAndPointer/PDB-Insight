@@ -1184,6 +1184,12 @@ if ([string]::IsNullOrWhiteSpace($cacheStatusText)) {
 if ($cacheStatusText -notmatch 'Cache: (hit|miss)') {
     throw "CLI --cache-status must report whether the module came from the parser cache. Got: $cacheStatusText"
 }
+# The cache key is the PDB70 GUID+Age identity. Operators and CI need it to
+# confirm which binary a cache belongs to; a stat-only key would hide stale
+# caches after a PDB is regenerated without changing its mtime.
+if ($cacheStatusText -notmatch 'Cache key: [0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}:') {
+    throw "CLI --cache-status must print the PDB70 GUID+Age cache key. Got: $cacheStatusText"
+}
 # Custom template placeholder: the CLI override must reach the shared header
 # renderer, and the banner must document the same spelling that the body uses.
 $customPlaceholderHeaderPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot 'GoldenTemplateWithExternal_custom_placeholder.h'))

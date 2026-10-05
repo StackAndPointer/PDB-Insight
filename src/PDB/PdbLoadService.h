@@ -15,6 +15,9 @@ struct PdbLoadResult {
     ULONGLONG parseMs = 0;
     std::wstring pdbPath;
     std::wstring cachePath;
+    // PDB70 GUID+Age identity the cache key is derived from, so operators and
+    // automation can confirm which binary a cache belongs to.
+    std::wstring pdbIdentity;
     std::wstring errorMessage;
     ModuleInfo module;
     // Present when the caller requested lazy inventory loading. The session

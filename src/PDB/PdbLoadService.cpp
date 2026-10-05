@@ -60,6 +60,7 @@ PdbLoadResult PdbLoadService::Load(
     result.openMs = ElapsedMs(openStart);
 
     const std::wstring key = parser->GetPdbSignature();
+    result.pdbIdentity = key;
     result.cachePath = requestedCachePath.empty()
         ? PDBCache::GetDefaultCachePath(pdbPath) : requestedCachePath;
     // The inventory path intentionally bypasses the full-module cache: its
