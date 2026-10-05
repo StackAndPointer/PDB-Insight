@@ -17,7 +17,8 @@ enum class AbiChangeKind {
     MemberTypeChanged,
     VirtualFunctionAdded,
     VirtualFunctionRemoved,
-    VirtualFunctionIndexChanged
+    VirtualFunctionIndexChanged,
+    ReconstructionChanged
 };
 
 struct AbiChange {

@@ -120,6 +120,17 @@ std::wstring PDBParser::AccessTypeToString(AccessType access) {
     }
 }
 
+std::wstring PDBParser::CallingConventionToString(CallingConvention convention) {
+    switch (convention) {
+    case PDB_CALL_CDECL: return L"__cdecl";
+    case PDB_CALL_STDCALL: return L"__stdcall";
+    case PDB_CALL_FASTCALL: return L"__fastcall";
+    case PDB_CALL_THISCALL: return L"__thiscall";
+    case PDB_CALL_VECTORCALL: return L"__vectorcall";
+    default: return L"";
+    }
+}
+
 // Minimal signature builder: the function header-view document emits the
 // parser's signature text, so the contract build needs the symbol. Returning a
 // deterministic C-like signature keeps the view tests independent of the DIA

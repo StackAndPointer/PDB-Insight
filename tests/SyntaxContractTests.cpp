@@ -1,6 +1,7 @@
 #include "HeaderViewManager.h"
 #include "HeaderRenderPlan.h"
 #include "PDBHeaderGenerator.h"
+#include "AbiDiffer.h"
 #include "LayoutDetailRows.h"
 #include "TypeOverrideStore.h"
 #include "PDBCache.h"
@@ -928,6 +929,84 @@ int main() {
         if (rendered.find(L"template-param") != std::wstring::npos) {
             std::wcerr << L"RenderDeclaration must not emit the default placeholder when one is configured.\n";
             return 42;
+        }
+    }
+
+    // Reconstruction grade is part of the ABI diff contract. Build two
+    // modules whose type layout and bytes are identical, then make the
+    // confidence of the reconstruction differ. The differ must report the
+    // trust change without inventing a structural member or offset change.
+    {
+        ClassInfo exactType;
+        exactType.name = L"GradeContract";
+        exactType.isStruct = true;
+        exactType.size = sizeof(int) * 2;
+        exactType.alignment = alignof(int);
+        exactType.alignmentKnown = true;
+        MemberVariableInfo first;
+        first.name = L"first";
+        first.type = L"int";
+        first.typeRef.name = L"int";
+        first.offset = 0;
+        first.typeSize = sizeof(int);
+        first.typeSizeKnown = true;
+        first.typeAlignment = alignof(int);
+        first.typeAlignmentKnown = true;
+        exactType.members.push_back(first);
+        MemberVariableInfo second;
+        second.name = L"second";
+        second.type = L"int";
+        second.typeRef.name = L"int";
+        second.offset = sizeof(int);
+        second.typeSize = sizeof(int);
+        second.typeSizeKnown = true;
+        second.typeAlignment = alignof(int);
+        second.typeAlignmentKnown = true;
+        exactType.members.push_back(second);
+
+        ClassInfo wrapperType = exactType;
+        wrapperType.nestedTypes.clear();
+        wrapperType.members[0].typeRef.kind = TypeRefKind::Pointer;
+        wrapperType.members[0].typeRef.name.clear();
+        wrapperType.members[0].typeRef.isUnresolved = false;
+        wrapperType.members[0].typeRef.child =
+            std::make_shared<TypeRef>();
+        wrapperType.members[0].typeRef.child->name = L"ExternalDependency";
+
+        ModuleInfo before;
+        before.structs.push_back(exactType);
+        ModuleInfo after;
+        after.structs.push_back(wrapperType);
+
+        const AbiDiffResult diff = AbiDiffer::Compare(before, after);
+        const size_t reconstructionChanges = static_cast<size_t>(
+            std::count_if(diff.changes.begin(), diff.changes.end(),
+                          [](const AbiChange& change) {
+                              return change.kind ==
+                                  AbiChangeKind::ReconstructionChanged &&
+                                  change.typeName == L"GradeContract";
+                          }));
+        const size_t structuralChanges = static_cast<size_t>(
+            std::count_if(diff.changes.begin(), diff.changes.end(),
+                          [](const AbiChange& change) {
+                              return change.kind !=
+                                  AbiChangeKind::ReconstructionChanged;
+                          }));
+        const auto gradeChange = std::find_if(
+            diff.changes.begin(), diff.changes.end(),
+            [](const AbiChange& change) {
+                return change.kind == AbiChangeKind::ReconstructionChanged;
+            });
+        if (reconstructionChanges != 1 ||
+            structuralChanges != 0 ||
+            gradeChange == diff.changes.end() ||
+            gradeChange->detail != L"grade" ||
+            gradeChange->before != L"exact" ||
+            gradeChange->after != L"layout-only" ||
+            !gradeChange->breaking ||
+            diff.breakingChanges != 1) {
+            std::wcerr << L"ABI diff must report reconstruction-grade changes without structural noise.\n";
+            return 43;
         }
     }
 

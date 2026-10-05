@@ -227,7 +227,7 @@ if (-not (Test-Path $syntaxFixturePdb)) {
 $syntaxContractSource = Join-Path $repoRoot 'tests\SyntaxContractTests.cpp'
 $syntaxContractShim = Join-Path $repoRoot 'tests\SyntaxContractShim.cpp'
 $syntaxContractExe = Join-Path $repoRoot 'SyntaxContractTests.exe'
-$syntaxContractCommand = "call `"$vcvars`" >nul && cl.exe /nologo /std:c++17 /EHsc /I`"$repoRoot\src\Managers`" /I`"$repoRoot\src\PDB`" /I`"$repoRoot`" /I`"$repoRoot\src`" `"$syntaxContractSource`" `"$syntaxContractShim`" `"$repoRoot\src\Managers\HeaderSyntaxSpans.cpp`" `"$repoRoot\src\Managers\HeaderRenderPlan.cpp`" `"$repoRoot\src\Managers\LayoutDetailRows.cpp`" `"$repoRoot\src\PDB\PDBHeaderGenerator.cpp`" `"$repoRoot\src\PDB\TypeLayoutModel.cpp`" `"$repoRoot\src\PDB\PDBCache.cpp`" `"$repoRoot\src\PDB\TypeOverrideStore.cpp`" /link user32.lib gdi32.lib shlwapi.lib /Fe:`"$syntaxContractExe`""
+$syntaxContractCommand = "call `"$vcvars`" >nul && cl.exe /nologo /std:c++17 /EHsc /I`"$repoRoot\src\Managers`" /I`"$repoRoot\src\PDB`" /I`"$repoRoot`" /I`"$repoRoot\src`" `"$syntaxContractSource`" `"$syntaxContractShim`" `"$repoRoot\src\Managers\HeaderSyntaxSpans.cpp`" `"$repoRoot\src\Managers\HeaderRenderPlan.cpp`" `"$repoRoot\src\Managers\LayoutDetailRows.cpp`" `"$repoRoot\src\PDB\AbiDiffer.cpp`" `"$repoRoot\src\PDB\PDBExporter.cpp`" `"$repoRoot\src\PDB\PDBHeaderGenerator.cpp`" `"$repoRoot\src\PDB\TypeLayoutModel.cpp`" `"$repoRoot\src\PDB\PDBCache.cpp`" `"$repoRoot\src\PDB\TypeOverrideStore.cpp`" /link user32.lib gdi32.lib shlwapi.lib /Fe:`"$syntaxContractExe`""
 cmd.exe /d /s /c $syntaxContractCommand
 if ($LASTEXITCODE -ne 0) {
     throw "Failed to build syntax contract tests (exit code $LASTEXITCODE)."
@@ -1083,10 +1083,7 @@ if ($complexCallbackType.Count -ne 1 -or
     $complexCallbackType[0].after -notmatch 'double') {
     throw 'ABI diff must report the function-pointer signature change from float* to double*.'
 }
-# Flattened anonymous-union membership must participate in ABI diffing. A v2
-# that adds another alias to a union group is an ABI-visible overlap change even
-# though no named member offset moves, and the raw ClassInfo member list would
-# not have exposed it.
+
 $flattenedOverlap = @($abiDiff.changes | Where-Object { $_.kind -eq 'member-overlap-changed' -and $_.type -eq 'GoldenFlattenedUnionTail' })
 if ($flattenedOverlap.Count -lt 1) {
     throw 'ABI diff must report the added anonymous-union alias as a member-overlap change.'

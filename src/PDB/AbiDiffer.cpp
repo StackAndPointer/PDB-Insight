@@ -23,6 +23,7 @@ const wchar_t* ChangeKindName(AbiChangeKind kind) {
     case AbiChangeKind::VirtualFunctionAdded: return L"virtual-function-added";
     case AbiChangeKind::VirtualFunctionRemoved: return L"virtual-function-removed";
     case AbiChangeKind::VirtualFunctionIndexChanged: return L"virtual-function-index-changed";
+    case AbiChangeKind::ReconstructionChanged: return L"reconstruction-changed";
     }
     return L"unknown";
 }
@@ -105,6 +106,15 @@ void CompareType(const ModuleInfo& beforeModule, const ClassInfo& before,
         before, &beforeModule, true, false);
     const TypeLayoutModel afterLayout = TypeLayoutModel::Build(
         after, &afterModule, true, false);
+    // ABI tooling must distinguish structural changes from changes in how much
+    // trust the reconstruction deserves. A PDB can keep the same bytes but
+    // lose a base body or a nested type spelling, which moves a type from
+    // exact to layout-only without moving a single offset.
+    if (beforeLayout.grade != afterLayout.grade) {
+        Add(changes, AbiChangeKind::ReconstructionChanged, after.name,
+            L"grade", TypeLayoutModel::GradeName(beforeLayout.grade),
+            TypeLayoutModel::GradeName(afterLayout.grade), true);
+    }
     LayoutMemberMap beforeMembers;
     LayoutMemberMap afterMembers;
     CollectLayoutMembers(beforeLayout, beforeMembers);
