@@ -1448,6 +1448,38 @@ Assert-Contains $formatJsonText '"schema": "pdb-insight.layout/4"' 'CLI json exp
 Assert-Contains $formatJsonText '"schemaVersion": 4' 'CLI json export must expose the numeric layout schema version'
 Assert-Contains $formatJsonText '"unionGroup"' 'CLI json export schema must document union-group member metadata'
 Assert-Contains $formatJsonText '"bitPosition", "bitSize"' 'CLI json export schema must document bitfield member metadata'
+
+# Cross-format consistency gate: JSON, CSV, and XML must describe the same
+# canonical member layout. This is the durable check for the RenderItem class
+# of bug, where one surface rebuilt offsets while another consumed the model.
+$formatLayout = Get-Content -LiteralPath $formatOutputs['json'] -Raw -Encoding UTF8 | ConvertFrom-Json
+$classesCsvRows = @(ConvertFrom-Csv -InputObject $classesCsvText)
+foreach ($typeName in @('GoldenAnonymous','GoldenComplexDeclarations')) {
+    $layoutType = $formatLayout.types | Where-Object { $_.name -eq $typeName }
+    if (-not $layoutType) {
+        throw "Cross-format layout check is missing $typeName in JSON."
+    }
+    foreach ($member in @($layoutType.members)) {
+        $csvRow = @($classesCsvRows | Where-Object {
+            $_.'Class Name' -eq $typeName -and
+            $_.'Member Name' -eq [string]$member.name })
+        if ($csvRow.Count -ne 1) {
+            throw "Cross-format layout check found $($csvRow.Count) CSV rows for $typeName::$($member.name)."
+        }
+        $csvKind = $csvRow[0].'Member Kind'
+        $csvOffset = $csvRow[0].Offset
+        if ($csvKind -ne $member.memberKind -or
+            $csvOffset -ne [string]$member.offset) {
+            throw "CSV and JSON disagree for $typeName::$($member.name): csv kind/offset=$csvKind/$csvOffset json=$($member.memberKind)/$($member.offset)."
+        }
+        $xmlMemberPattern = '<Member name="' + [regex]::Escape([string]$member.name) +
+            '"[^>]*offset="' + [regex]::Escape([string]$member.offset) +
+            '"[^>]*memberKind="' + [regex]::Escape([string]$member.memberKind) + '"'
+        if ($xmlFullText -notmatch $xmlMemberPattern) {
+            throw "XML and JSON disagree for $typeName::$($member.name)."
+        }
+    }
+}
 Assert-Contains $formatJsonText '"templateInstance": ["isInstance", "baseName", "arguments"]' 'CLI json export schema must document template instance metadata'
 Assert-Contains $formatJsonText '"compileability": ["blocksCompile", "requiresExternalDeclarations"]' 'CLI json export schema must document compileability metadata'
 Assert-Contains $formatJsonText '"nestedType": ["name", "kind", "size", "grade", "nestedTypes"]' 'CLI json export schema must document nested-type metadata'
