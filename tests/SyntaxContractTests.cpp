@@ -555,6 +555,85 @@ int main() {
         return 33;
     }
 
+    // Record declarations must use TypeLayoutModel even when the caller has no
+    // ModuleInfo. The old member-collection fallback rendered private members
+    // one level too deep and flattened anonymous aggregates differently from
+    // the GUI/header path. Build the same record with and without a module
+    // index and require byte-identical declarations and member spans.
+    ClassInfo parityAnonymous;
+    parityAnonymous.name = L"";
+    parityAnonymous.isUnion = true;
+    parityAnonymous.size = 8;
+    MemberVariableInfo parityAnonymousValue;
+    parityAnonymousValue.name = L"anonymousValue";
+    parityAnonymousValue.type = L"int";
+    parityAnonymousValue.typeRef.name = L"int";
+    parityAnonymousValue.offset = 0;
+    parityAnonymousValue.typeSize = 4;
+    parityAnonymousValue.typeSizeKnown = true;
+    parityAnonymousValue.access = PDB_ACCESS_PUBLIC;
+    parityAnonymous.members.push_back(parityAnonymousValue);
+
+    ClassInfo parityType;
+    parityType.name = L"RenderParity";
+    parityType.isStruct = true;
+    parityType.size = 12;
+    MemberVariableInfo parityPrivate;
+    parityPrivate.name = L"privateValue";
+    parityPrivate.type = L"int";
+    parityPrivate.typeRef.name = L"int";
+    parityPrivate.offset = 0;
+    parityPrivate.typeSize = 4;
+    parityPrivate.typeSizeKnown = true;
+    parityPrivate.access = PDB_ACCESS_PRIVATE;
+    parityType.members.push_back(parityPrivate);
+    MemberVariableInfo parityAnonymousMember;
+    parityAnonymousMember.name = L"";
+    parityAnonymousMember.offset = 4;
+    parityAnonymousMember.typeSize = 8;
+    parityAnonymousMember.typeSizeKnown = true;
+    parityAnonymousMember.access = PDB_ACCESS_PUBLIC;
+    parityAnonymousMember.anonymousType =
+        std::make_shared<ClassInfo>(parityAnonymous);
+    parityType.members.push_back(parityAnonymousMember);
+
+    ModuleInfo parityModule;
+    parityModule.structs.push_back(parityType);
+    ExportSettings paritySettings;
+    paritySettings.expandAnonymousAggregates = true;
+    std::vector<PDBHeaderGenerator::EmittedSpan> parityWithoutModuleSpans;
+    std::vector<PDBHeaderGenerator::EmittedSpan> parityWithModuleSpans;
+    const std::wstring parityWithoutModule =
+        PDBHeaderGenerator::GenerateStructDeclarationAnnotated(
+            parityType, paritySettings, NUMBER_HEX, false, nullptr,
+            parityWithoutModuleSpans);
+    const std::wstring parityWithModule =
+        PDBHeaderGenerator::GenerateStructDeclarationAnnotated(
+            parityType, paritySettings, NUMBER_HEX, false, &parityModule,
+            parityWithModuleSpans);
+    if (parityWithoutModule != parityWithModule) {
+        std::wcerr << L"Declaration rendering diverged without a ModuleInfo index.\n";
+        return 34;
+    }
+    if (parityWithoutModuleSpans.size() != parityWithModuleSpans.size()) {
+        std::wcerr << L"Declaration spans diverged without a ModuleInfo index.\n";
+        return 35;
+    }
+    for (size_t i = 0; i < parityWithoutModuleSpans.size(); ++i) {
+        const auto& left = parityWithoutModuleSpans[i];
+        const auto& right = parityWithModuleSpans[i];
+        if (left.begin != right.begin || left.end != right.end ||
+            left.kind != right.kind) {
+            std::wcerr << L"Declaration span ranges diverged without a ModuleInfo index.\n";
+            return 36;
+        }
+    }
+    if (parityWithoutModule.find(L"// 0x4") == std::wstring::npos ||
+        parityWithoutModule.find(L"anonymousValue") == std::wstring::npos) {
+        std::wcerr << L"Anonymous aggregate layout was flattened or lost its offset.\n";
+        return 37;
+    }
+
     std::wcout << L"Syntax contract checks passed.\n";
     return 0;
 }
