@@ -1359,6 +1359,47 @@ if ($formatDerivedMembers['baseA'].memberKind -ne 'base') {
 if ($formatDerivedMembers['derived'].memberKind -ne 'field') {
     throw 'JSON export must classify a direct data member with memberKind=field.'
 }
+
+# types and typesByName are two views of the same type. They must carry
+# literally the same structured payload; a future edit to one emitter should not
+# be able to silently leave the other behind.
+function Convert-LayoutRowsToCanonical {
+    param($Rows)
+    @($Rows | ForEach-Object {
+        ($_.PSObject.Properties | Sort-Object Name | ForEach-Object {
+            "{0}={1}" -f $_.Name, $_.Value
+        }) -join '|'
+    }) -join ';'
+}
+$dictionaryComparableFields = @('kind','size','alignment','grade','bases','members',
+    'displaySections','templateInstance','compileability','virtualFunctions')
+foreach ($surfaceType in @($layout.types)) {
+    $dictionaryType = $layout.typesByName.PSObject.Properties[$surfaceType.name]
+    if ($null -eq $dictionaryType) {
+        throw "typesByName is missing '$($surfaceType.name)'."
+    }
+    # A name can map to more than one ordered record (template/vendor duplicate
+    # spellings). The dictionary entry documents the first surface, so compare
+    # fields after the first occurrence.
+    if (@($layout.types | Where-Object { $_.name -eq $surfaceType.name }).Count -gt 1 -and
+        -not $script:seenDictionaryDuplicateNames) {
+        $script:seenDictionaryDuplicateNames = @{}
+    }
+    if ($null -eq $script:seenDictionaryDuplicateNames) {
+        $script:seenDictionaryDuplicateNames = @{}
+    }
+    if ($script:seenDictionaryDuplicateNames.ContainsKey($surfaceType.name)) {
+        continue
+    }
+    $script:seenDictionaryDuplicateNames[$surfaceType.name] = $true
+    foreach ($field in $dictionaryComparableFields) {
+        $orderedValue = Convert-LayoutRowsToCanonical $surfaceType.$field
+        $dictionaryValue = Convert-LayoutRowsToCanonical $dictionaryType.Value.$field
+        if ($orderedValue -ne $dictionaryValue) {
+            throw "types and typesByName disagree for '$($surfaceType.name)' field '$field'."
+        }
+    }
+}
 if ($formatDerivedMembers['baseA'].baseName -ne 'GoldenBaseA') {
     throw 'JSON export must record baseName=GoldenBaseA for an expanded base member.'
 }

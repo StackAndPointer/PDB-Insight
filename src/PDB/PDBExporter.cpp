@@ -495,6 +495,105 @@ bool PDBExporter::ExportToJson(const ModuleInfo& moduleInfo, const std::wstring&
         out << L"]";
     };
 
+    // One canonical writer for a member object and for a whole type object.
+    // The ordered `types` array and the `typesByName` dictionary both consume
+    // these, so the two JSON surfaces cannot drift apart the way two
+    // hand-maintained copies eventually would.
+    auto writeMemberObject = [](std::wostringstream& out, const TypeLayoutMember& member) {
+        out << L"{ \"name\": \"" << EscapeJson(member.name)
+            << L"\", \"type\": \"" << EscapeJson(
+                   PDBHeaderGenerator::RenderDeclaration(member.typeRef, L"", true))
+            << L"\", \"memberKind\": \"" << MemberKindName(member.kind)
+            << L"\", \"offset\": ";
+        if (member.offsetKnown) out << member.offset; else out << L"null";
+        out << L", \"size\": ";
+        if (member.sizeKnown) out << member.size; else out << L"null";
+        out << L", \"access\": \"" << PDBParser::AccessTypeToString(member.access)
+            << L"\", \"isBase\": " << (member.fromBaseClass ? L"true" : L"false")
+            << L", \"baseName\": \"" << EscapeJson(member.baseClassName) << L"\""
+            << L", \"isAnonymous\": " << (member.isAnonymous ? L"true" : L"false")
+            << L", \"unionGroup\": " << member.unionGroup
+            << L", \"isUnionMember\": " << (member.isUnionMember ? L"true" : L"false")
+            << L", \"isStatic\": " << (member.isStatic ? L"true" : L"false")
+            << L", \"bitPosition\": " << member.bitPosition
+            << L", \"bitSize\": " << member.bitSize << L" }";
+    };
+    auto writeTypeObject = [&](std::wostringstream& out, const ClassInfo& type,
+                               const wchar_t* kind, const TypeLayoutModel& layout) {
+        out << L"{\n";
+        out << L"      \"name\": \"" << EscapeJson(type.name) << L"\",\n";
+        out << L"      \"kind\": \"" << kind << L"\",\n";
+        out << L"      \"size\": " << type.size << L",\n";
+        out << L"      \"alignment\": " << type.alignment << L",\n";
+        out << L"      \"grade\": \"" << TypeLayoutModel::GradeName(layout.grade) << L"\",\n";
+        bool blocksCompile = false;
+        bool requiresExternalDeclarations = false;
+        for (const auto& issue : layout.issues) {
+            if (issue.blocksCompile) blocksCompile = true;
+            if (issue.requiresExternalDeclaration) requiresExternalDeclarations = true;
+        }
+        out << L"      \"compileability\": { \"blocksCompile\": "
+            << (blocksCompile ? L"true" : L"false")
+            << L", \"requiresExternalDeclarations\": "
+            << (requiresExternalDeclarations ? L"true" : L"false")
+            << L" },\n";
+        out << L"      \"nestedTypes\": ";
+        writeNestedTypes(out, layout.nestedTypes);
+        out << L",\n";
+        out << L"      \"displaySections\": [";
+        for (size_t i = 0; i < layout.displaySections.size(); ++i) {
+            if (i > 0) out << L", ";
+            out << L"\"" << EscapeJson(layout.displaySections[i]) << L"\"";
+        }
+        out << L"],\n";
+        out << L"      \"templateInstance\": { \"isInstance\": "
+            << (layout.templateInfo.isInstance ? L"true" : L"false")
+            << L", \"baseName\": \"" << EscapeJson(layout.templateInfo.baseName)
+            << L"\", \"arguments\": [";
+        for (size_t i = 0; i < layout.templateInfo.arguments.size(); ++i) {
+            if (i > 0) out << L", ";
+            out << L"\"" << EscapeJson(layout.templateInfo.arguments[i]) << L"\"";
+        }
+        out << L"] },\n";
+        out << L"      \"bases\": [";
+        for (size_t i = 0; i < type.baseClasses.size(); ++i) {
+            if (i > 0) out << L", ";
+            const auto& base = type.baseClasses[i];
+            out << L"{ \"name\": \"" << EscapeJson(base.name)
+                << L"\", \"offset\": " << base.offset
+                << L", \"access\": \"" << PDBParser::AccessTypeToString(base.access)
+                << L"\", \"virtual\": "
+                << (base.inheritanceType == PDB_INHERITANCE_VIRTUAL ? L"true" : L"false")
+                << L" }";
+        }
+        out << L"],\n";
+        out << L"      \"members\": [";
+        for (size_t i = 0; i < layout.members.size(); ++i) {
+            if (i > 0) out << L", ";
+            writeMemberObject(out, layout.members[i]);
+        }
+        out << L"],\n";
+        out << L"      \"issues\": [";
+        for (size_t i = 0; i < layout.issues.size(); ++i) {
+            if (i > 0) out << L", ";
+            out << L"{ \"code\": \"" << EscapeJson(layout.issues[i].code)
+                << L"\", \"detail\": \"" << EscapeJson(layout.issues[i].detail) << L"\" }";
+        }
+        out << L"],\n";
+        out << L"      \"virtualFunctions\": [";
+        for (size_t i = 0; i < type.virtualFunctions.size(); ++i) {
+            if (i > 0) out << L", ";
+            const auto& function = type.virtualFunctions[i];
+            out << L"{ \"name\": \"" << EscapeJson(function.name)
+                << L"\", \"returnType\": \"" << EscapeJson(function.returnType)
+                << L"\", \"vtableIndex\": " << function.vtableIndex
+                << L", \"access\": \"" << PDBParser::AccessTypeToString(function.access)
+                << L"\", \"isPure\": " << (function.isPure ? L"true" : L"false") << L" }";
+        }
+        out << L"]\n";
+        out << L"    }";
+    };
+
     std::wostringstream json;
     json << L"{\n";
     json << L"  \"schema\": \"pdb-insight.layout/4\",\n";
@@ -521,192 +620,22 @@ bool PDBExporter::ExportToJson(const ModuleInfo& moduleInfo, const std::wstring&
         for (const auto& type : types) {
             if (!firstType) json << L",\n";
             firstType = false;
-            const TypeLayoutModel layout = TypeLayoutModel::Build(
+            TypeLayoutModel layout = TypeLayoutModel::Build(
                 type, &moduleInfo, expandBaseClasses, false);
-            json << L"    {\n";
-            json << L"      \"name\": \"" << EscapeJson(type.name) << L"\",\n";
-            json << L"      \"kind\": \"" << kind << L"\",\n";
-            json << L"      \"size\": " << type.size << L",\n";
-            json << L"      \"alignment\": " << type.alignment << L",\n";
-            json << L"      \"grade\": \"" << TypeLayoutModel::GradeName(layout.grade) << L"\",\n";
-            bool blocksCompile = false;
-            bool requiresExternalDeclarations = false;
-            for (const auto& issue : layout.issues) {
-                if (issue.blocksCompile) blocksCompile = true;
-                if (issue.requiresExternalDeclaration) {
-                    requiresExternalDeclarations = true;
-                }
-            }
-            json << L"      \"compileability\": { \"blocksCompile\": "
-                 << (blocksCompile ? L"true" : L"false")
-                 << L", \"requiresExternalDeclarations\": "
-                 << (requiresExternalDeclarations ? L"true" : L"false")
-                 << L" },\n";
-            json << L"      \"nestedTypes\": ";
-            writeNestedTypes(json, layout.nestedTypes);
-            json << L",\n";
-            json << L"      \"displaySections\": [";
-            for (size_t i = 0; i < layout.displaySections.size(); ++i) {
-                if (i > 0) json << L", ";
-                json << L"\"" << EscapeJson(layout.displaySections[i]) << L"\"";
-            }
-            json << L"],\n";
-            json << L"      \"templateInstance\": { \"isInstance\": "
-                 << (layout.templateInfo.isInstance ? L"true" : L"false")
-                 << L", \"baseName\": \"" << EscapeJson(layout.templateInfo.baseName)
-                 << L"\", \"arguments\": [";
-            for (size_t i = 0; i < layout.templateInfo.arguments.size(); ++i) {
-                if (i > 0) json << L", ";
-                json << L"\"" << EscapeJson(layout.templateInfo.arguments[i]) << L"\"";
-            }
-            json << L"] },\n";
-            json << L"      \"bases\": [";
-            for (size_t i = 0; i < type.baseClasses.size(); ++i) {
-                if (i > 0) json << L", ";
-                const auto& base = type.baseClasses[i];
-                json << L"{ \"name\": \"" << EscapeJson(base.name)
-                     << L"\", \"offset\": " << base.offset
-                     << L", \"access\": \"" << PDBParser::AccessTypeToString(base.access)
-                     << L"\", \"virtual\": " << (base.inheritanceType == PDB_INHERITANCE_VIRTUAL ? L"true" : L"false")
-                     << L" }";
-            }
-            json << L"],\n";
-            json << L"      \"members\": [";
-            for (size_t i = 0; i < layout.members.size(); ++i) {
-                if (i > 0) json << L", ";
-                const auto& member = layout.members[i];
-                json << L"{ \"name\": \"" << EscapeJson(member.name)
-                     << L"\", \"type\": \"" << EscapeJson(
-                            PDBHeaderGenerator::RenderDeclaration(member.typeRef, L"", true))
-                     << L"\", \"memberKind\": \"" << MemberKindName(member.kind)
-                     << L"\", \"offset\": ";
-                if (member.offsetKnown) json << member.offset; else json << L"null";
-                json << L", \"size\": ";
-                if (member.sizeKnown) json << member.size; else json << L"null";
-                json << L", \"access\": \"" << PDBParser::AccessTypeToString(member.access)
-                     << L"\", \"isBase\": " << (member.fromBaseClass ? L"true" : L"false")
-                     << L", \"baseName\": \"" << EscapeJson(member.baseClassName) << L"\""
-                     << L", \"isAnonymous\": " << (member.isAnonymous ? L"true" : L"false")
-                     << L", \"unionGroup\": " << member.unionGroup
-                     << L", \"isUnionMember\": " << (member.isUnionMember ? L"true" : L"false")
-                     << L", \"isStatic\": " << (member.isStatic ? L"true" : L"false")
-                     << L", \"bitPosition\": " << member.bitPosition
-                     << L", \"bitSize\": " << member.bitSize << L" }";
-            }
-            json << L"],\n";
-            json << L"      \"issues\": [";
-            for (size_t i = 0; i < layout.issues.size(); ++i) {
-                if (i > 0) json << L", ";
-                const auto& issue = layout.issues[i];
-                json << L"{ \"code\": \"" << EscapeJson(issue.code)
-                     << L"\", \"detail\": \"" << EscapeJson(issue.detail) << L"\" }";
-            }
-            json << L"],\n";
-            json << L"      \"virtualFunctions\": [";
-            for (size_t i = 0; i < type.virtualFunctions.size(); ++i) {
-                if (i > 0) json << L", ";
-                const auto& function = type.virtualFunctions[i];
-                json << L"{ \"name\": \"" << EscapeJson(function.name)
-                     << L"\", \"returnType\": \"" << EscapeJson(function.returnType)
-                     << L"\", \"vtableIndex\": " << function.vtableIndex
-                     << L", \"access\": \"" << PDBParser::AccessTypeToString(function.access)
-                     << L"\", \"isPure\": " << (function.isPure ? L"true" : L"false") << L" }";
-            }
-            json << L"]\n";
-            json << L"    }";
+            layout.templatePlaceholder =
+                ConfigManager::GetInstance().GetExportSettings().templatePlaceholder;
+            // Indent the ordered-array object two spaces; the dictionary writer
+            // below reuses the same object text but is already indented for the
+            // dictionary value position.
+            std::wostringstream ordered;
+            writeTypeObject(ordered, type, kind, layout);
+            std::wstring orderedText = ordered.str();
+            json << L"  " << orderedText;
 
             if (emittedNames.insert(type.name).second) {
                 if (emittedNames.size() > 1) typesByName << L",\n";
-                typesByName << L"    \"" << EscapeJson(type.name) << L"\": {\n";
-                typesByName << L"      \"kind\": \"" << kind << L"\",\n";
-                typesByName << L"      \"size\": " << type.size << L",\n";
-                typesByName << L"      \"alignment\": " << type.alignment << L",\n";
-                typesByName << L"      \"grade\": \"" << TypeLayoutModel::GradeName(layout.grade) << L"\",\n";
-                bool blocksCompile = false;
-                bool requiresExternalDeclarations = false;
-                for (const auto& issue : layout.issues) {
-                    if (issue.blocksCompile) blocksCompile = true;
-                    if (issue.requiresExternalDeclaration) {
-                        requiresExternalDeclarations = true;
-                    }
-                }
-                typesByName << L"      \"compileability\": { \"blocksCompile\": "
-                            << (blocksCompile ? L"true" : L"false")
-                            << L", \"requiresExternalDeclarations\": "
-                            << (requiresExternalDeclarations ? L"true" : L"false")
-                            << L" },\n";
-                typesByName << L"      \"nestedTypes\": ";
-                writeNestedTypes(typesByName, layout.nestedTypes);
-                typesByName << L",\n";
-                typesByName << L"      \"displaySections\": [";
-                for (size_t i = 0; i < layout.displaySections.size(); ++i) {
-                    if (i > 0) typesByName << L", ";
-                    typesByName << L"\"" << EscapeJson(layout.displaySections[i]) << L"\"";
-                }
-                typesByName << L"],\n";
-                typesByName << L"      \"templateInstance\": { \"isInstance\": "
-                            << (layout.templateInfo.isInstance ? L"true" : L"false")
-                            << L", \"baseName\": \"" << EscapeJson(layout.templateInfo.baseName)
-                            << L"\", \"arguments\": [";
-                for (size_t i = 0; i < layout.templateInfo.arguments.size(); ++i) {
-                    if (i > 0) typesByName << L", ";
-                    typesByName << L"\"" << EscapeJson(layout.templateInfo.arguments[i]) << L"\"";
-                }
-                typesByName << L"] },\n";
-                typesByName << L"      \"bases\": [";
-                for (size_t i = 0; i < type.baseClasses.size(); ++i) {
-                    if (i > 0) typesByName << L", ";
-                    const auto& base = type.baseClasses[i];
-                    typesByName << L"{ \"name\": \"" << EscapeJson(base.name)
-                                << L"\", \"offset\": " << base.offset
-                                << L", \"access\": \"" << PDBParser::AccessTypeToString(base.access)
-                                << L"\", \"virtual\": " << (base.inheritanceType == PDB_INHERITANCE_VIRTUAL ? L"true" : L"false")
-                                << L" }";
-                }
-                typesByName << L"],\n";
-                typesByName << L"      \"members\": [";
-                for (size_t i = 0; i < layout.members.size(); ++i) {
-                    if (i > 0) typesByName << L", ";
-                    const auto& member = layout.members[i];
-                    typesByName << L"{ \"name\": \"" << EscapeJson(member.name)
-                                << L"\", \"type\": \"" << EscapeJson(
-                                       PDBHeaderGenerator::RenderDeclaration(member.typeRef, L"", true))
-                                << L"\", \"memberKind\": \"" << MemberKindName(member.kind)
-                                << L"\", \"offset\": ";
-                    if (member.offsetKnown) typesByName << member.offset; else typesByName << L"null";
-                    typesByName << L", \"size\": ";
-                    if (member.sizeKnown) typesByName << member.size; else typesByName << L"null";
-                    typesByName << L", \"access\": \"" << PDBParser::AccessTypeToString(member.access)
-                                << L"\", \"isBase\": " << (member.fromBaseClass ? L"true" : L"false")
-                                << L", \"baseName\": \"" << EscapeJson(member.baseClassName) << L"\""
-                                << L", \"isAnonymous\": " << (member.isAnonymous ? L"true" : L"false")
-                                << L", \"unionGroup\": " << member.unionGroup
-                                << L", \"isUnionMember\": " << (member.isUnionMember ? L"true" : L"false")
-                                << L", \"isStatic\": " << (member.isStatic ? L"true" : L"false")
-                                << L", \"bitPosition\": " << member.bitPosition
-                                << L", \"bitSize\": " << member.bitSize << L" }";
-                }
-                typesByName << L"],\n";
-                typesByName << L"      \"issues\": [";
-                for (size_t i = 0; i < layout.issues.size(); ++i) {
-                    if (i > 0) typesByName << L", ";
-                    const auto& issue = layout.issues[i];
-                    typesByName << L"{ \"code\": \"" << EscapeJson(issue.code)
-                                << L"\", \"detail\": \"" << EscapeJson(issue.detail) << L"\" }";
-                }
-                typesByName << L"],\n";
-                typesByName << L"      \"virtualFunctions\": [";
-                for (size_t i = 0; i < type.virtualFunctions.size(); ++i) {
-                    if (i > 0) typesByName << L", ";
-                    const auto& function = type.virtualFunctions[i];
-                    typesByName << L"{ \"name\": \"" << EscapeJson(function.name)
-                                << L"\", \"returnType\": \"" << EscapeJson(function.returnType)
-                                << L"\", \"vtableIndex\": " << function.vtableIndex
-                                << L", \"access\": \"" << PDBParser::AccessTypeToString(function.access)
-                                << L"\", \"isPure\": " << (function.isPure ? L"true" : L"false") << L" }";
-                }
-                typesByName << L"]\n";
-                typesByName << L"    }";
+                typesByName << L"    \"" << EscapeJson(type.name) << L"\": ";
+                typesByName << orderedText;
             }
         }
     };
