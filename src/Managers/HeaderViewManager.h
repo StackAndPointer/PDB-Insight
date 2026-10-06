@@ -19,7 +19,7 @@ std::vector<SyntaxSpan> BuildSyntaxSpans(
 void ApplySyntaxHighlighting(HWND hRichEdit);
 void ApplySyntaxHighlighting(HWND hRichEdit, const std::wstring& text);
 void ApplySyntaxHighlighting(HWND hRichEdit, const std::wstring& text,
-                            const std::vector<SyntaxSpan>& spans);
+                             const std::vector<SyntaxSpan>& spans);
 void SetRichEditRangeColor(HWND hRichEdit, LONG start, LONG end, COLORREF color);
 void SetRichEditRangeBold(HWND hRichEdit, LONG start, LONG end);
 std::wstring ReadRichEditText(HWND hRichEdit);

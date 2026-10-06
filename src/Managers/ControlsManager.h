@@ -13,6 +13,7 @@ void UpdateControlTooltips();
 void CopyFocusedContent();
 void SearchFocusedContent();
 void CopyHeaderText();
+void ShowExportPreviewMenu(HWND owner, int x, int y);
 void UpdateStatusBar(const std::wstring& text);
 void ShowRichEditContextMenu(HWND hWnd, int x, int y);
 void ShowListViewContextMenu(HWND hWnd, int x, int y);

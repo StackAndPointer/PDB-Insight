@@ -136,6 +136,29 @@ Command line parameter handling:
 
 ---
 
+## Loading and Cache Architecture
+
+### PdbLoadService
+
+`PdbLoadService` is the common loading boundary for the GUI, command line, and export paths:
+
+- Normal PDB input creates a DIA session through `PDBParser` and parses the module.
+- Large files may publish an inventory first; `ListViewManager` materializes complete `ClassInfo` records on demand.
+- `.pdbcache` and `.cache` inputs are deserialized directly by `PDBCache::Load` without the original PDB or DIA.
+- `PdbLoadResult` carries the source, timings, cache identity, cancellation state, and error information.
+
+`PDBCache` stores a magic value, format version, cache key, and a complete serialized `ModuleInfo`. Explicit cache opens may omit an expected key, but return the key stored in the file for diagnostics.
+
+### Lazy Materialization
+
+Inventory records for large PDBs contain names and basic sizes. When a type is selected, the parser session returned by `GetLazyParserSession` feeds a background materialization queue that resolves members, bases, nested types, and virtual functions. A window message then refreshes the details view.
+
+## Export and Validation Architecture
+
+`PDBExporter`, `PDBHeaderGenerator`, and `TemplateExporter` share the recovered `ModuleInfo`, `ClassInfo`, and `TypeLayoutModel` data. Complete C++ headers can preserve inheritance or expand base members, and emit available base dependencies before derived records; complete C headers use the corresponding declaration and expansion strategy. Export tests run C++17/C11 syntax checks over complete generated modules, while C# output is build-checked.
+
+The `tests/` directory contains syntax-contract and golden tests for member offsets, bitfields, virtual functions, bases, reconstruction grades, ABI diffs, and export formats.
+
 ## Core Features
 
 ### 1. PDB File Viewing

@@ -80,6 +80,17 @@ public:
         m_order.clear();
     }
 
+    void Invalidate(const ClassInfo& cls) {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        for (const bool expand : {false, true}) {
+            const std::wstring key = GradeKey(cls, expand);
+            auto it = m_entries.find(key);
+            if (it == m_entries.end()) continue;
+            m_order.erase(it->second);
+            m_entries.erase(it);
+        }
+    }
+
     bool Contains(const ClassInfo& cls, bool expandBaseClasses) const {
         const std::wstring key = GradeKey(cls, expandBaseClasses);
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -179,8 +190,8 @@ private:
             if (!g_classGradeCache.Contains(*item.type, item.expandBaseClasses)) {
                 g_classGradeCache.ComputeAndStore(*item.type, item.expandBaseClasses);
             }
-            HWND listView = hListView;
-            if (listView) InvalidateRect(listView, nullptr, FALSE);
+            // Prefetch results are consumed from the cache on demand; avoid a
+            // full virtual-list repaint for every background item.
         }
     }
 
@@ -481,7 +492,7 @@ void HandleTypeMaterializedMessage(UINT message, WPARAM wParam, LPARAM lParam) {
 
     const bool wasPrefetch = result->prefetch;
     target = std::move(result->classInfo);
-    g_classGradeCache.Clear();
+    g_classGradeCache.Invalidate(target);
 
     // Prefetched neighbors warm the inventory cache but must not force a UI
     // rebuild unless the user is actually looking at that row.

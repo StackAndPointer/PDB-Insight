@@ -35,6 +35,7 @@ extern HWND hButtonSearchHistory;
 extern HWND hButtonClearSearch;
 extern HWND hButtonCopyHeader;
 extern HWND hButtonRecoverType;
+extern HWND hButtonExportPreview;
 extern std::wstring g_headerViewTypeName;
 extern HWND hButtonCancelTask;
 extern HWND hProgressTask;

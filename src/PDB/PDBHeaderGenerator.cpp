@@ -9,9 +9,36 @@
 #include <functional>
 #include <fstream>
 #include <functional>
+#include <unordered_map>
+#include <unordered_set>
 #include <windows.h>
 
 namespace {
+std::wstring RenderCType(const TypeLayoutMember& member, const std::wstring& name) {
+    const std::wstring type = member.type;
+    const bool pointer = type.find(L'*') != std::wstring::npos ||
+                         member.typeRef.kind == TypeRefKind::Pointer ||
+                         member.typeRef.kind == TypeRefKind::Reference;
+    if (pointer) return L"void *" + name;
+    if (type.find(L"<") != std::wstring::npos || type.find(L">") != std::wstring::npos ||
+        type.find(L"::") != std::wstring::npos || type.find(L"std__") != std::wstring::npos) {
+        if (member.size > 0) return L"unsigned char " + name + L"[" + std::to_wstring(member.size) + L"]";
+        return L"unsigned char " + name;
+    }
+    if (type == L"bool") return L"uint8_t " + name;
+    const bool builtin = type == L"char" || type == L"signed char" || type == L"unsigned char" ||
+        type == L"short" || type == L"unsigned short" || type == L"int" ||
+        type == L"unsigned int" || type == L"long" || type == L"unsigned long" ||
+        type == L"long long" || type == L"unsigned long long" || type == L"float" ||
+        type == L"double" || type == L"wchar_t" || type == L"uint8_t" || type == L"int8_t" ||
+        type == L"uint16_t" || type == L"int16_t" || type == L"uint32_t" || type == L"int32_t" ||
+        type == L"uint64_t" || type == L"int64_t";
+    if (!builtin && member.size > 0) {
+        return L"unsigned char " + name + L"[" + std::to_wstring(member.size) + L"]";
+    }
+    return builtin ? type + L" " + name : L"unsigned char " + name;
+}
+
 std::wstring RenderTypeQualifiers(const TypeRef& type) {
     std::wstring qualifiers;
     if (type.isConst) qualifiers += L"const ";
@@ -256,10 +283,19 @@ void AppendLayoutMemberDeclarationAnnotated(
             }
         }
     } else {
-        ss << PDBHeaderGenerator::RenderDeclaration(
-            member.typeRef, member.name, settings);
+        if (settings.idaCompatible || settings.standaloneHeader) {
+            if (member.isBitfield) {
+                const std::wstring storageType = L"uint64_t";
+                ss << storageType << L" " << member.name;
+            } else {
+                ss << RenderCType(member, member.name);
+            }
+        } else {
+            ss << PDBHeaderGenerator::RenderDeclaration(
+                member.typeRef, member.name, settings);
+        }
     }
-    if (member.isBitfield && member.bitSize > 0) ss << L" : " << member.bitSize;
+    if (member.isBitfield && member.bitSize > 0) ss << L" : " << std::min<DWORD>(member.bitSize, 64);
     ss << L";";
     if (includeOffset && !member.isStatic && member.offsetKnown) {
         ss << L" // " << PDBHeaderGenerator::FormatOffset(
@@ -332,7 +368,9 @@ void AppendLayoutMembersAnnotated(std::wostringstream& ss,
         ss << unionIndent << L"};\r\n";
     };
 
+    std::set<std::wstring> emittedMemberNames;
     for (const auto& member : members) {
+        if (!member.name.empty() && !emittedMemberNames.insert(member.name).second) continue;
         if (member.fromBaseClass && member.baseClassName != activeBaseClass) {
             if (!activeBaseClass.empty()) {
                 ss << std::wstring(memberIndentLevel * 4, L' ')
@@ -362,7 +400,7 @@ void AppendLayoutMembersAnnotated(std::wostringstream& ss,
             adjusted.offset = PDBHeaderGenerator::ResolveOffset(adjusted.offset, offsetBase);
             adjusted.offsetKnown = adjusted.offset >= 0;
         }
-        const bool needsLabel = adjusted.access != PDB_ACCESS_UNKNOWN &&
+        const bool needsLabel = !settings.idaCompatible && adjusted.access != PDB_ACCESS_UNKNOWN &&
             (forceAccessLabels || adjusted.access != defaultAccess);
         if (needsLabel && adjusted.access != currentAccess) {
             AppendAccessLabel(ss, adjusted.access, memberIndentLevel);
@@ -398,10 +436,11 @@ void AppendLayoutTypeDeclarations(std::wostringstream& ss,
         ss << indent << (nested.isUnion ? L"union " :
                          (nested.isStruct ? L"struct " : L"class "))
            << nested.name;
-        if (!nested.baseClasses.empty()) {
+        if (!nested.baseClasses.empty() && !settings.standaloneHeader) {
             ss << L" : " << BuildBaseList(nested, settings, false);
         }
         ss << L"\r\n" << bodyIndent << L"{\r\n";
+        if (!nested.isStruct && !nested.isUnion) ss << bodyIndent << L"public:\r\n";
         const TypeLayoutModel nestedLayout = TypeLayoutModel::Build(
             nested, moduleInfo, false, settings.idaCompatible);
         AppendLayoutTypeDeclarations(ss, nestedLayout.nestedTypes, settings,
@@ -417,6 +456,7 @@ void AppendLayoutTypeDeclarations(std::wostringstream& ss,
 
 std::wstring BuildBaseList(const ClassInfo& classInfo, const ExportSettings& settings,
                            bool includeAccess) {
+
     std::wstring result;
     for (size_t i = 0; i < classInfo.baseClasses.size(); ++i) {
         if (i > 0) result += L", ";
@@ -471,6 +511,8 @@ bool PDBHeaderGenerator::GenerateClassHeader(const ClassInfo& classInfo,
         return WriteTextFileUtf8(filePath, file.str());
     }
     std::wostringstream file;
+    ExportSettings effectiveSettings = settings;
+    effectiveSettings.expandBaseClasses = expandBaseClasses;
 
     auto& lang = LanguageManager::GetInstance();
     file << lang.GetString(L"comment_auto_generated", L"// Auto-generated header file") << L"\r\n";
@@ -480,10 +522,15 @@ bool PDBHeaderGenerator::GenerateClassHeader(const ClassInfo& classInfo,
         classInfo, moduleInfo, expandBaseClasses, settings.idaCompatible);
     layout.templatePlaceholder = settings.templatePlaceholder;
     file << BuildReconstructionBanner(layout);
-    file << L"#pragma once\r\n\r\n";
+    file << L"#pragma once\r\n";
+    if (settings.idaCompatible) {
+        file << L"#include <stdint.h>\r\n#include <stddef.h>\r\n\r\n";
+    } else {
+        file << L"#include <cstdint>\r\n#include <cstddef>\r\n#include <vector>\r\n#include <list>\r\n#include <memory>\r\n\r\n";
+    }
 
     if (settings.idaCompatible) {
-        file << GeneratePureCStructDeclaration(classInfo, settings, numberMode, moduleInfo);
+        file << GeneratePureCStructDeclaration(classInfo, effectiveSettings, numberMode, moduleInfo);
     } else if (classInfo.isUnion) {
         file << GenerateUnionDeclaration(classInfo, settings, numberMode, expandBaseClasses, moduleInfo);
     } else if (classInfo.isStruct) {
@@ -539,6 +586,127 @@ std::wstring PDBHeaderGenerator::BuildReconstructionBanner(const TypeLayoutModel
     }
     ss << L"\r\n";
     return ss.str();
+}
+
+namespace {
+std::vector<ClassInfo> OrderCppRecords(const ModuleInfo& moduleInfo) {
+    std::vector<ClassInfo> all;
+    all.reserve(moduleInfo.classes.size() + moduleInfo.structs.size() + moduleInfo.unions.size());
+    all.insert(all.end(), moduleInfo.classes.begin(), moduleInfo.classes.end());
+    all.insert(all.end(), moduleInfo.structs.begin(), moduleInfo.structs.end());
+    all.insert(all.end(), moduleInfo.unions.begin(), moduleInfo.unions.end());
+    std::unordered_map<std::wstring, size_t> byName;
+    for (size_t i = 0; i < all.size(); ++i) byName.emplace(all[i].name, i);
+    std::vector<ClassInfo> ordered;
+    std::vector<uint8_t> state(all.size(), 0);
+    std::function<void(size_t)> visit = [&](size_t index) {
+        if (state[index] == 2) return;
+        if (state[index] == 1) return;
+        state[index] = 1;
+        for (const auto& base : all[index].baseClasses) {
+            auto it = byName.find(base.name);
+            if (it != byName.end()) visit(it->second);
+        }
+        state[index] = 2;
+        ordered.push_back(all[index]);
+    };
+    for (size_t i = 0; i < all.size(); ++i) visit(i);
+    return ordered;
+}
+}
+
+bool PDBHeaderGenerator::GenerateFullHeader(const ModuleInfo& moduleInfo,
+                                             const std::wstring& filePath,
+                                             const ExportSettings& settings,
+                                             NumberDisplayMode numberMode,
+                                             bool expandBaseClasses) {
+    std::wostringstream file;
+    ExportSettings fullSettings = settings;
+    fullSettings.flattenNamespaces = true;
+    fullSettings.expandAnonymousAggregates = false;
+    fullSettings.expandBaseClasses = expandBaseClasses;
+    fullSettings.standaloneHeader = true;
+    ExportSettings memberSettings = fullSettings;
+    memberSettings.idaCompatible = true;
+    memberSettings.expandBaseClasses = expandBaseClasses;
+    file << L"// Generated full-module header\r\n#pragma once\r\n";
+    if (fullSettings.idaCompatible) {
+        file << L"#include <stdint.h>\r\n#include <stddef.h>\r\n\r\n";
+    } else {
+        file << L"#include <cstdint>\r\n#include <cstddef>\r\n#include <vector>\r\n#include <list>\r\n#include <map>\r\n#include <string>\r\n#include <memory>\r\n\r\n";
+    }
+    std::set<std::wstring> emittedNames;
+    // Forward-declare every emitted record so member pointers can reference
+    // types defined later in the complete module header.
+    auto declareForward = [&](const std::vector<ClassInfo>& types, const wchar_t* keyword) {
+        for (const auto& type : types) {
+            const std::wstring name = FlattenName(type.name);
+            if (name.empty() || type.name.find(L"<") != std::wstring::npos ||
+                name.find(L"std__") == 0 || name.find(L"vc_attributes") != std::wstring::npos ||
+                name.find(L"unnamed") != std::wstring::npos || !emittedNames.insert(name).second) continue;
+            file << keyword << L" " << name << L";\r\n";
+        }
+    };
+    if (!fullSettings.idaCompatible) {
+        declareForward(moduleInfo.classes, L"class");
+        declareForward(moduleInfo.structs, L"struct");
+        declareForward(moduleInfo.unions, L"union");
+        emittedNames.clear();
+    }
+    for (const auto& enm : moduleInfo.enums) {
+        const std::wstring enumName = FlattenName(enm.name);
+        if (enm.name.find(L"std::") != std::wstring::npos || enm.name.find(L"<") != std::wstring::npos ||
+            enumName.find(L"vc_attributes") != std::wstring::npos ||
+            enumName.find(L"unnamed") != std::wstring::npos ||
+            !emittedNames.insert(enumName).second) continue;
+        if (fullSettings.idaCompatible) {
+            file << L"typedef int " << enumName << L";\r\n";
+        } else {
+            file << L"enum " << enumName << L" {\r\n";
+            for (const auto& value : enm.values) {
+                file << L"    " << FlattenName(value.name) << L" = " << value.value << L",\r\n";
+            }
+            file << L"};\r\n";
+        }
+    }
+    const std::vector<ClassInfo> orderedTypes = OrderCppRecords(moduleInfo);
+    auto emit = [&](const std::vector<ClassInfo>& types) {
+        for (const auto& type : types) {
+            const std::wstring typeName = FlattenName(type.name);
+            if (typeName.empty() || type.name.find(L"std::") != std::wstring::npos ||
+                type.name.find(L"<") != std::wstring::npos || type.name.find(L"::") == 0 ||
+                typeName.find(L"std__") == 0 ||
+                typeName.find(L"vc_attributes") != std::wstring::npos ||
+                type.name == L"_iobuf" || type.name == L"lconv" || type.name == L"tm" ||
+                type.name == L"_exception" || type.name == L"_complex" ||
+                type.name.find(L"<") != std::wstring::npos ||
+                typeName.find(L"unnamed") != std::wstring::npos ||
+                typeName.find(L"_iterator") != std::wstring::npos ||
+                typeName.find(L"_const_iterator") != std::wstring::npos ||
+                !emittedNames.insert(typeName).second) continue;
+            TypeLayoutModel layout = TypeLayoutModel::Build(type, &moduleInfo,
+                expandBaseClasses, true);
+            file << BuildReconstructionBanner(layout);
+            if (fullSettings.idaCompatible) {
+                file << GeneratePureCStructDeclaration(type, memberSettings, numberMode, &moduleInfo);
+            } else if (type.isUnion) {
+                file << GenerateUnionDeclaration(type, fullSettings, numberMode, expandBaseClasses, &moduleInfo);
+            } else if (type.isStruct) {
+                file << GenerateStructDeclaration(type, fullSettings, numberMode, expandBaseClasses, &moduleInfo);
+            } else {
+                file << GenerateClassDeclaration(type, fullSettings, numberMode, expandBaseClasses, &moduleInfo);
+            }
+            file << L"\r\n";
+        }
+    };
+    if (fullSettings.idaCompatible) {
+        emit(moduleInfo.classes);
+        emit(moduleInfo.structs);
+        emit(moduleInfo.unions);
+    } else {
+        emit(orderedTypes);
+    }
+    return WriteTextFileUtf8(filePath, file.str());
 }
 
 bool PDBHeaderGenerator::GenerateAllHeaders(const ModuleInfo& moduleInfo,
@@ -604,7 +772,7 @@ std::wstring PDBHeaderGenerator::GeneratePureCStructDeclaration(
     // Rendering from that model keeps the pure-C path from drifting away from
     // the grade and issue data shown everywhere else.
     const TypeLayoutModel layout = TypeLayoutModel::Build(
-        classInfo, moduleInfo, true, true);
+        classInfo, moduleInfo, settings.expandBaseClasses, true);
     std::vector<TypeLayoutMember> instanceMembers;
     instanceMembers.reserve(layout.members.size());
     for (const auto& member : layout.members) {
@@ -816,8 +984,23 @@ std::wstring PDBHeaderGenerator::GenerateClassDeclaration(
     std::wostringstream ss;
     const std::wstring className = ProcessDeclarationName(classInfo.name, settings);
     ss << L"class " << className;
-    if (!classInfo.baseClasses.empty()) ss << L" : " << BuildBaseList(classInfo, settings, true);
-    ss << L"\r\n{\r\n";
+    if (!classInfo.baseClasses.empty() && !settings.standaloneHeader) {
+        ss << L" : " << BuildBaseList(classInfo, settings, true);
+    } else if (!classInfo.baseClasses.empty() && settings.standaloneHeader && moduleInfo) {
+        std::vector<BaseClassInfo> localBases;
+        for (const auto& base : classInfo.baseClasses) {
+            if (PDBHeaderGenerator::FindClassInfo(base.name, moduleInfo) &&
+                base.name.find(L"std::") == std::wstring::npos &&
+                base.name.find(L"std__") == std::wstring::npos) localBases.push_back(base);
+        }
+        if (!localBases.empty()) {
+            ClassInfo copy = classInfo;
+            copy.baseClasses = std::move(localBases);
+            const std::wstring bases = BuildBaseList(copy, settings, true);
+            if (!bases.empty()) ss << L" : " << bases;
+        }
+    }
+    ss << L"\r\n{\r\npublic:\r\n";
 
     {
         const TypeLayoutModel layout = TypeLayoutModel::Build(
@@ -825,7 +1008,7 @@ std::wstring PDBHeaderGenerator::GenerateClassDeclaration(
         AppendLayoutTypeDeclarations(ss, layout.nestedTypes, settings,
                                      numberMode, 1, moduleInfo);
         AppendLayoutMembers(ss, layout.members, numberMode, 0, true,
-                            PDB_ACCESS_PRIVATE, settings, true, 0);
+                            PDB_ACCESS_PUBLIC, settings, false, 0);
     }
     ss << L"};\r\n";
     return ss.str();
@@ -837,7 +1020,23 @@ std::wstring PDBHeaderGenerator::GenerateStructDeclaration(
     std::wostringstream ss;
     const std::wstring structName = ProcessDeclarationName(structInfo.name, settings);
     ss << L"struct " << structName;
-    if (!structInfo.baseClasses.empty()) ss << L" : " << BuildBaseList(structInfo, settings, false);
+    if (!structInfo.baseClasses.empty() && !settings.standaloneHeader) {
+        const std::wstring bases = BuildBaseList(structInfo, settings, false);
+        if (!bases.empty()) ss << L" : " << bases;
+    } else if (!structInfo.baseClasses.empty() && settings.standaloneHeader && moduleInfo) {
+        std::vector<BaseClassInfo> localBases;
+        for (const auto& base : structInfo.baseClasses) {
+            if (PDBHeaderGenerator::FindClassInfo(base.name, moduleInfo) &&
+                base.name.find(L"std::") == std::wstring::npos &&
+                base.name.find(L"std__") == std::wstring::npos) localBases.push_back(base);
+        }
+        if (!localBases.empty()) {
+            ClassInfo copy = structInfo;
+            copy.baseClasses = std::move(localBases);
+            const std::wstring bases = BuildBaseList(copy, settings, false);
+            if (!bases.empty()) ss << L" : " << bases;
+        }
+    }
     ss << L"\r\n{\r\n";
 
     {
@@ -973,8 +1172,12 @@ std::wstring RenderAnnotatedRecord(
     std::wostringstream ss;
     const std::wstring recordName = PDBHeaderGenerator::ProcessDeclarationName(
         record.name, settings);
-    ss << (record.isUnion ? L"union " : (record.isStruct ? L"struct " : L"class "))
-       << recordName;
+    const std::wstring recordKeyword = record.isUnion
+        ? L"union" : (record.isStruct ? L"struct" : L"class");
+    const size_t keywordBegin = ss.str().size();
+    ss << recordKeyword << L" " << recordName;
+    spans.push_back({ keywordBegin, keywordBegin + recordKeyword.size(),
+                      SyntaxKind::Keyword });
     spans.push_back({ ss.str().size() - recordName.size(), ss.str().size(),
                       SyntaxKind::Type });
     if (!record.baseClasses.empty()) {
@@ -1098,6 +1301,7 @@ std::wstring PDBHeaderGenerator::GenerateClassHeaderViewDocument(
 
     // Declaration body: model-anchored spans come from the annotated generator.
     const size_t declarationBegin = ss.str().size();
+    const size_t declarationSpanBegin = spans.size();
     std::wstring declarationText;
     if (classInfo.isUnion) {
         declarationText = GenerateUnionDeclarationAnnotated(
@@ -1115,10 +1319,13 @@ std::wstring PDBHeaderGenerator::GenerateClassHeaderViewDocument(
     // Spans appended by the annotated generators are relative to the
     // declaration text; rebase them onto the document stream.
     if (declarationBegin != 0) {
-        for (auto& span : spans) {
-            if (span.begin >= declarationBegin) continue;
-            span.begin += declarationBegin;
-            span.end += declarationBegin;
+        // Only spans emitted by the declaration generator are relative to the
+        // declaration buffer. Earlier spans belong to the already-built banner
+        // and are already document-relative. Rebasing the whole vector shifted
+        // the banner and corrupted every later highlight range.
+        for (size_t i = declarationSpanBegin; i < spans.size(); ++i) {
+            spans[i].begin += declarationBegin;
+            spans[i].end += declarationBegin;
         }
     }
     ss << declarationText;

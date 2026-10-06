@@ -906,18 +906,17 @@ void PDBParser::ParseUdtSymbols(IDiaSymbol* pGlobal, ModuleInfo& moduleInfo) {
             span.order = worker;
             std::vector<TaggedClass>& local = span.items;
             local.reserve(udtCount / workerCount + 1);
+            const size_t begin = (static_cast<size_t>(udtCount) * worker) / workerCount;
+            const size_t end = (static_cast<size_t>(udtCount) * (worker + 1)) / workerCount;
+            if (begin > 0) enumSymbols->Skip(static_cast<ULONG>(begin));
             size_t worked = 0;
-            size_t ordinal = 0;
+            size_t ordinal = begin;
             IDiaSymbol* symbol = nullptr;
             ULONG fetched = 0;
-            while (!IsCancelled()) {
+            while (!IsCancelled() && ordinal < end) {
                 const HRESULT nextResult = enumSymbols->Next(1, &symbol, &fetched);
                 if (FAILED(nextResult) || fetched != 1 || !symbol) break;
                 const size_t globalOrdinal = ordinal++;
-                if (globalOrdinal % workerCount != worker) {
-                    symbol->Release();
-                    continue;
-                }
                 DWORD udtKind = 0;
                 symbol->get_udtKind(&udtKind);
                 if (udtKind == UdtClass || udtKind == UdtStruct || udtKind == UdtUnion) {

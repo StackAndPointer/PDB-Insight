@@ -36,7 +36,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE, _In_ LPWSTR 
                 continue;
             }
         }
-        if (!TranslateAcceleratorW(message.hwnd, accelerators, &message)) {
+        if (!TranslateAcceleratorW(g_hMainWindow, accelerators, &message)) {
             TranslateMessage(&message);
             DispatchMessageW(&message);
         }

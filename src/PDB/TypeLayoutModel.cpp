@@ -351,7 +351,7 @@ TypeLayoutModel TypeLayoutModel::Build(const ClassInfo& type,
             }
         }
 
-        if (flattenForC) {
+        if (flattenForC && expandBaseClasses) {
             for (const auto& base : current.baseClasses) {
                 if (base.inheritanceType == PDB_INHERITANCE_VIRTUAL) {
                     AddIssue(model.issues, L"virtual_base", base.name);

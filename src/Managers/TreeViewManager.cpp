@@ -258,7 +258,7 @@ void OpenPDBFile(HWND hWnd) {
     WCHAR file[MAX_PATH] = L"";
     std::wstring filter = LANG_STR(L"filter_pdb");
     filter.push_back(L'\0');
-    filter += L"*.pdb";
+    filter += L"*.pdb;*.pdbcache";
     filter.push_back(L'\0');
     filter += LANG_STR(L"filter_all");
     filter.push_back(L'\0');

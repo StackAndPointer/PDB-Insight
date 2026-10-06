@@ -8,6 +8,8 @@
 struct ExportSettings {
     bool flattenNamespaces = true;
     bool expandAnonymousAggregates = true;
+    bool expandBaseClasses = false;
+    bool standaloneHeader = false;
     bool removeVoidParams = true;
     bool idaCompatible = true;
     bool includeEnumsInEnumsH = false;

@@ -76,7 +76,9 @@ LRESULT CALLBACK RecoveryWndProc(HWND window, UINT message, WPARAM wParam, LPARA
         DestroyWindow(window);
         return 0;
     case WM_DESTROY:
-        PostQuitMessage(0);
+        // This is a nested modal window, not the application window. Posting
+        // WM_QUIT here terminates the main message loop after the dialog closes
+        // and caused later clicks to access torn-down UI state.
         return 0;
     }
     return DefWindowProcW(window, message, wParam, lParam);

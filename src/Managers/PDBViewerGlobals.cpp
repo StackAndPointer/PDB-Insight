@@ -16,6 +16,7 @@ HWND hButtonSearchHistory = nullptr;
 HWND hButtonClearSearch = nullptr;
 HWND hButtonCopyHeader = nullptr;
 HWND hButtonRecoverType = nullptr;
+HWND hButtonExportPreview = nullptr;
 HWND hButtonCancelTask = nullptr;
 HWND hProgressTask = nullptr;
 HWND hTooltip = nullptr;

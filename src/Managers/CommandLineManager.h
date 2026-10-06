@@ -33,6 +33,8 @@ struct CommandLineOptions {
     // else is dropped before layout generation.
     std::vector<std::wstring> typeFilters;
     bool includeBaseTypes = true;
+    bool expandBaseClasses = false;
+    bool expandBaseClassesSpecified = false;
 };
 
 class CommandLineManager {

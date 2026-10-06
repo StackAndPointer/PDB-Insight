@@ -136,6 +136,29 @@ PDB下载功能：
 
 ---
 
+## 加载与缓存架构
+
+### PdbLoadService
+
+`PdbLoadService` 统一处理 GUI、命令行和导出流程的加载请求：
+
+- 普通 PDB 通过 `PDBParser` 建立 DIA 会话并解析模块。
+- 大型文件可先返回类型清单，再由 `ListViewManager` 按需物化完整 `ClassInfo`。
+- `.pdbcache` 和 `.cache` 通过 `PDBCache::Load` 直接反序列化，不依赖原始 PDB 或 DIA。
+- `PdbLoadResult` 携带加载来源、耗时、缓存标识、取消状态和错误信息。
+
+`PDBCache` 使用 magic、版本号、缓存键和完整 `ModuleInfo` 序列化格式；显式打开缓存时允许省略期望键，但会返回文件中保存的键用于诊断。
+
+### 惰性物化
+
+大型 PDB 的清单记录只包含名称和基础尺寸信息。列表选中类型后，`GetLazyParserSession` 提供的解析会话由后台物化队列读取完整成员、基类、嵌套类型和虚函数信息，完成后通过窗口消息刷新详情视图。
+
+## 导出与验证架构
+
+`PDBExporter`、`PDBHeaderGenerator` 和 `TemplateExporter` 共用 `ModuleInfo`、`ClassInfo`、`TypeLayoutModel` 等恢复结果。C++ 完整头文件支持保留继承关系或展开基类成员，并先输出可用的基类依赖；C 完整头文件使用对应的前置声明和展开策略。导出测试会对整个生成模块执行 C++17/C11 语法检查，C# 输出执行构建检查。
+
+`tests/` 中的语法契约和 golden 测试覆盖成员偏移、位域、虚函数、基类、恢复等级、ABI 差异及各类导出格式。
+
 ## 核心功能
 
 ### 1. PDB文件查看

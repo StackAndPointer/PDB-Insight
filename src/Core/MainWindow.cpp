@@ -140,7 +140,9 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam) 
                 UpdateSearchClearButton();
                 return 0;
             }
-            if (HIWORD(wParam) == 0) {
+            // Accelerator commands can carry a nonzero notification code;
+            // only edit-control change notifications must be filtered out.
+            if (HIWORD(wParam) != EN_UPDATE && HIWORD(wParam) != EN_CHANGE) {
                 SearchFocusedContent();
             }
             return 0;
@@ -152,6 +154,21 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam) 
             return 0;
         case ID_BUTTON_COPY_HEADER:
             CopyHeaderText();
+            return 0;
+        case ID_BUTTON_EXPORT_PREVIEW: {
+            RECT rect{};
+            GetWindowRect(hButtonExportPreview, &rect);
+            ShowExportPreviewMenu(hWnd, rect.left, rect.bottom);
+            return 0;
+        }
+        case ID_PREVIEW_CSV:
+        case ID_PREVIEW_XML:
+        case ID_PREVIEW_JSON:
+        case ID_PREVIEW_IDL:
+        case ID_PREVIEW_RUST:
+        case ID_PREVIEW_CSHARP:
+        case ID_PREVIEW_HEADER:
+            PreviewExport(hWnd, command);
             return 0;
         case ID_BUTTON_CLEAR_SEARCH:
             ClearSearchBox();

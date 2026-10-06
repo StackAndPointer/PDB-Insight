@@ -4,6 +4,7 @@
 #include <shlwapi.h>
 #include <cstdint>
 #include <cstring>
+#include <cwchar>
 #include <memory>
 #include <algorithm>
 
@@ -25,6 +26,12 @@ template <typename T>
 bool ReadPod(std::ifstream& in, T& value) {
     in.read(reinterpret_cast<char*>(&value), sizeof(T));
     return in.good();
+}
+
+bool EndsWithNoCase(const std::wstring& text, const wchar_t* suffix) {
+    const size_t suffixLength = wcslen(suffix);
+    return text.size() >= suffixLength &&
+        _wcsicmp(text.c_str() + text.size() - suffixLength, suffix) == 0;
 }
 
 std::wstring FormatHex(uint64_t value) {
@@ -58,6 +65,12 @@ std::wstring PDBCache::ComposeKey(const std::wstring& identity,
 std::wstring PDBCache::GetDefaultCachePath(const std::wstring& pdbPath) {
     if (pdbPath.empty()) return L"";
     return pdbPath + L".pdbcache";
+}
+
+bool PDBCache::IsCacheFilePath(const std::wstring& path) {
+    // Compare the suffix text instead of a hard-coded character count: a
+    // mis-sized slice silently turned every cache path into a PDB path.
+    return EndsWithNoCase(path, L".pdbcache") || EndsWithNoCase(path, L".cache");
 }
 bool PDBCache::WriteString(std::ofstream& out, const std::wstring& value) {
     const uint32_t length = static_cast<uint32_t>(value.size());
@@ -328,14 +341,16 @@ bool PDBCache::ReadTypeRefFromStream(std::ifstream& in, TypeRef& value) {
 
 bool PDBCache::Load(const std::wstring& cachePath,
                     const std::wstring& expectedKey,
-                    ModuleInfo& moduleInfo) {
+                    ModuleInfo& moduleInfo,
+                    std::wstring* loadedKey) {
     std::ifstream in(cachePath, std::ios::binary);
     if (!in.is_open()) return false;
 
     uint32_t magic = 0, version = 0;
     std::wstring key;
     if (!ReadPod(in, magic) || !ReadPod(in, version) || magic != kCacheMagic ||
-        version != kCacheVersion || !ReadString(in, key) || key != expectedKey) {
+        version != kCacheVersion || !ReadString(in, key) ||
+        (!expectedKey.empty() && key != expectedKey)) {
         return false;
     }
 
@@ -365,6 +380,9 @@ bool PDBCache::Load(const std::wstring& cachePath,
     for (auto& item : loaded.globalVariables) if (!ReadGlobal(in, item)) return false;
 
     moduleInfo = std::move(loaded);
+    // An explicit cache open has no PDB signature to compare against, so hand
+    // the stored key back for --cache-status instead of reporting an empty one.
+    if (loadedKey) *loadedKey = key;
     return true;
 }
 

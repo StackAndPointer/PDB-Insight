@@ -1,4 +1,4 @@
-﻿#include "LoadingManager.h"
+#include "LoadingManager.h"
 #include "ControlsManager.h"
 #include "PDBParser.h"
 #include "PDBCache.h"
@@ -70,11 +70,55 @@ bool LoadingManager::StartTask(HWND owner, const std::wstring& path, bool downlo
             pdbPath = download.pdbPath;
         }
 
+        WIN32_FILE_ATTRIBUTE_DATA pdbFileInfo{};
+        ULONGLONG pdbBytes = 0;
+        if (GetFileAttributesExW(pdbPath.c_str(), GetFileExInfoStandard, &pdbFileInfo)) {
+            pdbBytes = (static_cast<ULONGLONG>(pdbFileInfo.nFileSizeHigh) << 32) |
+                pdbFileInfo.nFileSizeLow;
+        }
+        // A cache input has no DIA session to inventory: the quick stage would
+        // try to parse the binary cache as a PDB and fail, so load it directly.
+        if (PDBCache::IsCacheFilePath(pdbPath)) {
+            PdbLoadResult cacheResult = PdbLoadService::Load(
+                pdbPath, L"", true, false,
+                [task](int percent, const std::wstring& status) {
+                    PostProgress(task, (std::min)(percent, 40), status);
+                },
+                [task]() { return task->cancelled.load(); },
+                ConfigManager::GetInstance().GetExportSettings().reconstructNestedTypes);
+            if (cacheResult.cancelled || task->cancelled.load()) {
+                result->cancelled = true;
+                PostResult(std::move(result));
+                return;
+            }
+            if (!cacheResult.success) {
+                result->errorMessage = cacheResult.errorMessage.empty()
+                    ? L"Failed to read PDB cache file" : cacheResult.errorMessage;
+                PostResult(std::move(result));
+                return;
+            }
+            result->success = true;
+            result->pdbPath = pdbPath;
+            result->fromCache = true;
+            result->parseMs = cacheResult.parseMs;
+            result->module = std::move(cacheResult.module);
+            result->backgroundMs = ElapsedMs(backgroundStart);
+            task->fullResultPosted.store(true);
+            PostResult(std::move(result));
+            return;
+        }
+        // The quick inventory and full load otherwise perform overlapping DIA
+        // work. Keep the fast preview for small PDBs, but avoid the duplicate
+        // workflow for large files where it dominates total startup time.
+        const bool publishQuickInventory = pdbBytes < 32ULL * 1024 * 1024;
+        PdbLoadResult quickResult;
+        if (!publishQuickInventory) task->inventoryOnly.store(true);
+        {
         // Stage one: publish a complete symbol inventory (names, function
         // signatures, enum values) as soon as it is available. The tree/list
         // can render against this immediately while type layouts continue to
         // load below.
-        PdbLoadResult quickResult = PdbLoadService::Load(
+        quickResult = PdbLoadService::Load(
             pdbPath,
             PDBCache::GetDefaultCachePath(pdbPath),
             false,
@@ -104,6 +148,20 @@ bool LoadingManager::StartTask(HWND owner, const std::wstring& path, bool downlo
                               reinterpret_cast<LPARAM>(rawQuick))) {
                 delete rawQuick;
             }
+        }
+
+        }
+
+        if (task->inventoryOnly.load()) {
+            result->success = true;
+            result->pdbPath = pdbPath;
+            result->module = std::move(quickResult.module);
+            result->parserSession = std::move(quickResult.parserSession);
+            result->parseMs = quickResult.parseMs;
+            result->backgroundMs = ElapsedMs(backgroundStart);
+            task->fullResultPosted.store(true);
+            PostResult(std::move(result));
+            return;
         }
 
         PdbLoadResult loadResult = PdbLoadService::Load(

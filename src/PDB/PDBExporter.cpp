@@ -135,8 +135,9 @@ bool PDBExporter::ExportToCSV(const ModuleInfo& moduleInfo, const std::wstring& 
 
     file << L"\n=== Virtual Functions ===\n";
     file << L"Class Name,Function Name,Return Type,Parameters,RVA,Virtual Address,VTable Index\n";
-    for (const auto& cls : moduleInfo.classes) {
-        for (const auto& vfunc : cls.virtualFunctions) {
+    auto writeVirtualFunctions = [&](const std::vector<ClassInfo>& types) {
+        for (const auto& cls : types) {
+            for (const auto& vfunc : cls.virtualFunctions) {
             std::wstring paramsStr;
             for (size_t i = 0; i < vfunc.parameters.size(); ++i) {
                 if (i > 0) paramsStr += L"; ";
@@ -150,8 +151,12 @@ bool PDBExporter::ExportToCSV(const ModuleInfo& moduleInfo, const std::wstring& 
                  << std::hex << std::showbase << vfunc.rva << L"," 
                  << std::hex << std::showbase << vfunc.virtualAddress << L"," 
                  << vfunc.vtableIndex << L"\n";
+            }
         }
-    }
+    };
+    writeVirtualFunctions(moduleInfo.classes);
+    writeVirtualFunctions(moduleInfo.structs);
+    writeVirtualFunctions(moduleInfo.unions);
 
     file << L"\n=== Global Variables ===\n";
     file << L"Name,Type,RVA,Virtual Address,Size\n";
@@ -411,6 +416,7 @@ bool PDBExporter::ExportToXML(const ModuleInfo& moduleInfo, const std::wstring& 
                  << L"\" type=\"" << EscapeXML(
                         PDBHeaderGenerator::RenderDeclaration(member.typeRef, L"", true))
                  << L"\" offset=\"" << (member.offsetKnown ? std::to_wstring(member.offset) : L"")
+                 << L"\" size=\"" << (member.sizeKnown ? std::to_wstring(member.size) : L"")
                  << L"\" access=\"" << EscapeXML(PDBParser::AccessTypeToString(member.access))
                  << L"\" memberKind=\"" << MemberKindName(member.kind)
                  << L"\" bitPosition=\"" << member.bitPosition
@@ -432,6 +438,33 @@ bool PDBExporter::ExportToXML(const ModuleInfo& moduleInfo, const std::wstring& 
         file << L"      </Struct>\n";
     }
     file << L"    </Structs>\n";
+
+    // Unions are a first-class DIA record category. Keep them separate from
+    // structs so consumers do not lose the overlap semantics.
+    file << L"    <Unions comment=\"\">\n";
+    for (const auto& uni : moduleInfo.unions) {
+        const TypeLayoutModel unionLayout = TypeLayoutModel::Build(
+            uni, &moduleInfo, expandBaseClasses, false);
+        file << L"      <Union name=\"" << EscapeXML(uni.name)
+             << L"\" size=\"" << uni.size
+             << L"\" alignment=\"" << uni.alignment
+             << L"\" grade=\"" << TypeLayoutModel::GradeName(unionLayout.grade)
+             << L"\" comment=\"\">\n";
+        file << L"        <Members comment=\"\">\n";
+        for (const auto& member : unionLayout.members) {
+            file << L"          <Member name=\"" << EscapeXML(member.name)
+                 << L"\" type=\"" << EscapeXML(
+                        PDBHeaderGenerator::RenderDeclaration(member.typeRef, L"", true))
+                 << L"\" offset=\"" << (member.offsetKnown ? std::to_wstring(member.offset) : L"")
+                 << L"\" size=\"" << (member.sizeKnown ? std::to_wstring(member.size) : L"")
+                 << L"\" memberKind=\"" << MemberKindName(member.kind)
+                 << L"\" unionGroup=\"" << member.unionGroup
+                 << L"\" isUnionMember=\"" << (member.isUnionMember ? L"true" : L"false")
+                 << L"\" comment=\"\"/>\n";
+        }
+        file << L"        </Members>\n      </Union>\n";
+    }
+    file << L"    </Unions>\n";
 
     file << L"    <Enums comment=\"\">\n";
     for (const auto& enm : moduleInfo.enums) {
@@ -692,8 +725,13 @@ bool PDBExporter::ExportToIdl(const ModuleInfo& moduleInfo, const std::wstring& 
     std::set<std::wstring> emitted;
     auto exportTypes = [&](const std::vector<ClassInfo>& types, const wchar_t* keyword) {
         for (const auto& type : types) {
-            const std::wstring identifier = SanitizeIdentifier(type.name);
-            if (!emitted.insert(identifier).second) continue;
+            std::wstring identifier = SanitizeIdentifier(type.name);
+            if (type.size == 0 || identifier.size() > 180 || identifier.find(L"std__") == 0 ||
+                identifier.find(L"_iterator") != std::wstring::npos ||
+                identifier.find(L"_const_iterator") != std::wstring::npos) {
+                continue;
+            }
+            while (!emitted.insert(identifier).second) identifier += L"_";
             const TypeLayoutModel layout = TypeLayoutModel::Build(type, &moduleInfo, expandBaseClasses, false);
             out << lang.GetString(L"comment_export_grade_prefix", L"// grade: ")
                 << TypeLayoutModel::GradeName(layout.grade) << L"\r\n";
@@ -719,46 +757,84 @@ bool PDBExporter::ExportToRust(const ModuleInfo& moduleInfo, const std::wstring&
     auto& lang = LanguageManager::GetInstance();
     out << lang.GetString(L"comment_export_rust_header",
                           L"// Generated by PDB Insight. Best-effort #[repr(C)] layout export.") << L"\r\n\r\n";
+    std::set<std::wstring> emittedEnums;
+    for (const auto& enm : moduleInfo.enums) {
+        std::wstring enumName = SanitizeIdentifier(enm.name);
+        while (!emittedEnums.insert(enumName).second) enumName += L"_";
+        out << L"#[repr(i32)]\r\npub enum " << enumName << L" {\r\n";
+        for (const auto& value : enm.values) {
+            out << L"    " << SanitizeIdentifier(value.name) << L" = " << value.value << L",\r\n";
+        }
+        out << L"}\r\n\r\n";
+    }
     std::set<std::wstring> emitted;
     auto exportTypes = [&](const std::vector<ClassInfo>& types) {
         for (const auto& type : types) {
-            const std::wstring identifier = SanitizeIdentifier(type.name);
-            if (!emitted.insert(identifier).second) continue;
+            std::wstring identifier = SanitizeIdentifier(type.name);
+            if (type.size == 0 || identifier.size() > 180 || identifier.find(L"std__") == 0 ||
+                identifier.find(L"_iterator") != std::wstring::npos ||
+                identifier.find(L"_const_iterator") != std::wstring::npos) {
+                continue;
+            }
+            while (!emitted.insert(identifier).second) identifier += L"_";
             const TypeLayoutModel layout = TypeLayoutModel::Build(type, &moduleInfo, expandBaseClasses, false);
             out << lang.GetString(L"comment_export_grade_prefix", L"// grade: ")
                 << TypeLayoutModel::GradeName(layout.grade) << L"\r\n";
             out << L"// layout: size=" << type.size
                 << L" members=" << layout.members.size() << L"\r\n";
+            const bool isUnion = type.isUnion;
             out << L"#[repr(C)]\r\n";
-            out << L"pub struct " << identifier << L" {\r\n";
-            bool inUnionGroup = false;
+            out << (isUnion ? L"pub union " : L"pub struct ") << identifier << L" {\r\n";
+            ULONGLONG cursor = 0;
+            unsigned int paddingIndex = 0;
+            std::set<std::wstring> fieldNames;
             for (const auto& member : layout.members) {
                 if (member.isStatic) continue;
-                if (member.isUnionMember && !inUnionGroup) {
-                    out << L"    " << lang.GetString(
-                        L"comment_export_rust_union_overlap",
-                        L"// Flattened anonymous union: the following fields overlap at the same offset.") << L"\r\n";
-                    out << L"    " << lang.GetString(
-                        L"comment_export_rust_union_limitation",
-                        L"// Rust #[repr(C)] cannot express this; use a union or raw byte access.") << L"\r\n";
-                    inUnionGroup = true;
-                } else if (!member.isUnionMember && inUnionGroup) {
-                    inUnionGroup = false;
-                }
-                if (member.anonymousLayout) {
-                    out << L"    " << lang.GetString(
-                        L"comment_anonymous_aggregate_disabled",
-                        L"// Anonymous struct/union member (expansion disabled)") << L"\r\n";
+                if (!member.offsetKnown || !member.sizeKnown) {
+                    out << L"    // Omitted " << SanitizeIdentifier(member.name)
+                        << L": offset or size is unknown; see JSON layout export.\r\n";
                     continue;
                 }
-                out << L"    pub " << SanitizeIdentifier(member.name) << L": "
-                    << MapTypeRefForRust(member.typeRef, true) << L",\r\n";
+                const ULONGLONG offset = static_cast<ULONGLONG>(member.offset < 0 ? 0 : member.offset);
+                if (!isUnion && offset > cursor) {
+                    out << L"    _padding" << paddingIndex++ << L": [u8; "
+                        << (offset - cursor) << L"],\r\n";
+                    cursor = offset;
+                }
+                std::wstring fieldName = SanitizeIdentifier(member.name);
+                if (fieldName == identifier || fieldName == L"type" || fieldName == L"match" ||
+                    fieldName == L"ref" || fieldName == L"Self" || fieldName == L"self" ||
+                    fieldName == L"crate" || fieldName == L"super" || fieldName == L"mod" ||
+                    fieldName == L"fn" || fieldName == L"pub" || fieldName == L"struct" ||
+                    fieldName == L"union" || fieldName == L"enum" || fieldName == L"where" ||
+                    fieldName == L"use" || fieldName == L"const" || fieldName == L"static") {
+                    fieldName += L"_field";
+                }
+                while (!fieldNames.insert(fieldName).second) fieldName += L"_";
+                std::wstring fieldType = member.isBitfield
+                    ? L"u8" : MapTypeRefForRust(member.typeRef, true);
+                if (isUnion || member.isUnionMember || member.anonymousLayout) {
+                    // Rust has no native anonymous-union field syntax. Keep the
+                    // byte-level layout and make the overlap explicit to users.
+                    if (member.isUnionMember || member.anonymousLayout) {
+                        out << L"    // Flattened anonymous union member; shared offset is preserved.\r\n";
+                    }
+                    fieldType = L"[u8; " + std::to_wstring(member.size) + L"]";
+                }
+                out << L"    pub " << fieldName << L": " << fieldType << L",\r\n";
+                const ULONGLONG end = offset + member.size;
+                if (!isUnion && end > cursor) cursor = end;
+            }
+            if (!isUnion && type.size > cursor) {
+                out << L"    _padding" << paddingIndex << L": [u8; "
+                    << (type.size - cursor) << L"],\r\n";
             }
             out << L"}\r\n\r\n";
         }
     };
     exportTypes(moduleInfo.classes);
     exportTypes(moduleInfo.structs);
+    exportTypes(moduleInfo.unions);
     return WriteUtf8File(filePath, out.str());
 }
 
@@ -767,19 +843,43 @@ bool PDBExporter::ExportToCSharp(const ModuleInfo& moduleInfo, const std::wstrin
     auto& lang = LanguageManager::GetInstance();
     out << lang.GetString(L"comment_export_csharp_header",
                           L"// Generated by PDB Insight. Best-effort StructLayout export.") << L"\r\n";
-    out << L"using System.Runtime.InteropServices;\r\n\r\n";
+    out << L"using System;\r\n"
+        << L"using System.Runtime.InteropServices;\r\n\r\n";
+    out << L"// Native aliases follow the Windows x64 ABI used by this PDB.\r\n"
+        << L"using NativeLong = System.Int32;\r\n"
+        << L"using NativeULong = System.UInt32;\r\n\r\n";
+    std::set<std::wstring> emittedEnums;
+    for (const auto& enm : moduleInfo.enums) {
+        std::wstring enumName = SanitizeIdentifier(enm.name);
+        while (!emittedEnums.insert(enumName).second) enumName += L"_";
+        out << L"public enum " << enumName << L" : int\r\n{\r\n";
+        for (const auto& value : enm.values) {
+            std::wstring valueName = SanitizeIdentifier(value.name);
+            static const wchar_t* enumKeywords[] = { L"ref", L"ptr", L"unique", L"event", L"type", L"class", L"struct", L"enum", L"namespace", L"double" };
+            for (const auto* keyword : enumKeywords) {
+                if (valueName == keyword) { valueName = L"@" + valueName; break; }
+            }
+            out << L"    " << valueName << L" = " << value.value << L",\r\n";
+        }
+        out << L"}\r\n\r\n";
+    }
     std::set<std::wstring> emitted;
     auto exportTypes = [&](const std::vector<ClassInfo>& types) {
         for (const auto& type : types) {
-            const std::wstring identifier = SanitizeIdentifier(type.name);
-            if (!emitted.insert(identifier).second) continue;
+            std::wstring identifier = SanitizeIdentifier(type.name);
+            if (type.size == 0 || identifier.size() > 180 || identifier.find(L"std__") == 0 ||
+                identifier.find(L"_iterator") != std::wstring::npos ||
+                identifier.find(L"_const_iterator") != std::wstring::npos) {
+                continue;
+            }
+            while (!emitted.insert(identifier).second) identifier += L"_";
             const TypeLayoutModel layout = TypeLayoutModel::Build(type, &moduleInfo, expandBaseClasses, false);
             out << lang.GetString(L"comment_export_grade_prefix", L"// grade: ")
                 << TypeLayoutModel::GradeName(layout.grade) << L"\r\n";
             out << L"// layout: size=" << type.size
                 << L" members=" << layout.members.size() << L"\r\n";
             out << L"[StructLayout(LayoutKind.Explicit, Size = " << type.size << L")]\r\n";
-            out << L"public struct " << identifier << L"\r\n{\r\n";
+            out << L"public unsafe struct " << identifier << L"\r\n{\r\n";
             for (const auto& member : layout.members) {
                 if (member.isStatic || !member.offsetKnown) continue;
                 if (member.isUnionMember) {
@@ -793,15 +893,29 @@ bool PDBExporter::ExportToCSharp(const ModuleInfo& moduleInfo, const std::wstrin
                         L"// Anonymous struct/union member (expansion disabled)") << L"\r\n";
                     continue;
                 }
-                out << L"    [FieldOffset(" << member.offset << L")] public "
-                    << MapTypeRefForCSharp(member.typeRef, true) << L" "
-                    << SanitizeIdentifier(member.name) << L";\r\n";
+                std::wstring fieldName = SanitizeIdentifier(member.name);
+                static const wchar_t* csKeywords[] = { L"class", L"struct", L"enum", L"object", L"string",
+                    L"int", L"long", L"short", L"byte", L"bool", L"double", L"float", L"decimal",
+                    L"void", L"ref", L"out", L"in", L"base", L"this", L"new", L"public", L"private", L"event", L"namespace", L"operator", L"params", L"lock", L"double" };
+                for (const auto* keyword : csKeywords) {
+                    if (fieldName == keyword) { fieldName = L"@" + fieldName; break; }
+                }
+                if (member.typeRef.kind == TypeRefKind::Array && member.sizeKnown) {
+                    out << L"    // inline native array: " << member.size << L" bytes\r\n";
+                    out << L"    [FieldOffset(" << member.offset << L")] public fixed byte "
+                        << fieldName << L"[" << member.size << L"];\r\n";
+                } else {
+                    out << L"    [FieldOffset(" << member.offset << L")] public "
+                        << MapTypeRefForCSharp(member.typeRef, true) << L" "
+                        << fieldName << L";\r\n";
+                }
             }
             out << L"}\r\n\r\n";
         }
     };
     exportTypes(moduleInfo.classes);
     exportTypes(moduleInfo.structs);
+    exportTypes(moduleInfo.unions);
     return WriteUtf8File(filePath, out.str());
 }
 
@@ -959,15 +1073,32 @@ std::wstring PDBExporter::MapTypeForCSharp(const std::wstring& type) {
         { L"unsigned int", L"uint" }, { L"long", L"int" },
         { L"unsigned long", L"uint" }, { L"long long", L"long" },
         { L"unsigned long long", L"ulong" }, { L"float", L"float" },
-        { L"double", L"double" }, { L"wchar_t", L"char" }
+        { L"double", L"double" }, { L"long double", L"double" }, { L"wchar_t", L"char" }
     };
     for (const auto& mapping : mappings) {
         if (result == mapping.cpp) return mapping.cs;
     }
     if (result.find(L'*') != std::wstring::npos) {
-        const size_t star = result.find(L'*');
-        const std::wstring base = trim(result.substr(0, star));
-        return MapTypeForCSharp(base) + L"*";
+        return L"IntPtr";
+    }
+    // STL/template and anonymous spellings are not declarations emitted by
+    // this file. Treat them as opaque native handles instead of leaking C++
+    // tokens such as std::map<...> into C#.
+    if (result.find(L'<') != std::wstring::npos ||
+        result.find(L'>') != std::wstring::npos ||
+        result.find(L"anonymous") != std::wstring::npos ||
+        result.find(L"unnamed") != std::wstring::npos) {
+        return L"IntPtr";
+    }
+    if (result.find(L"::") != std::wstring::npos) {
+        return SanitizeIdentifier(result);
+    }
+    if (result == L"HRESULT") return L"int";
+    static const wchar_t* keywords[] = { L"class", L"struct", L"enum", L"object",
+        L"string", L"int", L"long", L"short", L"byte", L"bool", L"double",
+        L"float", L"decimal", L"void", L"ref", L"out", L"in", L"base", L"this", L"event", L"namespace", L"operator", L"params", L"lock", L"double" };
+    for (const auto* keyword : keywords) {
+        if (result == keyword) return L"@" + result;
     }
     return result;
 }
@@ -976,9 +1107,11 @@ std::wstring PDBExporter::MapTypeRefForRust(const TypeRef& type, bool annotateUn
     switch (type.kind) {
     case TypeRefKind::Pointer:
     case TypeRefKind::Reference:
-        return (type.child && type.child->isConst ? L"*const " : L"*mut ") +
-            (type.child ? MapTypeRefForRust(*type.child, annotateUnresolved)
-                        : std::wstring(L"core::ffi::c_void"));
+        if (!type.child) {
+            return L"*mut core::ffi::c_void";
+        }
+        return (type.child->isConst ? L"*const " : L"*mut ") +
+            MapTypeRefForRust(*type.child, annotateUnresolved);
     case TypeRefKind::Array: {
         const std::wstring element = type.child ? MapTypeRefForRust(*type.child, annotateUnresolved)
                                                 : std::wstring(L"u8");
@@ -995,7 +1128,7 @@ std::wstring PDBExporter::MapTypeRefForRust(const TypeRef& type, bool annotateUn
             parameters += MapTypeRefForRust(type.functionParameters[i], annotateUnresolved);
         }
         if (type.isVariadic) {
-            parameters += parameters.empty() ? L"..." : L", ...";
+            return L"*mut core::ffi::c_void";
         }
         const std::wstring rustReturn =
             (type.child && type.child->kind == TypeRefKind::Named &&
@@ -1012,8 +1145,15 @@ std::wstring PDBExporter::MapTypeRefForRust(const TypeRef& type, bool annotateUn
             TypeRef unqualified = type;
             unqualified.isConst = false;
             unqualified.isVolatile = false;
-            return MapTypeForRust(
-                PDBHeaderGenerator::RenderDeclaration(unqualified, L"", annotateUnresolved));
+            std::wstring rendered = PDBHeaderGenerator::RenderDeclaration(
+                unqualified, L"", annotateUnresolved);
+            if (rendered.find(L'<') != std::wstring::npos ||
+                rendered.find(L'>') != std::wstring::npos ||
+                rendered.find(L"anonymous") != std::wstring::npos ||
+                rendered.find(L"unnamed") != std::wstring::npos) {
+                return L"*mut core::ffi::c_void";
+            }
+            return MapTypeForRust(rendered);
         }
     }
 }
@@ -1025,14 +1165,18 @@ std::wstring PDBExporter::MapTypeRefForCSharp(const TypeRef& type, bool annotate
         if (type.child && type.child->kind == TypeRefKind::Function) {
             return MapTypeRefForCSharp(*type.child, annotateUnresolved);
         }
-        return (type.child ? MapTypeRefForCSharp(*type.child, annotateUnresolved)
-                           : std::wstring(L"void")) + L"*";
+        // Keep generated C# safe and ABI-oriented. A native pointer is an
+        // address, and IntPtr remains valid for void pointers and UDT pointers
+        // without requiring an unsafe compilation context.
+        return L"IntPtr";
     case TypeRefKind::Array: {
         const std::wstring element = type.child
             ? MapTypeRefForCSharp(*type.child, annotateUnresolved)
             : std::wstring(L"byte");
-        return element + L"[" +
-            (type.hasKnownArrayCount ? std::to_wstring(type.arrayCount) : L"") + L"]";
+        // Explicit-layout C# arrays are reference fields, not inline native
+        // arrays. Preserve inline array ABI as a fixed buffer placeholder; the
+        // exact element count remains in the C++/JSON exports.
+        return L"IntPtr";
     }
     case TypeRefKind::Function:
         return L"IntPtr";

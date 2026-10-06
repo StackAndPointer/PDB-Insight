@@ -15,3 +15,4 @@ void ExportClassesToCSV(HWND hWnd);
 void ExportHeader(HWND hWnd);
 void ExportAllHeaders(HWND hWnd);
 void ExportEnumsHeader(HWND hWnd);
+void PreviewExport(HWND hWnd, int format);

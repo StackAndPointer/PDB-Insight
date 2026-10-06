@@ -263,17 +263,17 @@ void ShowHeaderView(HTREEITEM hItem)
                                          knownTypeNames, knownFunctionNames);
             }
         }
-        HeaderRenderPlan plan;
-        if (!declarationSpans.empty()) {
-            // The generator already reported authoritative token kinds for
-            // every entry point, including compound declarators such as
-            // `int (*fn)(char*)`, so the lexical fallback is not needed here.
-            plan.text = content;
-            for (const auto& emitted : declarationSpans) {
+        // Keep model-derived spans for precise type/function ranges, then add
+        // lexical spans for tokens the model does not emit explicitly: comments,
+        // keywords, literals, and punctuation around member declarations. The
+        // renderer resolves overlaps by priority, so comments and literals stay
+        // intact even when a known name appears inside them.
+        HeaderRenderPlan plan = BuildHeaderRenderPlan(
+            content, knownTypeNames, knownFunctionNames);
+        for (const auto& emitted : declarationSpans) {
+            if (emitted.begin < emitted.end && emitted.end <= content.size()) {
                 plan.spans.push_back({ emitted.begin, emitted.end, emitted.kind });
             }
-        } else {
-            plan = BuildHeaderRenderPlan(content, knownTypeNames, knownFunctionNames);
         }
         ApplyHeaderRenderPlan(hRichEdit, plan);
     }
