@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include "PDBViewerGlobals.h"
 #include <atomic>
@@ -12,6 +12,7 @@ struct LoadingTaskState {
     std::atomic<HWND> owner{nullptr};
     std::atomic_bool cancelled{false};
     std::atomic_bool fullResultPosted{false};
+    std::atomic_bool inventoryOnly{false};
 };
 
 struct LoadingProgress {

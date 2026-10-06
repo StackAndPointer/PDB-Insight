@@ -66,6 +66,14 @@
 #define ID_BUTTON_SEARCH_HISTORY        3011
 #define ID_BUTTON_COPY_HEADER           1110
 #define ID_BUTTON_RECOVER_TYPE          1111
+#define ID_BUTTON_EXPORT_PREVIEW        1112
+#define ID_PREVIEW_CSV                 5101
+#define ID_PREVIEW_XML                 5102
+#define ID_PREVIEW_JSON                5103
+#define ID_PREVIEW_IDL                 5104
+#define ID_PREVIEW_RUST                5105
+#define ID_PREVIEW_CSHARP              5106
+#define ID_PREVIEW_HEADER              5107
 
 #define ID_EXPAND_BASE_CLASSES          3004
 #define ID_LANGUAGE_ZH_CN               3005

@@ -248,6 +248,21 @@ PdbLoadResult PdbLoadService::Load(
     bool lazyTypeInventory) {
     PdbLoadResult result;
     result.pdbPath = pdbPath;
+    const bool isCacheInput = !lazyTypeInventory && PDBCache::IsCacheFilePath(pdbPath);
+    if (isCacheInput) {
+        ModuleInfo cached;
+        std::wstring cachedKey;
+        if (!PDBCache::Load(pdbPath, L"", cached, &cachedKey)) {
+            result.errorMessage = L"Invalid or incompatible PDB cache file.";
+            return result;
+        }
+        result.pdbIdentity = cachedKey;
+        result.module = std::move(cached);
+        result.module.pdbFileName = pdbPath;
+        result.success = true;
+        result.fromCache = true;
+        return result;
+    }
     if (cancelled && cancelled()) {
         result.cancelled = true;
         return result;

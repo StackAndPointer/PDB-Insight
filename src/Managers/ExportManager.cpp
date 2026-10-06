@@ -4,6 +4,8 @@
 #include "PdbLoadService.h"
 #include "TemplateExporter.h"
 #include "TreeNodeHelper.h"
+#include "HeaderViewManager.h"
+#include <cstdio>
 
 
 namespace {
@@ -75,6 +77,133 @@ const ClassInfo* GetSelectedClass(size_t& index) {
     if (TreeNodeParamHelper::IsUnionNode(param) && index < g_moduleInfo.unions.size()) return &g_moduleInfo.unions[index];
     return nullptr;
 }
+}
+
+namespace {
+std::wstring PreviewTempPath(const wchar_t* suffix) {
+    wchar_t tempDir[MAX_PATH]{};
+    wchar_t tempFile[MAX_PATH]{};
+    GetTempPathW(_countof(tempDir), tempDir);
+    GetTempFileNameW(tempDir, L"pdb", 0, tempFile);
+    std::wstring path = tempFile;
+    path += suffix;
+    DeleteFileW(tempFile);
+    return path;
+}
+
+std::wstring ReadUtf8Preview(const std::wstring& path) {
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return {};
+    LARGE_INTEGER size{};
+    std::wstring result;
+    if (GetFileSizeEx(file, &size) && size.QuadPart >= 0 && size.QuadPart <= INT_MAX) {
+        std::string bytes(static_cast<size_t>(size.QuadPart), '\0');
+        DWORD read = 0;
+        if (bytes.empty() || ReadFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &read, nullptr)) {
+            bytes.resize(read);
+            if (!bytes.empty()) {
+                int chars = MultiByteToWideChar(CP_UTF8, 0, bytes.data(),
+                    static_cast<int>(bytes.size()), nullptr, 0);
+                if (chars > 0) {
+                    result.resize(static_cast<size_t>(chars));
+                    MultiByteToWideChar(CP_UTF8, 0, bytes.data(),
+                        static_cast<int>(bytes.size()), result.data(), chars);
+                }
+            }
+        }
+    }
+    CloseHandle(file);
+    DeleteFileW(path.c_str());
+    return result;
+}
+
+void ShowPreviewText(const std::wstring& text, const std::wstring& title) {
+    if (!hRichEdit) return;
+    // Export previews can contain millions of characters and are not C++
+    // source. Running the header lexer over CSV/XML/JSON/Rust/C# made the
+    // window appear hung after the menu selection. Keep those previews as
+    // plain text; the current-header option still uses the normal highlighter.
+    SetWindowTextW(hRichEdit, text.c_str());
+    if (hStatusBar) SetWindowTextW(hStatusBar, title.c_str());
+}
+}
+
+void PreviewExport(HWND owner, int format) {
+    if (!EnsureLoaded(owner)) return;
+
+    // Header-view previews are type-scoped. Copy only the selected
+    // class/struct/union into a temporary module so every exporter keeps its
+    // normal format logic without traversing the entire loaded PDB.
+    size_t selectedIndex = 0;
+    const ClassInfo* selectedType = GetSelectedClass(selectedIndex);
+    if (!selectedType) {
+        MessageBoxW(owner, LANG_STR(L"msg_select_valid_class").c_str(),
+            LANG_STR(L"msg_info").c_str(), MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+    ModuleInfo previewModule = g_moduleInfo;
+    previewModule.functions.clear();
+    previewModule.classes.clear();
+    previewModule.structs.clear();
+    previewModule.unions.clear();
+    previewModule.enums.clear();
+    previewModule.globalVariables.clear();
+    if (selectedType->isUnion) previewModule.unions.push_back(*selectedType);
+    else if (selectedType->isStruct) previewModule.structs.push_back(*selectedType);
+    else previewModule.classes.push_back(*selectedType);
+
+    std::wstring path;
+    std::wstring text;
+    std::wstring title;
+    switch (format) {
+    case ID_PREVIEW_CSV:
+        path = PreviewTempPath(L".csv");
+        PDBExporter::ExportToCSV(previewModule, path, g_expandBaseClasses, g_currentLanguage);
+        title = LANG_STR(L"preview_csv");
+        break;
+    case ID_PREVIEW_XML:
+        path = PreviewTempPath(L".xml");
+        PDBExporter::ExportToXML(previewModule, path, g_expandBaseClasses);
+        title = LANG_STR(L"preview_xml");
+        break;
+    case ID_PREVIEW_JSON:
+        path = PreviewTempPath(L".json");
+        PDBExporter::ExportToJson(previewModule, path, g_expandBaseClasses);
+        title = LANG_STR(L"preview_json");
+        break;
+    case ID_PREVIEW_IDL:
+        path = PreviewTempPath(L".idl");
+        PDBExporter::ExportToIdl(previewModule, path, g_expandBaseClasses);
+        title = LANG_STR(L"preview_idl");
+        break;
+    case ID_PREVIEW_RUST:
+        path = PreviewTempPath(L".rs");
+        PDBExporter::ExportToRust(previewModule, path, g_expandBaseClasses);
+        title = LANG_STR(L"preview_rust");
+        break;
+    case ID_PREVIEW_CSHARP:
+        path = PreviewTempPath(L".cs");
+        PDBExporter::ExportToCSharp(previewModule, path, g_expandBaseClasses);
+        title = LANG_STR(L"preview_csharp");
+        break;
+    case ID_PREVIEW_HEADER: {
+        HTREEITEM selected = TreeView_GetSelection(hTreeView);
+        if (!selected) return;
+        ShowHeaderView(selected);
+        if (hStatusBar) SetWindowTextW(hStatusBar, LANG_STR(L"preview_header").c_str());
+        return;
+    }
+    default:
+        return;
+    }
+    if (!path.empty()) text = ReadUtf8Preview(path);
+    if (text.empty()) {
+        MessageBoxW(owner, LANG_STR(L"msg_export_fail").c_str(), LANG_STR(L"msg_error").c_str(),
+            MB_OK | MB_ICONERROR);
+        return;
+    }
+    ShowPreviewText(text, title);
 }
 
 void ExportToCSV(HWND owner) {

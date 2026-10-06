@@ -11,9 +11,14 @@ public:
     static std::wstring ComposeKey(const std::wstring& identity,
                                    const std::wstring& pdbPath);
     static std::wstring GetDefaultCachePath(const std::wstring& pdbPath);
+    // True when the path names a cache file rather than a PDB. The suffix
+    // lengths are compared through a single helper so the .pdbcache (9
+    // characters) and .cache cases cannot drift apart across call sites.
+    static bool IsCacheFilePath(const std::wstring& path);
     static bool Load(const std::wstring& cachePath,
                      const std::wstring& expectedKey,
-                     ModuleInfo& moduleInfo);
+                     ModuleInfo& moduleInfo,
+                     std::wstring* loadedKey = nullptr);
     static bool Save(const std::wstring& cachePath,
                      const std::wstring& key,
                      const ModuleInfo& moduleInfo);

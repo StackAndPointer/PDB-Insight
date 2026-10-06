@@ -115,6 +115,7 @@ void RefreshLanguage(HWND hWnd)
     SetWindowTextW(hButtonSearchHistory, L"▼");
     if (hButtonCopyHeader) SetWindowTextW(hButtonCopyHeader, LANG_STR(L"menu_copy").c_str());
     if (hButtonRecoverType) SetWindowTextW(hButtonRecoverType, LANG_STR(L"button_recover_type").c_str());
+    if (hButtonExportPreview) SetWindowTextW(hButtonExportPreview, LANG_STR(L"button_export_preview").c_str());
     SetWindowTextW(hButtonCancelTask, LANG_STR(L"button_cancel_task").c_str());
     SendMessageW(hEditSearch, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(LANG_STR(L"search_placeholder").c_str()));
     UpdateControlTooltips();

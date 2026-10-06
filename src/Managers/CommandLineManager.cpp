@@ -124,6 +124,14 @@ bool CommandLineManager::ParseCommandLine(LPWSTR lpCmdLine) {
         else if (lowerArg == L"--no-base-types") {
             m_options.includeBaseTypes = false;
         }
+        else if (lowerArg == L"--expand-base-classes") {
+            m_options.expandBaseClasses = true;
+            m_options.expandBaseClassesSpecified = true;
+        }
+        else if (lowerArg == L"--no-expand-base-classes") {
+            m_options.expandBaseClasses = false;
+            m_options.expandBaseClassesSpecified = true;
+        }
         else if (IsPdbFile(arg)) {
             m_options.pdbPath = ExtractFilePath(arg);
         }
@@ -153,7 +161,7 @@ std::wstring CommandLineManager::GetHelpText() const {
     help += L"      --diff <pdb>   Compare another PDB and report ABI changes\n";
     help += L"      --diff-output <path> Write ABI diff JSON to a file\n";
     help += L"  -d, --download     Auto-download PDB for DLL/EXE files\n";
-    help += L"  -e, --export <format> Export format: csv, classes-csv, xml, json, schema, enums, idl, rust, csharp, header, allheaders, template\n";
+    help += L"  -e, --export <format> Export format: csv, classes-csv, xml, json, schema, enums, idl, rust, csharp, header, fullheader, allheaders, cheader, cheaders, fullcheader, template\n";
     help += L"      --template <path>  Template file for -e template\n";
     help += L"      --template-placeholder <text> Placeholder for unresolved/template positions\n";
     help += L"      --overrides <path> Type override profile (Original=Renamed per line)\n";
@@ -163,6 +171,8 @@ std::wstring CommandLineManager::GetHelpText() const {
     help += L"  -c, --class <name> Export specific class/struct\n";
     help += L"      --type <name>  Restrict bulk exports to a type (repeatable)\n";
     help += L"      --no-base-types  Do not pull in base classes for --type filters\n";
+    help += L"      --expand-base-classes     Flatten base-class members into derived types\n";
+    help += L"      --no-expand-base-classes  Keep inheritance and do not duplicate base members\n";
     help += L"  -a, --all          Export all classes/structs\n";
     help += L"  -l, --list         List all classes in PDB\n\n";
     help += L"File:\n";
@@ -565,7 +575,7 @@ int CommandLineManager::RunCommandLine() const {
     if (m_options.exportFormat.empty()) return 0;
 
     const ExportSettings& settings = ConfigManager::GetInstance().GetExportSettings();
-    const bool expandBaseClasses = ConfigManager::GetInstance().GetExpandBaseClasses();
+    const bool expandBaseClasses = m_options.expandBaseClassesSpecified ? m_options.expandBaseClasses : ConfigManager::GetInstance().GetExpandBaseClasses();
     const NumberDisplayMode numberMode = ConfigManager::GetInstance().GetNumberMode();
     const std::wstring language = ConfigManager::GetInstance().GetLanguage();
     std::wstring outputPath = m_options.exportPath;
@@ -619,6 +629,44 @@ int CommandLineManager::RunCommandLine() const {
         outputPath = ResolveCommandLineFile(outputPath, L"template-export.txt");
         success = TemplateExporter::ExportFile(module, m_options.templatePath,
             outputPath, expandBaseClasses);
+    } else if (m_options.exportFormat == L"fullcheader") {
+        ExportSettings cSettings = settings;
+        cSettings.idaCompatible = true;
+        outputPath = ResolveCommandLineFile(outputPath, L"full.h");
+        success = PDBHeaderGenerator::GenerateFullHeader(module, outputPath, cSettings,
+            numberMode, expandBaseClasses);
+    } else if (m_options.exportFormat == L"fullheader") {
+        ExportSettings cppSettings = settings;
+        cppSettings.idaCompatible = false;
+        outputPath = ResolveCommandLineFile(outputPath, L"full.hpp");
+        success = PDBHeaderGenerator::GenerateFullHeader(module, outputPath, cppSettings,
+            numberMode, expandBaseClasses);
+    } else if (m_options.exportFormat == L"cheader" ||
+               m_options.exportFormat == L"cheaders") {
+        ExportSettings cSettings = settings;
+        cSettings.idaCompatible = true;
+        const bool exportAll = m_options.exportAll || m_options.exportFormat == L"cheaders";
+        if (exportAll) {
+            outputPath = outputPath.empty() ? L"c-headers" : outputPath;
+            if (!EnsureCommandLineDirectory(outputPath)) {
+                WriteCommandLineLine(errorOutput, L"Cannot create output directory: " + outputPath);
+                return 4;
+            }
+            success = PDBHeaderGenerator::GenerateAllHeaders(module, outputPath, cSettings,
+                numberMode, expandBaseClasses);
+        } else {
+            const ClassInfo* type = FindCommandLineType(module, m_options.className);
+            if (!type) {
+                WriteCommandLineLine(errorOutput, L"Class/struct not found: " + m_options.className);
+                if (SUCCEEDED(comResult)) CoUninitialize();
+                return 4;
+            }
+            const std::wstring baseName = cSettings.flattenNamespaces
+                ? PDBHeaderGenerator::FlattenName(type->name) : type->name;
+            outputPath = ResolveCommandLineFile(outputPath, baseName + L".h");
+            success = PDBHeaderGenerator::GenerateClassHeader(*type, outputPath, cSettings,
+                numberMode, expandBaseClasses, &module);
+        }
     } else if (m_options.exportFormat == L"header" ||
                m_options.exportFormat == L"allheaders") {
         const bool exportAll = m_options.exportAll ||
@@ -696,8 +744,9 @@ std::wstring CommandLineManager::ExtractFilePath(const std::wstring& arg) {
 bool CommandLineManager::IsPdbFile(const std::wstring& path) {
     std::wstring lower = ToLower(path);
     constexpr size_t suffixLength = 4;
-    return lower.size() >= suffixLength &&
-        lower.compare(lower.size() - suffixLength, suffixLength, L".pdb") == 0;
+    return (lower.size() >= suffixLength &&
+        lower.compare(lower.size() - suffixLength, suffixLength, L".pdb") == 0) ||
+        PDBCache::IsCacheFilePath(lower);
 }
 
 bool CommandLineManager::IsDllFile(const std::wstring& path) {

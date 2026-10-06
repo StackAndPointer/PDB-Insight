@@ -37,6 +37,19 @@ int main() {
         return 1;
     }
 
+    for (const auto& span : spans) {
+        if (span.begin >= span.end || span.end > source.size()) {
+            std::wcerr << L"Syntax span bounds are invalid.\n";
+            return 18;
+        }
+    }
+
+    if (MapRichEditModelOffset(L"a\r\nb", 3) != 3 ||
+        MapRichEditModelOffset(L"a\nb", 2) != 3) {
+        std::wcerr << L"RichEdit newline offset mapping is invalid.\n";
+        return 19;
+    }
+
     auto containsText = [&](const std::wstring& text, SyntaxKind kind) {
         for (const auto& span : spans) {
             if (span.kind != kind || span.end > source.size()) continue;
@@ -222,6 +235,10 @@ int main() {
         std::wcerr << L"Annotated generator must record the record name as a type.\n";
         return 15;
     }
+    if (!annotatedContains(L"struct", SyntaxKind::Keyword)) {
+        std::wcerr << L"Annotated generator must record the declaration keyword.\n";
+        return 23;
+    }
     if (!annotatedContains(L"int", SyntaxKind::Type) ||
        !annotatedContains(L"long long", SyntaxKind::Type)) {
         std::wcerr << L"Annotated generator must record member type spellings.\n";
@@ -273,6 +290,28 @@ int main() {
     if (!documentContains(L"// [slot 0] ", SyntaxKind::Comment)) {
         std::wcerr << L"Header document must classify the vtable slot prefix.\n";
         return 29;
+    }
+    for (const auto& span : documentSpans) {
+        if (span.begin >= span.end || span.end > documentText.size()) {
+            std::wcerr << L"Full header span escaped document bounds.\n";
+            return 31;
+        }
+    }
+    bool hasBannerComment = false;
+    bool hasDeclarationType = false;
+    for (const auto& span : documentSpans) {
+        const std::wstring text = documentText.substr(span.begin, span.end - span.begin);
+        if (span.kind == SyntaxKind::Comment &&
+            text.find(L"// Reconstruction grade:") == 0) {
+            hasBannerComment = true;
+        }
+        if (span.kind == SyntaxKind::Type && text == L"GoldenDerived") {
+            hasDeclarationType = true;
+        }
+    }
+    if (!hasBannerComment || !hasDeclarationType) {
+        std::wcerr << L"Full header spans were rebased to the wrong document offsets.\n";
+        return 32;
     }
     if (!documentContains(L"item", SyntaxKind::Identifier)) {
         std::wcerr << L"Header document must classify a vtable parameter name.\n";

@@ -451,7 +451,17 @@ if ($xmlEnum -notmatch 'grade="exact"') {
     throw 'XML enum export must carry the exact reconstruction grade.'
 }
 
-$derivedHeader = Get-Content -LiteralPath (Join-Path $exportRoot 'GoldenDerived.h') -Raw -Encoding UTF8
+$derivedHeaderPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot 'GoldenDerived.h'))
+Invoke-PdbInsight @('-q', '--no-cache', '-e', 'header', '-c', 'GoldenDerived', '-o', $derivedHeaderPath, $fixturePdb) | Out-Null
+$derivedHeaderDeadline = (Get-Date).AddSeconds(20)
+while ((Get-Date) -lt $derivedHeaderDeadline -and
+       -not (Test-Path -LiteralPath $derivedHeaderPath -PathType Leaf)) {
+    Start-Sleep -Milliseconds 100
+}
+if (-not (Test-Path -LiteralPath $derivedHeaderPath -PathType Leaf)) {
+    throw "GoldenDerived header export failed: $derivedHeaderPath"
+}
+$derivedHeader = Get-Content -LiteralPath $derivedHeaderPath -Raw -Encoding UTF8
 Assert-Contains $derivedHeader 'int derived; // 0x8' 'GoldenDerived must preserve the derived-member offset'
 Assert-Contains $derivedHeader 'struct GoldenDerived : GoldenBaseA, GoldenBaseB' 'GoldenDerived must preserve base classes'
 # Type-recovery override: --rename must flow through the shared header pipeline
@@ -830,7 +840,11 @@ if ($virtualDiamondHeader -match 'int baseA; // 0x0') {
 # partial grade instead of a flattened synthetic identifier.
 $templateHeaderPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot 'GoldenTemplate.h'))
 Invoke-PdbInsight @('--no-cache', '-e', 'header', '-c', 'GoldenTemplate<int>', '-o', $templateHeaderPath, $fixturePdb) | Out-Null
-Start-Sleep -Milliseconds 250
+$templateHeaderDeadline = (Get-Date).AddSeconds(20)
+while ((Get-Date) -lt $templateHeaderDeadline -and
+       -not (Test-Path -LiteralPath $templateHeaderPath -PathType Leaf)) {
+    Start-Sleep -Milliseconds 100
+}
 if (-not (Test-Path -LiteralPath $templateHeaderPath -PathType Leaf)) {
     throw "Template header export failed: $templateHeaderPath"
 }
@@ -962,7 +976,11 @@ foreach ($type in @($layout.types)) {
 $templatePath = Join-Path $repoRoot 'tests\golden\templates\inventory.tpl'
 $templateOutput = Join-Path $exportRoot 'template-inventory.txt'
 Invoke-PdbInsight @('--no-cache', '-e', 'template', '--template', $templatePath, '-o', $templateOutput, $fixturePdb) | Out-Null
-Start-Sleep -Milliseconds 250
+$templateOutputDeadline = (Get-Date).AddSeconds(20)
+while ((Get-Date) -lt $templateOutputDeadline -and
+       -not (Test-Path -LiteralPath $templateOutput -PathType Leaf)) {
+    Start-Sleep -Milliseconds 100
+}
 if (-not (Test-Path -LiteralPath $templateOutput -PathType Leaf)) {
     throw "Template export failed: $templateOutput"
 }
@@ -1163,7 +1181,11 @@ $idaConfigLines = $idaConfigLines -replace '^exportIDACompatible=0$', 'exportIDA
 Set-Content -LiteralPath $configPath -Value $idaConfigLines -Encoding UTF8
 $pureCHeaderPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot 'GoldenDerived_ida.h'))
 Invoke-PdbInsight @('-q', '--no-cache', '-e', 'header', '-c', 'GoldenDerived', '-o', $pureCHeaderPath, $fixturePdb) | Out-Null
-Start-Sleep -Milliseconds 250
+$pureCHeaderDeadline = (Get-Date).AddSeconds(20)
+while ((Get-Date) -lt $pureCHeaderDeadline -and
+       -not (Test-Path -LiteralPath $pureCHeaderPath -PathType Leaf)) {
+    Start-Sleep -Milliseconds 100
+}
 if (-not (Test-Path -LiteralPath $pureCHeaderPath -PathType Leaf)) {
     throw "Pure-C header export failed: $pureCHeaderPath"
 }
@@ -1180,7 +1202,11 @@ if ($pureCText -notmatch 'int derived; // 0x8') {
 }
 $pureCAnonymousPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot 'GoldenAnonymous_ida.h'))
 Invoke-PdbInsight @('-q', '--no-cache', '-e', 'header', '-c', 'GoldenAnonymous', '-o', $pureCAnonymousPath, $fixturePdb) | Out-Null
-Start-Sleep -Milliseconds 250
+$pureCAnonymousDeadline = (Get-Date).AddSeconds(20)
+while ((Get-Date) -lt $pureCAnonymousDeadline -and
+       -not (Test-Path -LiteralPath $pureCAnonymousPath -PathType Leaf)) {
+    Start-Sleep -Milliseconds 100
+}
 if (-not (Test-Path -LiteralPath $pureCAnonymousPath -PathType Leaf)) {
     throw "Pure-C anonymous header export failed: $pureCAnonymousPath"
 }
@@ -1192,7 +1218,15 @@ Assert-NotContains $pureCAnonymousText 'float asFloat; // 0x4' 'Pure-C header mu
 $idaConfigLines = $idaConfigLines -replace '^exportIDACompatible=1$', 'exportIDACompatible=0'
 Set-Content -LiteralPath $configPath -Value $idaConfigLines -Encoding UTF8
 
-foreach ($consistencyType in @('GoldenDerived','GoldenNested')) {
+$consistencyTypes = @('GoldenDerived', 'GoldenNested')
+foreach ($consistencyType in $consistencyTypes) {
+    $consistencyHeader = Join-Path $exportRoot "$consistencyType.h"
+    Invoke-PdbInsight @('-q', '--no-cache', '-e', 'header', '-c', $consistencyType, '-o', $consistencyHeader, $fixturePdb) | Out-Null
+    $consistencyDeadline = (Get-Date).AddSeconds(20)
+    while ((Get-Date) -lt $consistencyDeadline -and
+           -not (Test-Path -LiteralPath $consistencyHeader -PathType Leaf)) {
+        Start-Sleep -Milliseconds 100
+    }
     $consistencyLayout = $typesByName[$consistencyType]
     if (-not $consistencyLayout) { throw "JSON layout is missing $consistencyType for consistency checks." }
     $consistencyHeader = Join-Path $exportRoot "$consistencyType.h"
@@ -1200,6 +1234,20 @@ foreach ($consistencyType in @('GoldenDerived','GoldenNested')) {
         throw "Header for $consistencyType is missing; cross-surface consistency cannot be checked."
     }
     Assert-HeaderMatchesLayout -TypeName $consistencyType -HeaderPath $consistencyHeader -Layout $consistencyLayout
+}
+
+# Generate the batch headers before the compileability checks consume them.
+# The exporter writes each file asynchronously through a temporary sibling and
+# renames it into place, so wait for the expected base records to appear.
+$allHeadersRoot = Join-Path $exportRoot 'allheaders'
+if (Test-Path -LiteralPath $allHeadersRoot) { Remove-Item -LiteralPath $allHeadersRoot -Recurse -Force }
+Invoke-PdbInsight @('--no-cache', '-e', 'header', '-a', '-o', $allHeadersRoot, $fixturePdb) | Out-Null
+$allHeadersCompileDeadline = (Get-Date).AddSeconds(30)
+while ((Get-Date) -lt $allHeadersCompileDeadline) {
+    $baseHeader = Test-Path -LiteralPath (Join-Path $allHeadersRoot 'GoldenBaseA.h') -PathType Leaf
+    $derivedHeaderReady = Test-Path -LiteralPath (Join-Path $allHeadersRoot 'GoldenDerived.h') -PathType Leaf
+    if ($baseHeader -and $derivedHeaderReady) { break }
+    Start-Sleep -Milliseconds 250
 }
 
 # A grade is a contract: exact and partial fixture headers that do not require
@@ -1723,9 +1771,9 @@ $complexCSharp = Get-Content -LiteralPath (Join-Path $paddedExportDir 'GoldenCom
 Assert-Contains $complexRust 'pub values: [i32; 4],' 'Rust export must map array members structurally.'
 Assert-Contains $complexRust 'pub bytes: *const u8,' 'Rust export must map const pointer members structurally.'
 Assert-Contains $complexRust 'pub callback: *mut Option<unsafe extern "C" fn(i32, *mut f32) -> ()>,' 'Rust export must map function pointer members structurally.'
-Assert-Contains $complexCSharp 'public int[4] values;' 'C# export must map array members structurally.'
-Assert-Contains $complexCSharp 'public byte* bytes;' 'C# export must map const pointer members structurally.'
-Assert-Contains $complexCSharp 'public IntPtr callback;' 'C# export must map function pointer members to IntPtr.'
+Assert-Contains $complexCSharp '[FieldOffset(0)] public fixed byte values[16];' 'C# export must preserve the native array storage and offset structurally.'
+Assert-Contains $complexCSharp '[FieldOffset(16)] public IntPtr bytes;' 'C# export must preserve const pointer members as ABI-safe addresses.'
+Assert-Contains $complexCSharp '[FieldOffset(24)] public IntPtr callback;' 'C# export must map function pointer members to IntPtr at the native offset.'
 
 # Object exports must preserve the flattened anonymous-union semantics rather
 # than emitting overlapping members as if they were sequential fields.

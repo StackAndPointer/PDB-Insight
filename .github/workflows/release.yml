@@ -56,19 +56,29 @@ jobs:
           prerelease: ${{ inputs.prerelease }}
           generate_release_notes: true
           body: |
-            UI polish and fixes for known UI issues.
+            PDB Insight v2.0 introduces the post-v1.3 feature set for faster,
+            more reliable PDB inspection and export.
 
-            - Multi-threaded PDB loading and parsing; measurably faster on large
-              PDBs. The speedup varies with the file and hardware.
-            - Fixed the details pane, header view, syntax highlighting, and
-              member-offset display.
-            - Added free selection of the system font used by the UI and the
-              header view.
-            - Fixed the display of anonymous structs, anonymous unions, and
-              other complex C++ types.
-            - Improved list virtualization and interaction on large PDBs.
+            - Inventory-first loading, contiguous DIA worker shards, lazy type
+              materialization, background grade prefetch, and improved list
+              virtualization for large PDBs.
+            - Portable .pdbcache/.cache loading through the GUI, drag-and-drop,
+              and command line, including cache-hit identity reporting.
+            - Higher-fidelity recovery of members, nested types, anonymous
+              aggregates, bitfields, virtual functions, and reconstruction
+              issues.
+            - C++ and C exports with explicit base-class expansion modes;
+              complete C++ headers preserve valid inheritance and dependency
+              order.
+            - Full-module C++17/C11 syntax validation and C# build validation;
+              enum semantics are preserved instead of forcing enum class.
+            - JSON layout, IDL, Rust, C#, complete C/C++ headers, templates,
+              type filters, rename/declaration overrides, and ABI diff tooling.
+            - Improved CLI automation, timing/cache diagnostics, search, header
+              rendering, syntax highlighting, fonts, DPI support, and
+              progress/cancellation behavior.
 
-            Note: generated layouts are layout-focused, not source-level
-            recovery. Each header carries a reconstruction grade (exact,
-            partial, layout-only, unresolved) plus the known issues.
+            Generated layouts remain layout-focused rather than source-level
+            recovery. Each type reports a reconstruction grade (exact,
+            partial, layout-only, unresolved) and known issues.
           files: PDB-Insight-${{ inputs.version }}-x64.zip

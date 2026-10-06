@@ -3,6 +3,7 @@
 #include "TreeViewManager.h"
 #include "ListViewManager.h"
 #include "HeaderViewManager.h"
+#include "ExportManager.h"
 #include "SearchManager.h"
 #include "FontManager.h"
 #include "DPIManager.h"
@@ -20,6 +21,10 @@ WCHAR g_historyTooltip[128] = L"";
 constexpr int kGap = 6;
 constexpr int kTopHeight = 36;
 constexpr int kSplitterWidth = 6;
+
+int SplitterWidth() {
+    return max(DPIManager::ScaleX(kSplitterWidth), DPIManager::ScaleX(4));
+}
 
 int SplitterMinimum() {
     return DPIManager::ScaleX(180);
@@ -184,6 +189,20 @@ LRESULT CALLBACK SplitterProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lPa
     case WM_SETCURSOR:
         SetCursor(LoadCursor(nullptr, IDC_SIZEWE));
         return TRUE;
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_PAINT: {
+        PAINTSTRUCT paint{};
+        HDC dc = BeginPaint(hWnd, &paint);
+        RECT client{};
+        GetClientRect(hWnd, &client);
+        FillRect(dc, &client, GetSysColorBrush(COLOR_3DFACE));
+        if (GetFocus() == hWnd) {
+            DrawFocusRect(dc, &client);
+        }
+        EndPaint(hWnd, &paint);
+        return 0;
+    }
     case WM_SETFOCUS:
         InvalidateRect(hWnd, nullptr, TRUE);
         return 0;
@@ -206,7 +225,7 @@ LRESULT CALLBACK SplitterProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lPa
             POINT pt{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
             ClientToScreen(hWnd, &pt);
             ScreenToClient(GetParent(hWnd), &pt);
-            g_splitterPos = pt.x - kSplitterWidth / 2;
+            g_splitterPos = pt.x - SplitterWidth() / 2;
             ClampSplitter(GetParent(hWnd));
             LayoutMainWindow(GetParent(hWnd));
         }
@@ -379,8 +398,8 @@ void CreateControls(HWND hWnd) {
         WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON,
         0, 0, 0, 0, hWnd, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(ID_BUTTON_CANCEL_TASK)), hInst, nullptr);
 
-    hTreeView = CreateWindowExW(0, WC_TREEVIEWW, L"",
-        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | TVS_HASLINES | TVS_HASBUTTONS | TVS_LINESATROOT | WS_VSCROLL,
+    hTreeView = CreateWindowExW(WS_EX_CLIENTEDGE, WC_TREEVIEWW, L"",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | TVS_HASLINES | TVS_HASBUTTONS | TVS_LINESATROOT | WS_VSCROLL,
         0, 0, 0, 0, hWnd, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(ID_TREEVIEW)), hInst, nullptr);
     g_pOldTreeViewProc = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(hTreeView, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(TreeViewProc)));
 
@@ -419,6 +438,11 @@ void CreateControls(HWND hWnd) {
             WS_CHILD | WS_TABSTOP | WS_VSCROLL | WS_HSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | ES_AUTOHSCROLL | ES_NOHIDESEL,
             0, 0, 0, 0, hTabCtrl, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(ID_RICHEDIT)), hInst, nullptr);
     }
+    if (hRichEdit) {
+        // RichEdit defaults can truncate large generated headers before the
+        // renderer sees them, making all later syntax offsets appear wrong.
+        SendMessageW(hRichEdit, EM_EXLIMITTEXT, 0, static_cast<LPARAM>(0x7FFFFFFE));
+    }
     g_pOldRichEditProc = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(hRichEdit, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(RichEditProc)));
     ShowWindow(hRichEdit, SW_HIDE);
     hButtonCopyHeader = CreateWindowExW(0, L"BUTTON", LANG_STR(L"menu_copy").c_str(),
@@ -429,8 +453,13 @@ void CreateControls(HWND hWnd) {
         WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON, 0, 0, 0, 0, hWnd,
         reinterpret_cast<HMENU>(static_cast<UINT_PTR>(ID_BUTTON_RECOVER_TYPE)), hInst, nullptr);
     ShowWindow(hButtonRecoverType, SW_HIDE);
+    hButtonExportPreview = CreateWindowExW(0, L"BUTTON", LANG_STR(L"button_export_preview").c_str(),
+        WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON, 0, 0, 0, 0, hWnd,
+        reinterpret_cast<HMENU>(static_cast<UINT_PTR>(ID_BUTTON_EXPORT_PREVIEW)), hInst, nullptr);
+    ShowWindow(hButtonExportPreview, SW_HIDE);
 
     ListView_SetExtendedListViewStyle(hListView, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES | LVS_EX_DOUBLEBUFFER);
+    TreeView_SetIndent(hTreeView, DPIManager::ScaleX(18));
     SetWindowTheme(hTreeView, L"Explorer", nullptr);
     SetWindowTheme(hListView, L"Explorer", nullptr);
     SetWindowTheme(hTabCtrl, L"Explorer", nullptr);
@@ -447,6 +476,7 @@ void CreateControls(HWND hWnd) {
     AddTooltip(hButtonSearchHistory, g_historyTooltip, ID_BUTTON_SEARCH_HISTORY);
     SendMessageW(hEditSearch, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(LANG_STR(L"search_placeholder").c_str()));
     LayoutMainWindow(hWnd);
+    UpdateSearchClearButton();
     UpdateStatusBar(LANG_STR(L"status_ready"));
 }
 
@@ -454,7 +484,7 @@ void ApplyApplicationFonts() {
     HFONT uiFont = FontManager::GetDefaultFont();
     HWND controls[] = {
         hEditSearch, hButtonClearSearch, hButtonSearch, hButtonSearchHistory,
-        hButtonCopyHeader, hButtonRecoverType,
+        hButtonCopyHeader, hButtonRecoverType, hButtonExportPreview,
         hButtonCancelTask, hTreeView, hTabCtrl, hListView, hStatusBar
     };
     for (HWND control : controls) {
@@ -479,6 +509,7 @@ void SetTaskMode(bool active) {
     ShowWindow(hButtonClearSearch, active ? SW_HIDE : SW_SHOW);
     if (active) SendMessageW(hProgressTask, PBM_SETPOS, 0, 0);
     LayoutMainWindow(g_hMainWindow);
+    UpdateSearchClearButton();
 }
 
 void ClearSearchBox() {
@@ -491,8 +522,10 @@ void ClearSearchBox() {
 }
 
 void UpdateSearchClearButton() {
-    if (!hButtonClearSearch) return;
-    ShowWindow(hButtonClearSearch, IsWindowVisible(hProgressTask) ? SW_HIDE : SW_SHOW);
+    if (!hButtonClearSearch || !hEditSearch) return;
+    const bool taskActive = IsWindowVisible(hProgressTask) != FALSE;
+    const bool hasQuery = GetWindowTextLengthW(hEditSearch) > 0;
+    ShowWindow(hButtonClearSearch, !taskActive && hasQuery ? SW_SHOW : SW_HIDE);
 }
 
 void UpdateStatusBar(const std::wstring& text) {
@@ -508,7 +541,7 @@ void LayoutMainWindow(HWND hWnd) {
     RECT statusRect{};
     GetWindowRect(hStatusBar, &statusRect);
     int statusHeight = statusRect.bottom - statusRect.top;
-    int margin = DPIManager::ScaleX(8);
+    int margin = DPIManager::ScaleX(10);
     int gap = DPIManager::ScaleX(kGap);
     int controlHeight = max(DPIManager::ScaleY(24), UiTextHeight() + DPIManager::ScaleY(6));
     int topHeight = max(DPIManager::ScaleY(kTopHeight),
@@ -544,9 +577,10 @@ void LayoutMainWindow(HWND hWnd) {
     ClampSplitter(hWnd);
     int contentHeight = contentBottom - topHeight;
     SetWindowPos(hTreeView, nullptr, 0, topHeight, g_splitterPos, contentHeight, SWP_NOZORDER);
-    SetWindowPos(hSplitter, nullptr, g_splitterPos, topHeight, kSplitterWidth, contentHeight, SWP_NOZORDER);
-    SetWindowPos(hTabCtrl, nullptr, g_splitterPos + kSplitterWidth, topHeight,
-        max(0, rect.right - g_splitterPos - kSplitterWidth), contentHeight, SWP_NOZORDER);
+    const int splitterWidth = SplitterWidth();
+    SetWindowPos(hSplitter, nullptr, g_splitterPos, topHeight, splitterWidth, contentHeight, SWP_NOZORDER);
+    SetWindowPos(hTabCtrl, nullptr, g_splitterPos + splitterWidth, topHeight,
+        max(0, rect.right - g_splitterPos - splitterWidth), contentHeight, SWP_NOZORDER);
 
     RECT tabRect{};
     GetClientRect(hTabCtrl, &tabRect);
@@ -562,6 +596,7 @@ void LayoutMainWindow(HWND hWnd) {
     ScreenToClient(hWnd, &tabOrigin);
     const int copyButtonWidth = max(DPIManager::ScaleX(76), ButtonTextWidth(hButtonCopyHeader));
     const int recoverButtonWidth = max(DPIManager::ScaleX(96), ButtonTextWidth(hButtonRecoverType));
+    const int previewButtonWidth = max(DPIManager::ScaleX(104), ButtonTextWidth(hButtonExportPreview));
     const int buttonHeight = max(DPIManager::ScaleY(24), UiTextHeight() + DPIManager::ScaleY(4));
     const int buttonGap = DPIManager::ScaleX(6);
     const int rightInset = DPIManager::ScaleX(4);
@@ -570,6 +605,9 @@ void LayoutMainWindow(HWND hWnd) {
     int buttonRight = tabOrigin.x + tabClient.right - rightInset;
     int copyX = max(tabOrigin.x + rightInset, buttonRight - copyButtonWidth);
     int recoverX = max(tabOrigin.x + rightInset, copyX - buttonGap - recoverButtonWidth);
+    int previewX = max(tabOrigin.x + rightInset, recoverX - buttonGap - previewButtonWidth);
+    SetWindowPos(hButtonExportPreview, nullptr, previewX,
+        tabOrigin.y + DPIManager::ScaleY(3), previewButtonWidth, buttonHeight, SWP_NOZORDER);
     SetWindowPos(hButtonCopyHeader, nullptr, copyX,
         tabOrigin.y + DPIManager::ScaleY(3), copyButtonWidth, buttonHeight, SWP_NOZORDER);
     SetWindowPos(hButtonRecoverType, nullptr, recoverX,
@@ -590,12 +628,31 @@ void UpdateTabViews(bool refreshContent) {
     ShowWindow(hRichEdit, tabIndex == 0 ? SW_HIDE : SW_SHOW);
     if (hButtonCopyHeader) ShowWindow(hButtonCopyHeader, tabIndex == 0 ? SW_HIDE : SW_SHOW);
     if (hButtonRecoverType) ShowWindow(hButtonRecoverType, tabIndex == 0 ? SW_HIDE : SW_SHOW);
+    if (hButtonExportPreview) ShowWindow(hButtonExportPreview, tabIndex == 0 ? SW_HIDE : SW_SHOW);
     if (!refreshContent) return;
 
     HTREEITEM selected = TreeView_GetSelection(hTreeView);
     if (!selected || !g_pdbLoaded) return;
     if (tabIndex == 0) PopulateListView(selected);
     else ShowHeaderView(selected);
+}
+
+void ShowExportPreviewMenu(HWND owner, int x, int y) {
+    HMENU menu = CreatePopupMenu();
+    if (!menu) return;
+    AppendMenuW(menu, MF_STRING, ID_PREVIEW_CSV, LANG_STR(L"preview_csv").c_str());
+    AppendMenuW(menu, MF_STRING, ID_PREVIEW_XML, LANG_STR(L"preview_xml").c_str());
+    AppendMenuW(menu, MF_STRING, ID_PREVIEW_JSON, LANG_STR(L"preview_json").c_str());
+    AppendMenuW(menu, MF_STRING, ID_PREVIEW_IDL, LANG_STR(L"preview_idl").c_str());
+    AppendMenuW(menu, MF_STRING, ID_PREVIEW_RUST, LANG_STR(L"preview_rust").c_str());
+    AppendMenuW(menu, MF_STRING, ID_PREVIEW_CSHARP, LANG_STR(L"preview_csharp").c_str());
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, ID_PREVIEW_HEADER, LANG_STR(L"preview_header").c_str());
+    const int command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, x, y, 0, owner, nullptr);
+    DestroyMenu(menu);
+    if (command >= ID_PREVIEW_CSV && command <= ID_PREVIEW_HEADER) {
+        PreviewExport(owner, command);
+    }
 }
 
 void CopyHeaderText() {

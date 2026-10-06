@@ -302,6 +302,7 @@ HeaderRenderPlan BuildHeaderRenderPlanFromModel(
 
 size_t MapRichEditModelOffset(const std::wstring& modelText,
                               size_t modelOffset) {
+    // RichEdit character positions use CRLF for line breaks.
     const size_t target = (std::min)(modelOffset, modelText.size());
     size_t controlOffset = 0;
     size_t modelPos = 0;
@@ -310,6 +311,12 @@ size_t MapRichEditModelOffset(const std::wstring& modelText,
             modelPos + 1 < modelText.size() &&
             modelText[modelPos + 1] == L'\n') {
             modelPos += 2;
+            controlOffset += 2;
+            continue;
+        }
+        if (modelText[modelPos] == L'\n') {
+            ++modelPos;
+            controlOffset += 2;
             continue;
         }
         ++modelPos;
@@ -322,8 +329,29 @@ bool ApplyHeaderRenderPlan(HWND hRichEdit, const HeaderRenderPlan& plan) {
     if (!hRichEdit || plan.text.empty()) return false;
     const std::wstring actualText = ReadRichEditText(hRichEdit);
     if (actualText.empty()) return false;
-    const size_t controlLength = (std::min)(
-        actualText.size(), MapRichEditModelOffset(plan.text, plan.text.size()));
+    const size_t controlLength = actualText.size();
+    const bool exactText = actualText == plan.text;
+
+    auto mapOffset = [&](size_t modelOffset) -> size_t {
+        if (exactText) return (std::min)(modelOffset, controlLength);
+
+        // Map logical source offsets to the actual RichEdit buffer while
+        // treating LF and CRLF as the same line ending. This avoids the old
+        // unconditional CRLF subtraction, which shifted every span after the
+        // first newline on controls that preserve CRLF.
+        const size_t target = (std::min)(modelOffset, plan.text.size());
+        size_t modelPos = 0;
+        size_t controlPos = 0;
+        while (modelPos < target && controlPos < actualText.size()) {
+            const bool modelCrLf = plan.text[modelPos] == L'\r' &&
+                modelPos + 1 < plan.text.size() && plan.text[modelPos + 1] == L'\n';
+            const bool actualCrLf = actualText[controlPos] == L'\r' &&
+                controlPos + 1 < actualText.size() && actualText[controlPos + 1] == L'\n';
+            if (modelCrLf) modelPos += 2; else ++modelPos;
+            if (actualCrLf) controlPos += 2; else ++controlPos;
+        }
+        return (std::min)(controlPos, controlLength);
+    };
 
     ApplyRichEditCodeFont(hRichEdit);
 
@@ -338,38 +366,72 @@ bool ApplyHeaderRenderPlan(HWND hRichEdit, const HeaderRenderPlan& plan) {
     SendMessageW(hRichEdit, EM_SETCHARFORMAT, SCF_ALL,
                  reinterpret_cast<LPARAM>(&cf));
 
+    struct MappedSpan {
+        size_t begin = 0;
+        size_t end = 0;
+        SyntaxKind kind = SyntaxKind::Identifier;
+    };
+    std::vector<MappedSpan> mapped;
+    std::vector<size_t> boundaries{0, controlLength};
+    mapped.reserve(plan.spans.size());
     for (const auto& span : plan.spans) {
         if (span.begin >= span.end || span.end > plan.text.size()) continue;
-        const size_t start = (std::min)(
-            MapRichEditModelOffset(plan.text, span.begin), controlLength);
-        const size_t end = (std::min)(
-            MapRichEditModelOffset(plan.text, span.end), controlLength);
-        if (start >= end) continue;
-        COLORREF color = plan.defaultColor;
-        switch (span.kind) {
-        case SyntaxKind::Keyword: color = RGB(0, 0, 255); break;
-        case SyntaxKind::Type: color = RGB(43, 145, 175); break;
-        case SyntaxKind::Function: color = RGB(121, 94, 38); break;
-        case SyntaxKind::QualifiedIdentifier: color = RGB(38, 127, 153); break;
-        case SyntaxKind::Comment: color = RGB(0, 128, 0); break;
-        case SyntaxKind::Literal: color = RGB(163, 21, 21); break;
-        default: break;
+        const size_t start = mapOffset(span.begin);
+        const size_t end = mapOffset(span.end);
+        if (start >= end || start >= controlLength) continue;
+        const size_t boundedEnd = (std::min)(end, controlLength);
+        mapped.push_back({start, boundedEnd, span.kind});
+        boundaries.push_back(start);
+        boundaries.push_back(boundedEnd);
+    }
+
+    std::sort(boundaries.begin(), boundaries.end());
+    boundaries.erase(std::unique(boundaries.begin(), boundaries.end()), boundaries.end());
+    auto priority = [](SyntaxKind kind) {
+        switch (kind) {
+        case SyntaxKind::Comment: return 60;
+        case SyntaxKind::Literal: return 50;
+        case SyntaxKind::Keyword: return 40;
+        case SyntaxKind::Type: return 30;
+        case SyntaxKind::Function: return 25;
+        case SyntaxKind::QualifiedIdentifier: return 20;
+        default: return 0;
         }
-        SetRichEditRangeColor(hRichEdit, static_cast<LONG>(start),
-                              static_cast<LONG>(end), color);
+    };
+    auto colorFor = [&](SyntaxKind kind) {
+        switch (kind) {
+        case SyntaxKind::Keyword: return RGB(0, 0, 255);
+        case SyntaxKind::Type: return RGB(0, 128, 128);
+        case SyntaxKind::Function: return RGB(0, 96, 128);
+        case SyntaxKind::QualifiedIdentifier: return RGB(38, 127, 153);
+        case SyntaxKind::Comment: return RGB(0, 128, 0);
+        case SyntaxKind::Literal: return RGB(163, 21, 21);
+        default: return plan.defaultColor;
+        }
+    };
+    for (size_t i = 0; i + 1 < boundaries.size(); ++i) {
+        const size_t begin = boundaries[i];
+        const size_t end = boundaries[i + 1];
+        if (begin >= end) continue;
+        const MappedSpan* winner = nullptr;
+        for (const auto& candidate : mapped) {
+            if (candidate.begin <= begin && end <= candidate.end &&
+                (!winner || priority(candidate.kind) > priority(winner->kind))) {
+                winner = &candidate;
+            }
+        }
+        if (winner) {
+            SetRichEditRangeColor(hRichEdit, static_cast<LONG>(begin),
+                                  static_cast<LONG>(end), colorFor(winner->kind));
+        }
     }
 
     const LONG textLength = static_cast<LONG>(controlLength);
-    // Do not overwrite an active selection. Applying colors moves the internal
-    // selection as a side effect; restoring blindly would cancel a drag-select
-    // that the user just performed.
-    if (previousSelection.cpMin == previousSelection.cpMax) {
-        previousSelection.cpMin = max(0L, min(previousSelection.cpMin, textLength));
-        previousSelection.cpMax = max(previousSelection.cpMin,
-                                      min(previousSelection.cpMax, textLength));
-        SendMessageW(hRichEdit, EM_EXSETSEL, 0,
-                     reinterpret_cast<LPARAM>(&previousSelection));
-    }
+    previousSelection.cpMin = max(0L, min(previousSelection.cpMin, textLength));
+    previousSelection.cpMax = max(previousSelection.cpMin,
+                                  min(previousSelection.cpMax, textLength));
+    SendMessageW(hRichEdit, EM_EXSETSEL, 0,
+                 reinterpret_cast<LPARAM>(&previousSelection));
     SendMessageW(hRichEdit, WM_SETREDRAW, TRUE, 0);
     InvalidateRect(hRichEdit, nullptr, TRUE);
     return true;

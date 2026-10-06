@@ -1,5 +1,6 @@
 #include "DragDropManager.h"
 #include "LoadingManager.h"
+#include "PDBCache.h"
 #include <shellapi.h>
 
 HWND DragDropManager::s_hWnd = nullptr;
@@ -28,7 +29,8 @@ void DragDropManager::HandleDropFiles(WPARAM wParam, HWND hWnd) {
             for (auto& c : extension) c = towlower(c);
         }
 
-        if (extension == L".pdb") {
+        if (extension == L".pdb" || extension == L".pdbcache" ||
+            extension == L".cache") {
             LoadingManager::StartPdbFile(hWnd, path);
         } else if (extension == L".dll" || extension == L".exe") {
             LoadingManager::StartDllFile(hWnd, path);

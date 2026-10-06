@@ -424,9 +424,11 @@ void FillCodeFaceAndSize(CHARFORMAT2& cf) {
 void SetRichEditRangeColor(HWND hRichEdit, LONG start, LONG end, COLORREF color) {
     CHARFORMAT2 cf{};
     cf.cbSize = sizeof(cf);
-    cf.dwMask = CFM_COLOR | CFM_FACE | CFM_SIZE;
+    // Font face and size are applied once to the whole document. Reapplying
+    // them for every span is slow and can cause RichEdit to merge ranges
+    // incorrectly on long documents.
+    cf.dwMask = CFM_COLOR;
     cf.crTextColor = color;
-    FillCodeFaceAndSize(cf);
     CHARRANGE range{start, end};
     SendMessageW(hRichEdit, EM_EXSETSEL, 0, reinterpret_cast<LPARAM>(&range));
     SendMessageW(hRichEdit, EM_SETCHARFORMAT, SCF_SELECTION,
@@ -448,8 +450,8 @@ void ApplySyntaxHighlighting(HWND hRichEdit, const std::wstring& text,
     const COLORREF COLOR_KEYWORD = RGB(0, 0, 255);
     const COLORREF COLOR_COMMENT = RGB(0, 128, 0);
     const COLORREF COLOR_STRING = RGB(163, 21, 21);
-    const COLORREF COLOR_TYPE = RGB(43, 145, 175);
-    const COLORREF COLOR_FUNCTION = RGB(121, 94, 38);
+    const COLORREF COLOR_TYPE = RGB(0, 128, 128);
+    const COLORREF COLOR_FUNCTION = RGB(0, 96, 128);
     const COLORREF COLOR_QUALIFIED = RGB(38, 127, 153);
     const COLORREF COLOR_DEFAULT = RGB(0, 0, 0);
     CHARRANGE previousSelection{};
