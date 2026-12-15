@@ -20,12 +20,9 @@ struct PdbLoadResult {
     std::wstring pdbIdentity;
     std::wstring errorMessage;
     ModuleInfo module;
-    // Present when the caller requested lazy inventory loading. The session
-    // remains open so selected records can be materialized without reopening
-    // the PDB.
-    std::shared_ptr<PDBParser> parserSession;
+    size_t resumedRecords = 0;
+    std::vector<std::wstring> stageTimings;
 };
-
 // Resolve selected UDTs from an inventory session without walking every record
 // in the PDB. The requested names use the same spelling as ModuleInfo entries;
 // callers are responsible for deriving any dependent names (for example base
@@ -43,8 +40,6 @@ PdbLoadResult LoadSelectedPdbTypes(
 
 class PdbLoadService {
 public:
-    static constexpr unsigned int kDefaultCacheVersion = 1;
-
     static PdbLoadResult Load(
         const std::wstring& pdbPath,
         const std::wstring& cachePath,
@@ -53,11 +48,6 @@ public:
         std::function<void(int, const std::wstring&)> progress = nullptr,
         std::function<bool()> cancelled = nullptr,
         bool reconstructNestedTypes = true,
-        bool lazyTypeInventory = false);
+        bool lazyTypeInventory = false,
+        bool measureTiming = false);
 };
-
-// Keeps the parser session that produced an inventory alive. On-demand UI
-// materialization uses this session instead of reopening the PDB.
-void SetLazyParserSession(std::shared_ptr<PDBParser> parserSession);
-std::shared_ptr<PDBParser> GetLazyParserSession();
-void ClearLazyParserSession();

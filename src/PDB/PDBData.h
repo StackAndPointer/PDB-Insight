@@ -78,6 +78,20 @@ struct TypeRef {
 };
 
 struct ClassInfo;
+struct FunctionInfo;
+
+// Each row owns a reference to its backing file, not to a DIA session.
+// Readers return an independent record, so UI and export workers can overlap.
+struct RecordReader {
+    virtual ~RecordReader() = default;
+    virtual void Read(ULONGLONG offset, ClassInfo& value) = 0;
+    virtual void Read(ULONGLONG offset, FunctionInfo& value) = 0;
+};
+
+struct RecordLocation {
+    std::shared_ptr<RecordReader> reader;
+    ULONGLONG offset = 0;
+};
 
 struct ParameterInfo {
     std::wstring name;
@@ -101,6 +115,7 @@ struct FunctionInfo {
     bool isVirtual = false;
     bool isMemberFunction = false;
     std::wstring className;
+    RecordLocation location;
 };
 
 struct MemberVariableInfo {
@@ -170,6 +185,26 @@ struct ClassInfo {
     std::vector<VirtualFunctionInfo> virtualFunctions;
     bool isStruct = false;
     bool isUnion = false;
+    RecordLocation location;
+    size_t storedMemberCount = 0;
+    size_t MemberCount() const { return location.reader ? storedMemberCount : members.size(); }
+};
+
+template<class T>
+class RecordView {
+public:
+    explicit RecordView(const T& row) : record(&row) {
+        if (row.location.reader) {
+            detail = std::make_unique<T>();
+            row.location.reader->Read(row.location.offset, *detail);
+            record = detail.get();
+        }
+    }
+    const T& get() const & { return *record; }
+    const T& get() const && = delete;
+private:
+    const T* record;
+    std::unique_ptr<T> detail;
 };
 
 struct EnumValueInfo {

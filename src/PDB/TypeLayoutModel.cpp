@@ -282,10 +282,12 @@ EnumLayoutModel TypeLayoutModel::BuildEnum(const EnumInfo& type) {
     }
     return model;
 }
-TypeLayoutModel TypeLayoutModel::Build(const ClassInfo& type,
+TypeLayoutModel TypeLayoutModel::Build(const ClassInfo& row,
                                        const ModuleInfo* module,
                                        bool expandBaseClasses,
                                        bool flattenForC) {
+    RecordView detail(row);
+    const auto& type = detail.get();
     TypeLayoutModel model;
     model.typeName = type.name;
     model.kind = type.isUnion ? L"union" : (type.isStruct ? L"struct" : L"class");
@@ -331,13 +333,15 @@ TypeLayoutModel TypeLayoutModel::Build(const ClassInfo& type,
     std::set<std::pair<const ClassInfo*, LONG>> active;
     std::function<void(const ClassInfo&, LONG, bool,
                        const std::wstring&, bool, int)> collect;
-    collect = [&](const ClassInfo& current, LONG currentOffset, bool offsetKnown,
+    collect = [&](const ClassInfo& source, LONG currentOffset, bool offsetKnown,
                   const std::wstring& baseName, bool fromBase, int depth) {
+        RecordView detail(source);
+        const auto& current = detail.get();
         if (depth > 32) {
             AddIssue(model.issues, L"depth_limit", current.name);
             return;
         }
-        if (!active.insert({&current, currentOffset}).second) {
+        if (!active.insert({&source, currentOffset}).second) {
             AddIssue(model.issues, L"cyclic_base", current.name);
             return;
         }
@@ -456,7 +460,7 @@ TypeLayoutModel TypeLayoutModel::Build(const ClassInfo& type,
             InspectTypeRef(member.typeRef, module, model.issues);
         }
 
-        active.erase({&current, currentOffset});
+        active.erase({&source, currentOffset});
     };
 
     collect(type, 0, true, L"", false, 0);

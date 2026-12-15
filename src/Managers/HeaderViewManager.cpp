@@ -69,7 +69,7 @@ void ShowHeaderView(HTREEITEM hItem)
         size_t totalMembers = 0, totalVirtuals = 0;
         for (const auto& cls : g_moduleInfo.classes)
         {
-            totalMembers += cls.members.size();
+            totalMembers += cls.MemberCount();
             totalVirtuals += cls.virtualFunctions.size();
         }
         ss << T(L"comment_total_members", L"// Total Members: ") << totalMembers << L"\r\n";
@@ -86,7 +86,7 @@ void ShowHeaderView(HTREEITEM hItem)
         size_t totalSize = 0;
         for (const auto& str : g_moduleInfo.structs)
         {
-            totalMembers += str.members.size();
+            totalMembers += str.MemberCount();
             totalSize += str.size;
         }
         ss << T(L"comment_total_members", L"// Total Members: ") << totalMembers << L"\r\n";
@@ -103,7 +103,7 @@ void ShowHeaderView(HTREEITEM hItem)
         size_t totalSize = 0;
         for (const auto& uni : g_moduleInfo.unions)
         {
-            totalMembers += uni.members.size();
+            totalMembers += uni.MemberCount();
             totalSize += uni.size;
         }
         ss << T(L"comment_total_members", L"// Total Members: ") << totalMembers << L"\r\n";
@@ -143,7 +143,8 @@ void ShowHeaderView(HTREEITEM hItem)
         size_t idx = TreeNodeParamHelper::GetIndex(param);
         if (idx < g_moduleInfo.functions.size())
         {
-            const auto& func = g_moduleInfo.functions[idx];
+            RecordView detail(g_moduleInfo.functions[idx]);
+            const auto& func = detail.get();
             content = PDBHeaderGenerator::GenerateFunctionHeaderViewDocument(
                 func, g_numberMode, declarationSpans);
         }
@@ -185,8 +186,9 @@ void ShowHeaderView(HTREEITEM hItem)
             // The generator owns the full header-view document, including the
             // virtual-function table and additional-information block, so
             // every section shares one model-anchored span set.
+            RecordView detail(*pClass);
             content = PDBHeaderGenerator::GenerateClassHeaderViewDocument(
-                *pClass, settings, g_numberMode, g_expandBaseClasses,
+                detail.get(), settings, g_numberMode, g_expandBaseClasses,
                 &g_moduleInfo, declarationSpans);
         }
     }

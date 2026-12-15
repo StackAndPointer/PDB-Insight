@@ -5,33 +5,13 @@
 #include <cwctype>
 #include <mutex>
 #include <algorithm>
+#include <filesystem>
 
 namespace {
 ULONGLONG ElapsedMs(std::chrono::steady_clock::time_point start) {
     return static_cast<ULONGLONG>(std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() - start).count());
 }
-
-std::mutex s_parserSessionMutex;
-std::shared_ptr<PDBParser> s_parserSession;
-}
-
-void SetLazyParserSession(std::shared_ptr<PDBParser> parserSession) {
-    std::lock_guard<std::mutex> lock(s_parserSessionMutex);
-    s_parserSession = std::move(parserSession);
-}
-
-std::shared_ptr<PDBParser> GetLazyParserSession() {
-    std::lock_guard<std::mutex> lock(s_parserSessionMutex);
-    return s_parserSession;
-}
-
-void ClearLazyParserSession() {
-    std::lock_guard<std::mutex> lock(s_parserSessionMutex);
-    s_parserSession.reset();
-}
-
-namespace {
 
 std::wstring NormalizeTypeKey(const std::wstring& name) {
     std::wstring key = name;
@@ -221,13 +201,11 @@ PdbLoadResult LoadSelectedPdbTypes(
     if (selectedCount == 0) {
         result.errorMessage = L"None of the requested types could be materialized.";
         result.module = std::move(module);
-        result.parserSession = parser;
         return result;
     }
 
     result.module = std::move(module);
     result.module.pdbFileName = pdbPath;
-    result.parserSession = parser;
     result.success = true;
     if (allowCache) {
         // Targeted loads intentionally do not write the full-module cache. A
@@ -245,14 +223,17 @@ PdbLoadResult PdbLoadService::Load(
     std::function<void(int, const std::wstring&)> progress,
     std::function<bool()> cancelled,
     bool reconstructNestedTypes,
-    bool lazyTypeInventory) {
+    bool lazyTypeInventory,
+    bool measureTiming) {
     PdbLoadResult result;
     result.pdbPath = pdbPath;
-    const bool isCacheInput = !lazyTypeInventory && PDBCache::IsCacheFilePath(pdbPath);
+    const bool isCacheInput = PDBCache::IsCacheFilePath(pdbPath);
     if (isCacheInput) {
         ModuleInfo cached;
         std::wstring cachedKey;
-        if (!PDBCache::Load(pdbPath, L"", cached, &cachedKey)) {
+        if (!PdbJournal::Open(pdbPath, cachedKey, cached, cancelled) &&
+            !PDBCache::Load(pdbPath, L"", cached, &cachedKey)) {
+            result.cancelled = cancelled && cancelled();
             result.errorMessage = L"Invalid or incompatible PDB cache file.";
             return result;
         }
@@ -269,8 +250,15 @@ PdbLoadResult PdbLoadService::Load(
     }
 
     auto parser = std::make_shared<PDBParser>();
-    parser->SetProgressCallback(std::move(progress));
-    parser->SetCancellationCallback(std::move(cancelled));
+    parser->SetProgressCallback(progress);
+    parser->SetCancellationCallback(cancelled);
+    std::mutex timingMutex;
+    if (measureTiming) {
+        parser->SetStageTimingCallback([&](const std::wstring& timing) {
+            std::lock_guard<std::mutex> guard(timingMutex);
+            result.stageTimings.push_back(timing);
+        });
+    }
     parser->SetReconstructNestedTypes(reconstructNestedTypes);
 
     const auto openStart = std::chrono::steady_clock::now();
@@ -282,19 +270,13 @@ PdbLoadResult PdbLoadService::Load(
     }
     result.openMs = ElapsedMs(openStart);
 
-    const std::wstring key = parser->GetPdbSignature();
+    std::wstring key = parser->GetPdbSignature() + (reconstructNestedTypes ? L":nested" : L":flat");
     result.pdbIdentity = key;
     result.cachePath = requestedCachePath.empty()
         ? PDBCache::GetDefaultCachePath(pdbPath) : requestedCachePath;
-    // The inventory path intentionally bypasses the full-module cache: its
-    // records carry names and sizes only, so reusing a complete cache entry
-    // would silently turn a lazy load into a detailed load.
     if (lazyTypeInventory) {
         const auto parseStart = std::chrono::steady_clock::now();
-        // The GUI consumes the inventory buckets directly, so classify the
-        // same way ParseModule does; the CLI list path keeps its flat classes
-        // bucket through the default argument.
-        result.module = parser->ParseModuleInventory(!requestedCachePath.empty());
+        result.module = parser->ParseModuleInventory(false);
         result.parseMs = ElapsedMs(parseStart);
         result.cancelled = parser->WasCancelled();
         if (!result.cancelled && (!result.module.classes.empty() ||
@@ -304,34 +286,58 @@ PdbLoadResult PdbLoadService::Load(
                                   !result.module.functions.empty())) {
             result.module.pdbFileName = pdbPath;
             result.success = true;
-            result.parserSession = parser;
         }
         return result;
     }
-    if (allowCache && !result.cachePath.empty() && PDBCache::IsEnabled()) {
-        const auto cacheStart = std::chrono::steady_clock::now();
-        if (PDBCache::Load(result.cachePath, key, result.module)) {
-            result.fromCache = true;
-            result.parseMs = ElapsedMs(cacheStart);
-            result.success = true;
-            result.module.pdbFileName = pdbPath;
+    const auto start = std::chrono::steady_clock::now();
+    std::shared_ptr<PdbJournal> journal;
+    if (allowCache && PDBCache::IsEnabled() && !result.cachePath.empty()) {
+        std::error_code ec;
+        if (std::filesystem::equivalent(pdbPath, result.cachePath, ec) ||
+            std::filesystem::equivalent(pdbPath, result.cachePath + L".part", ec)) {
+            result.errorMessage = L"Cache and input must be different files.";
             return result;
         }
-    }
-
-    const auto parseStart = std::chrono::steady_clock::now();
-    result.module = parser->ParseModule();
-    result.parseMs = ElapsedMs(parseStart);
-    result.cancelled = parser->WasCancelled();
-    if (!result.cancelled && (!result.module.functions.empty() ||
-                              !result.module.classes.empty() ||
-                              !result.module.structs.empty() ||
-                              !result.module.unions.empty())) {
-        result.module.pdbFileName = pdbPath;
-        result.success = true;
-        if (saveCache && !result.cachePath.empty() && PDBCache::IsEnabled()) {
-            PDBCache::Save(result.cachePath, key, result.module);
+        if (progress) progress(0, L"Reading cache...");
+        if (PdbJournal::Open(result.cachePath, key, result.module, cancelled)) {
+            result.fromCache = true;
+        } else if (saveCache && !(cancelled && cancelled())) {
+            journal = std::make_shared<PdbJournal>();
+            if (!journal->Begin(result.cachePath, key, result.module, cancelled)) {
+                journal = std::make_shared<PdbJournal>();
+                if ((cancelled && cancelled()) || !journal->BeginTemporary(key, result.module, cancelled)) {
+                    result.cancelled = cancelled && cancelled();
+                    result.errorMessage = L"Cannot create a disk cache: " + result.cachePath;
+                    return result;
+                }
+                result.cachePath.clear();
+                if (progress) progress(0, L"Using temporary cache...");
+            } else {
+                const auto& m = result.module;
+                result.resumedRecords = m.functions.size() + m.classes.size() +
+                    m.structs.size() + m.unions.size();
+                if (progress && result.resumedRecords) progress(0, L"Resuming cache...");
+            }
         }
     }
+    if (!result.fromCache)
+        result.module = parser->ParseModule(journal.get(), std::move(result.module));
+    result.parseMs = ElapsedMs(start);
+    result.cancelled = parser->WasCancelled() || (cancelled && cancelled());
+    if (result.cancelled) return result;
+    const auto& m = result.module;
+    if (m.functions.empty() && m.classes.empty() && m.structs.empty() &&
+        m.unions.empty() && m.enums.empty() && m.globalVariables.empty()) {
+        result.errorMessage = parser->GetLastError().empty()
+            ? L"No supported symbols found." : parser->GetLastError();
+        return result;
+    }
+    if (journal && !journal->Finish(result.module, cancelled)) {
+        result.cancelled = cancelled && cancelled();
+        result.errorMessage = L"Cannot finalize the parser cache: " + result.cachePath;
+        return result;
+    }
+    result.module.pdbFileName = pdbPath;
+    result.success = true;
     return result;
 }

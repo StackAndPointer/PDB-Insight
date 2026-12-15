@@ -18,7 +18,7 @@ public:
     void Unload();
     bool IsLoaded() const { return m_pSession != nullptr; }
 
-    ModuleInfo ParseModule();
+    ModuleInfo ParseModule(class PdbJournal* journal = nullptr, ModuleInfo module = {});
     std::wstring GetPdbSignature() const { return m_pdbSignature; }
 
     std::wstring GetLastError() const { return m_lastError; }
@@ -83,13 +83,11 @@ private:
     void ParseUdtSymbolsSingleSession(IDiaSymbol* pGlobal, ModuleInfo& moduleInfo);
     void ParseEnums(IDiaSymbol* pGlobal, ModuleInfo& moduleInfo);
     void ParseGlobalVariables(IDiaSymbol* pGlobal, ModuleInfo& moduleInfo);
-    void ParseClassDetails(IDiaSymbol* pClass, ClassInfo& classInfo);
+    void ParseClassDetails(IDiaSymbol* pClass, ClassInfo& classInfo, int depth = 0);
     void ParseNestedTypes(IDiaSymbol* pClass, ClassInfo& classInfo, int depth = 0);
     void ParseMemberVariables(IDiaSymbol* owner, std::vector<MemberVariableInfo>& members,
                               int depth = 0, bool ownerIsUnion = false,
                               unsigned int anonymousGroup = 0);
-    void ReconstructMemberOffsetsIfNeeded(std::vector<MemberVariableInfo>& members,
-                                          bool ownerIsUnion);
     static void DetectFlattenedAnonymousUnionMembers(
         std::vector<MemberVariableInfo>& members, bool ownerIsUnion);
     void ParseFunctionDetails(IDiaSymbol* pFunction, FunctionInfo& funcInfo);
@@ -115,7 +113,7 @@ private:
     std::function<void(const std::wstring&)> m_stageTimingCallback;
     std::map<std::wstring, std::vector<IDiaSymbol*>> m_inventorySymbols;
     bool m_inventorySymbolsLoaded = false;
-    bool m_cancelled = false;
+    std::atomic_bool m_cancelled{false};
     bool m_reconstructNestedTypes = true;
     bool m_comInitialized = false;
 };

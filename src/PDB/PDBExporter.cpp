@@ -78,8 +78,10 @@ bool PDBExporter::ExportToCSV(const ModuleInfo& moduleInfo, const std::wstring& 
     bool isChinese = (language == L"zh-CN");
     
     file << L"=== Functions ===\n";
-    file << L"Name,Undecorated Name,Return Type,Calling Convention,RVA,Virtual Address,Size,Is Static,Is Virtual,Class Name\n";
-    for (const auto& func : moduleInfo.functions) {
+    file << L"Name,Undecorated Name,Return Type,Calling Convention,Parameters,RVA,Virtual Address,Size,Is Static,Is Virtual,Class Name\n";
+    for (const auto& row : moduleInfo.functions) {
+        RecordView detail(row);
+        const auto& func = detail.get();
         std::wstring paramsStr;
         for (size_t i = 0; i < func.parameters.size(); ++i) {
             if (i > 0) paramsStr += L"; ";
@@ -90,6 +92,7 @@ bool PDBExporter::ExportToCSV(const ModuleInfo& moduleInfo, const std::wstring& 
              << EscapeCSV(func.undecoratedName) << L","
              << EscapeCSV(func.returnType) << L","
              << EscapeCSV(PDBParser::CallingConventionToString(func.callingConvention)) << L","
+             << EscapeCSV(paramsStr) << L","
              << std::hex << std::showbase << func.rva << L","
              << std::hex << std::showbase << func.virtualAddress << L","
              << func.size << L","
@@ -180,7 +183,9 @@ bool PDBExporter::ExportFunctionsToCSV(const std::vector<FunctionInfo>& function
     bool isChinese = (language == L"zh-CN");
 
     file << (isChinese ? L"Name,Undecorated Name,Return Type,Calling Convention,Parameters,RVA,Virtual Address,Size,Is Static,Is Virtual,Class Name\n" : L"Name,Undecorated Name,Return Type,Calling Convention,Parameters,RVA,Virtual Address,Size,Is Static,Is Virtual,Class Name\n");
-    for (const auto& func : functions) {
+    for (const auto& row : functions) {
+        RecordView detail(row);
+        const auto& func = detail.get();
         std::wstring paramsStr;
         for (size_t i = 0; i < func.parameters.size(); ++i) {
             if (i > 0) paramsStr += L"; ";
@@ -273,7 +278,9 @@ bool PDBExporter::ExportToXML(const ModuleInfo& moduleInfo, const std::wstring& 
     file << L"  <Module name=\"" << EscapeXML(moduleInfo.name) << L"\" comment=\"\">\n";
 
     file << L"    <Functions comment=\"\">\n";
-    for (const auto& func : moduleInfo.functions) {
+    for (const auto& row : moduleInfo.functions) {
+        RecordView detail(row);
+        const auto& func = detail.get();
         std::wstringstream ssRVA, ssVA, ssSize;
         ssRVA << std::hex << std::showbase << func.rva;
         ssVA << std::hex << std::showbase << func.virtualAddress;

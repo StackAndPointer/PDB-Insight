@@ -7,25 +7,39 @@
 #include <cwchar>
 #include <memory>
 #include <algorithm>
+#include <sstream>
+#include <filesystem>
+#include <share.h>
 
 #pragma comment(lib, "shlwapi.lib")
 
 namespace {
 constexpr uint32_t kCacheMagic = 0x43444250; // PBDC
-constexpr uint32_t kCacheVersion = 6;
+constexpr uint32_t kCacheVersion = 6; // legacy snapshots
+constexpr uint32_t kJournalVersion = 9;
 constexpr uint32_t kMaxStringBytes = 64 * 1024 * 1024;
 constexpr uint32_t kMaxCollection = 8 * 1024 * 1024;
 
 template <typename T>
-bool WritePod(std::ofstream& out, const T& value) {
+bool WritePod(std::ostream& out, const T& value) {
     out.write(reinterpret_cast<const char*>(&value), sizeof(T));
     return out.good();
 }
 
 template <typename T>
-bool ReadPod(std::ifstream& in, T& value) {
+bool ReadPod(std::istream& in, T& value) {
     in.read(reinterpret_cast<char*>(&value), sizeof(T));
     return in.good();
+}
+
+// Do not allocate a whole collection based on an unverified count.
+template<class T, class Read>
+bool ReadRows(std::vector<T>& rows, uint32_t count, Read read) {
+    if (count > kMaxCollection) return false;
+    rows.clear();
+    rows.reserve((std::min)(count, 64u));
+    while (count--) if (!read(rows.emplace_back())) return false;
+    return true;
 }
 
 bool EndsWithNoCase(const std::wstring& text, const wchar_t* suffix) {
@@ -72,7 +86,7 @@ bool PDBCache::IsCacheFilePath(const std::wstring& path) {
     // mis-sized slice silently turned every cache path into a PDB path.
     return EndsWithNoCase(path, L".pdbcache") || EndsWithNoCase(path, L".cache");
 }
-bool PDBCache::WriteString(std::ofstream& out, const std::wstring& value) {
+bool PDBCache::WriteString(std::ostream& out, const std::wstring& value) {
     const uint32_t length = static_cast<uint32_t>(value.size());
     if (length > kMaxStringBytes / sizeof(wchar_t)) return false;
     if (!WritePod(out, length)) return false;
@@ -82,18 +96,22 @@ bool PDBCache::WriteString(std::ofstream& out, const std::wstring& value) {
     return out.good();
 }
 
-bool PDBCache::ReadString(std::ifstream& in, std::wstring& value) {
+bool PDBCache::ReadString(std::istream& in, std::wstring& value) {
     uint32_t length = 0;
     if (!ReadPod(in, length)) return false;
     if (length > kMaxStringBytes / sizeof(wchar_t)) return false;
-    value.assign(length, L'\0');
-    if (length == 0) return true;
-    in.read(reinterpret_cast<char*>(value.data()),
-            static_cast<std::streamsize>(length * sizeof(wchar_t)));
-    return in.good();
+    value.clear();
+    while (value.size() < length) {
+        const size_t start = value.size();
+        const size_t chunk = (std::min)(size_t(length) - start, size_t(32768));
+        value.resize(start + chunk);
+        if (!in.read(reinterpret_cast<char*>(value.data() + start), chunk * sizeof(wchar_t)))
+            return false;
+    }
+    return true;
 }
 
-bool PDBCache::WriteTypeRef(std::ofstream& out, const TypeRef& value) {
+bool PDBCache::WriteTypeRef(std::ostream& out, const TypeRef& value) {
     if (!WritePod(out, value.kind) || !WriteString(out, value.name)) return false;
     if (!WritePod(out, value.arrayCount) || !WritePod(out, value.hasKnownArrayCount)) return false;
     if (!WritePod(out, value.isConst) || !WritePod(out, value.isVolatile) ||
@@ -111,7 +129,7 @@ bool PDBCache::WriteTypeRef(std::ofstream& out, const TypeRef& value) {
     return out.good();
 }
 
-bool PDBCache::ReadTypeRef(std::ifstream& in, TypeRef& value, int depth) {
+bool PDBCache::ReadTypeRef(std::istream& in, TypeRef& value, int depth) {
     value.isUnresolved = false;
     if (depth > 64) return false;
     if (!ReadPod(in, value.kind) || !ReadString(in, value.name)) return false;
@@ -128,24 +146,21 @@ bool PDBCache::ReadTypeRef(std::ifstream& in, TypeRef& value, int depth) {
     }
     uint32_t parameterCount = 0;
     if (!ReadPod(in, parameterCount) || parameterCount > kMaxCollection) return false;
-    value.functionParameters.resize(parameterCount);
-    for (auto& parameter : value.functionParameters) {
-        if (!ReadTypeRef(in, parameter, depth + 1)) return false;
-    }
-    return in.good();
+    return ReadRows(value.functionParameters, parameterCount,
+        [&](auto& p) { return ReadTypeRef(in, p, depth + 1); });
 }
 
-bool PDBCache::WriteParameter(std::ofstream& out, const ParameterInfo& value) {
+bool PDBCache::WriteParameter(std::ostream& out, const ParameterInfo& value) {
     return WriteString(out, value.name) && WriteString(out, value.type) &&
         WritePod(out, value.hasDefaultValue) && WriteTypeRef(out, value.typeRef);
 }
 
-bool PDBCache::ReadParameter(std::ifstream& in, ParameterInfo& value) {
+bool PDBCache::ReadParameter(std::istream& in, ParameterInfo& value) {
     return ReadString(in, value.name) && ReadString(in, value.type) &&
         ReadPod(in, value.hasDefaultValue) && ReadTypeRef(in, value.typeRef);
 }
 
-bool PDBCache::WriteFunction(std::ofstream& out, const FunctionInfo& value) {
+bool PDBCache::WriteFunction(std::ostream& out, const FunctionInfo& value) {
     return WriteString(out, value.name) && WriteString(out, value.undecoratedName) &&
         WriteString(out, value.displaySignature) && WriteString(out, value.returnType) &&
         WriteTypeRef(out, value.returnTypeRef) && WritePod(out, value.callingConvention) &&
@@ -158,7 +173,7 @@ bool PDBCache::WriteFunction(std::ofstream& out, const FunctionInfo& value) {
             [&](const ParameterInfo& parameter) { return WriteParameter(out, parameter); });
 }
 
-bool PDBCache::ReadFunction(std::ifstream& in, FunctionInfo& value) {
+bool PDBCache::ReadFunction(std::istream& in, FunctionInfo& value) {
     uint32_t parameterCount = 0;
     if (!(ReadString(in, value.name) && ReadString(in, value.undecoratedName) &&
           ReadString(in, value.displaySignature) && ReadString(in, value.returnType) &&
@@ -170,12 +185,10 @@ bool PDBCache::ReadFunction(std::ifstream& in, FunctionInfo& value) {
         return false;
     }
     if (parameterCount > kMaxCollection) return false;
-    value.parameters.resize(parameterCount);
-    for (auto& parameter : value.parameters) {
-        if (!ReadParameter(in, parameter)) return false;
-    }
-    return true;
-}bool PDBCache::WriteVirtualFunction(std::ofstream& out, const VirtualFunctionInfo& value) {
+    return ReadRows(value.parameters, parameterCount, [&](auto& p) { return ReadParameter(in, p); });
+}
+
+bool PDBCache::WriteVirtualFunction(std::ostream& out, const VirtualFunctionInfo& value) {
     return WriteString(out, value.name) && WriteString(out, value.returnType) &&
         WriteTypeRef(out, value.returnTypeRef) && WritePod(out, value.rva) &&
         WritePod(out, value.virtualAddress) && WritePod(out, value.vtableIndex) &&
@@ -185,7 +198,7 @@ bool PDBCache::ReadFunction(std::ifstream& in, FunctionInfo& value) {
             [&](const ParameterInfo& parameter) { return WriteParameter(out, parameter); });
 }
 
-bool PDBCache::ReadVirtualFunction(std::ifstream& in, VirtualFunctionInfo& value) {
+bool PDBCache::ReadVirtualFunction(std::istream& in, VirtualFunctionInfo& value) {
     uint32_t parameterCount = 0;
     if (!(ReadString(in, value.name) && ReadString(in, value.returnType) &&
           ReadTypeRef(in, value.returnTypeRef) && ReadPod(in, value.rva) &&
@@ -195,24 +208,20 @@ bool PDBCache::ReadVirtualFunction(std::ifstream& in, VirtualFunctionInfo& value
         return false;
     }
     if (parameterCount > kMaxCollection) return false;
-    value.parameters.resize(parameterCount);
-    for (auto& parameter : value.parameters) {
-        if (!ReadParameter(in, parameter)) return false;
-    }
-    return true;
+    return ReadRows(value.parameters, parameterCount, [&](auto& p) { return ReadParameter(in, p); });
 }
 
-bool PDBCache::WriteBase(std::ofstream& out, const BaseClassInfo& value) {
+bool PDBCache::WriteBase(std::ostream& out, const BaseClassInfo& value) {
     return WriteString(out, value.name) && WritePod(out, value.inheritanceType) &&
         WritePod(out, value.offset) && WritePod(out, value.access);
 }
 
-bool PDBCache::ReadBase(std::ifstream& in, BaseClassInfo& value) {
+bool PDBCache::ReadBase(std::istream& in, BaseClassInfo& value) {
     return ReadString(in, value.name) && ReadPod(in, value.inheritanceType) &&
         ReadPod(in, value.offset) && ReadPod(in, value.access);
 }
 
-bool PDBCache::WriteMember(std::ofstream& out, const MemberVariableInfo& value, int depth) {
+bool PDBCache::WriteMember(std::ostream& out, const MemberVariableInfo& value, int depth) {
     if (depth > 32) return false;
     const uint8_t hasAnonymous = value.anonymousType ? 1 : 0;
     return WriteString(out, value.name) && WriteString(out, value.type) &&
@@ -228,7 +237,7 @@ bool PDBCache::WriteMember(std::ofstream& out, const MemberVariableInfo& value, 
         (!hasAnonymous || WriteClass(out, *value.anonymousType, depth + 1));
 }
 
-bool PDBCache::ReadMember(std::ifstream& in, MemberVariableInfo& value, int depth) {
+bool PDBCache::ReadMember(std::istream& in, MemberVariableInfo& value, int depth) {
     if (depth > 32) return false;
     uint8_t hasAnonymous = 0;
     if (!(ReadString(in, value.name) && ReadString(in, value.type) &&
@@ -248,7 +257,9 @@ bool PDBCache::ReadMember(std::ifstream& in, MemberVariableInfo& value, int dept
         if (!ReadClass(in, *value.anonymousType, depth + 1)) return false;
     }
     return true;
-}bool PDBCache::WriteClass(std::ofstream& out, const ClassInfo& value, int depth) {
+}
+
+bool PDBCache::WriteClass(std::ostream& out, const ClassInfo& value, int depth) {
     if (depth > 32) return false;
     if (!WriteString(out, value.name) || !WritePod(out, value.size) ||
         !WritePod(out, value.alignment) || !WritePod(out, value.alignmentKnown) ||
@@ -270,7 +281,7 @@ bool PDBCache::ReadMember(std::ifstream& in, MemberVariableInfo& value, int dept
     return out.good();
 }
 
-bool PDBCache::ReadClass(std::ifstream& in, ClassInfo& value, int depth) {
+bool PDBCache::ReadClass(std::istream& in, ClassInfo& value, int depth) {
     if (depth > 32) return false;
     uint32_t baseCount = 0, memberCount = 0, virtualCount = 0;
     if (!(ReadString(in, value.name) && ReadPod(in, value.size) &&
@@ -279,25 +290,17 @@ bool PDBCache::ReadClass(std::ifstream& in, ClassInfo& value, int depth) {
           ReadPod(in, baseCount))) {
         return false;
     }
-    if (baseCount > kMaxCollection) return false;
-    value.baseClasses.resize(baseCount);
-    for (auto& base : value.baseClasses) if (!ReadBase(in, base)) return false;
-    if (!ReadPod(in, memberCount) || memberCount > kMaxCollection) return false;
-    value.members.resize(memberCount);
-    for (auto& member : value.members) if (!ReadMember(in, member, depth + 1)) return false;
     uint32_t nestedCount = 0;
-    if (!ReadPod(in, nestedCount) || nestedCount > kMaxCollection) return false;
-    value.nestedTypes.resize(nestedCount);
-    for (auto& nested : value.nestedTypes) if (!ReadClass(in, nested, depth + 1)) return false;
-    if (!ReadPod(in, virtualCount) || virtualCount > kMaxCollection) return false;
-    value.virtualFunctions.resize(virtualCount);
-    for (auto& function : value.virtualFunctions) {
-        if (!ReadVirtualFunction(in, function)) return false;
-    }
-    return true;
+    return ReadRows(value.baseClasses, baseCount, [&](auto& b) { return ReadBase(in, b); }) &&
+        ReadPod(in, memberCount) &&
+        ReadRows(value.members, memberCount, [&](auto& m) { return ReadMember(in, m, depth + 1); }) &&
+        ReadPod(in, nestedCount) &&
+        ReadRows(value.nestedTypes, nestedCount, [&](auto& t) { return ReadClass(in, t, depth + 1); }) &&
+        ReadPod(in, virtualCount) &&
+        ReadRows(value.virtualFunctions, virtualCount, [&](auto& f) { return ReadVirtualFunction(in, f); });
 }
 
-bool PDBCache::WriteEnum(std::ofstream& out, const EnumInfo& value) {
+bool PDBCache::WriteEnum(std::ostream& out, const EnumInfo& value) {
     if (!WriteString(out, value.name) || !WriteString(out, value.underlyingType)) return false;
     if (!WritePod(out, static_cast<uint32_t>(value.values.size()))) return false;
     for (const auto& item : value.values) {
@@ -306,36 +309,34 @@ bool PDBCache::WriteEnum(std::ofstream& out, const EnumInfo& value) {
     return out.good();
 }
 
-bool PDBCache::ReadEnum(std::ifstream& in, EnumInfo& value) {
+bool PDBCache::ReadEnum(std::istream& in, EnumInfo& value) {
     uint32_t count = 0;
     if (!ReadString(in, value.name) || !ReadString(in, value.underlyingType) ||
         !ReadPod(in, count) || count > kMaxCollection) {
         return false;
     }
-    value.values.resize(count);
-    for (auto& item : value.values) {
-        if (!ReadString(in, item.name) || !ReadPod(in, item.value)) return false;
-    }
-    return true;
+    return ReadRows(value.values, count, [&](auto& item) {
+        return ReadString(in, item.name) && ReadPod(in, item.value);
+    });
 }
 
-bool PDBCache::WriteGlobal(std::ofstream& out, const GlobalVariableInfo& value) {
+bool PDBCache::WriteGlobal(std::ostream& out, const GlobalVariableInfo& value) {
     return WriteString(out, value.name) && WriteString(out, value.type) &&
         WritePod(out, value.rva) && WritePod(out, value.virtualAddress) &&
         WritePod(out, value.size) && WriteTypeRef(out, value.typeRef);
 }
 
-bool PDBCache::ReadGlobal(std::ifstream& in, GlobalVariableInfo& value) {
+bool PDBCache::ReadGlobal(std::istream& in, GlobalVariableInfo& value) {
     return ReadString(in, value.name) && ReadString(in, value.type) &&
         ReadPod(in, value.rva) && ReadPod(in, value.virtualAddress) &&
         ReadPod(in, value.size) && ReadTypeRef(in, value.typeRef);
 }
 
-bool PDBCache::WriteTypeRefToStream(std::ofstream& out, const TypeRef& value) {
+bool PDBCache::WriteTypeRefToStream(std::ostream& out, const TypeRef& value) {
     return PDBCache::WriteTypeRef(out, value);
 }
 
-bool PDBCache::ReadTypeRefFromStream(std::ifstream& in, TypeRef& value) {
+bool PDBCache::ReadTypeRefFromStream(std::istream& in, TypeRef& value) {
     return PDBCache::ReadTypeRef(in, value);
 }
 
@@ -361,23 +362,14 @@ bool PDBCache::Load(const std::wstring& cachePath,
           ReadPod(in, functionCount) && functionCount <= kMaxCollection)) {
         return false;
     }
-    loaded.functions.resize(functionCount);
-    for (auto& function : loaded.functions) if (!ReadFunction(in, function)) return false;
-    if (!ReadPod(in, classCount) || classCount > kMaxCollection) return false;
-    loaded.classes.resize(classCount);
-    for (auto& type : loaded.classes) if (!ReadClass(in, type)) return false;
-    if (!ReadPod(in, structCount) || structCount > kMaxCollection) return false;
-    loaded.structs.resize(structCount);
-    for (auto& type : loaded.structs) if (!ReadClass(in, type)) return false;
-    if (!ReadPod(in, unionCount) || unionCount > kMaxCollection) return false;
-    loaded.unions.resize(unionCount);
-    for (auto& type : loaded.unions) if (!ReadClass(in, type)) return false;
-    if (!ReadPod(in, enumCount) || enumCount > kMaxCollection) return false;
-    loaded.enums.resize(enumCount);
-    for (auto& item : loaded.enums) if (!ReadEnum(in, item)) return false;
-    if (!ReadPod(in, globalCount) || globalCount > kMaxCollection) return false;
-    loaded.globalVariables.resize(globalCount);
-    for (auto& item : loaded.globalVariables) if (!ReadGlobal(in, item)) return false;
+    auto type = [&](auto& t) { return ReadClass(in, t); };
+    if (!ReadRows(loaded.functions, functionCount, [&](auto& f) { return ReadFunction(in, f); }) ||
+        !ReadPod(in, classCount) || !ReadRows(loaded.classes, classCount, type) ||
+        !ReadPod(in, structCount) || !ReadRows(loaded.structs, structCount, type) ||
+        !ReadPod(in, unionCount) || !ReadRows(loaded.unions, unionCount, type) ||
+        !ReadPod(in, enumCount) || !ReadRows(loaded.enums, enumCount, [&](auto& e) { return ReadEnum(in, e); }) ||
+        !ReadPod(in, globalCount) || !ReadRows(loaded.globalVariables, globalCount,
+            [&](auto& g) { return ReadGlobal(in, g); })) return false;
 
     moduleInfo = std::move(loaded);
     // An explicit cache open has no PDB signature to compare against, so hand
@@ -389,6 +381,9 @@ bool PDBCache::Load(const std::wstring& cachePath,
 bool PDBCache::Save(const std::wstring& cachePath,
                     const std::wstring& key,
                     const ModuleInfo& moduleInfo) {
+    for (const auto& fn : moduleInfo.functions) if (fn.location.reader) return false;
+    for (auto group : {&moduleInfo.classes, &moduleInfo.structs, &moduleInfo.unions})
+        for (const auto& row : *group) if (row.location.reader) return false;
     std::ofstream out(cachePath, std::ios::binary | std::ios::trunc);
     if (!out.is_open()) return false;
 
@@ -410,4 +405,226 @@ bool PDBCache::Save(const std::wstring& cachePath,
     if (!WritePod(out, static_cast<uint32_t>(moduleInfo.globalVariables.size()))) return false;
     for (const auto& item : moduleInfo.globalVariables) if (!WriteGlobal(out, item)) return false;
     return out.good();
+}
+
+namespace {
+constexpr uint32_t kMaxFrame = 128 * 1024 * 1024;
+
+uint32_t Checksum(unsigned stage, unsigned ordinal, const std::string& payload) {
+    uint32_t hash = (2166136261u ^ stage) * 16777619u ^ ordinal;
+    for (unsigned char byte : payload) hash = (hash ^ byte) * 16777619u;
+    return hash;
+}
+
+void Project(ClassInfo& type, RecordLocation location) {
+    type.location = std::move(location);
+    type.storedMemberCount = type.members.size();
+    std::vector<MemberVariableInfo>().swap(type.members);
+    std::vector<ClassInfo>().swap(type.nestedTypes);
+}
+
+void Project(FunctionInfo& function, RecordLocation location) {
+    function.location = std::move(location);
+    std::vector<ParameterInfo>().swap(function.parameters);
+    function.returnTypeRef = {};
+}
+}
+
+bool PdbJournal::Open(const std::wstring& path, std::wstring& key, ModuleInfo& module,
+                      const std::function<bool()>& cancelled) {
+    auto reader = std::make_shared<PdbJournal>();
+    reader->input.open(path, std::ios::binary, _SH_DENYWR);
+    ModuleInfo loaded;
+    if (!reader->Replay(key, loaded, false, cancelled) ||
+        (loaded.functions.empty() && loaded.classes.empty() && loaded.structs.empty() &&
+         loaded.unions.empty() && loaded.enums.empty() && loaded.globalVariables.empty())) return false;
+    module = std::move(loaded);
+    return true;
+}
+
+bool PdbJournal::Replay(std::wstring& key, ModuleInfo& module, bool partial,
+                        const std::function<bool()>& cancelled) {
+    uint32_t magic, version;
+    std::wstring storedKey;
+    if (!ReadPod(input, magic) || magic != kCacheMagic ||
+        !ReadPod(input, version) || version != kJournalVersion ||
+        !PDBCache::ReadString(input, storedKey) || (!key.empty() && storedKey != key) ||
+        !PDBCache::ReadString(input, module.name)) return false;
+    key = storedKey;
+    end = input.tellg();
+    input.seekg(0, std::ios::end);
+    const auto fileSize = static_cast<ULONGLONG>(input.tellg());
+    input.seekg(end);
+    while (!cancelled || !cancelled()) {
+        unsigned stage, ordinal, length, checksum;
+        if (!ReadPod(input, stage) || !ReadPod(input, ordinal) ||
+            !ReadPod(input, length) || !ReadPod(input, checksum) ||
+            stage < last || stage > Complete || length > kMaxFrame) return partial;
+        if (partial && stage >= Globals) return true;
+        RecordLocation location{shared_from_this(), static_cast<ULONGLONG>(input.tellg())};
+        if (location.offset > fileSize || length > fileSize - location.offset ||
+            (stage < Globals && (!ordinal || (stage == last && ordinal <= position)))) return partial;
+        std::string data(length, '\0');
+        if (!input.read(data.data(), length) || Checksum(stage, ordinal, data) != checksum)
+            return partial;
+        std::istringstream record(data, std::ios::binary);
+        if (stage == Complete) {
+            return !length && input.peek() == EOF;
+        } else if (stage == Types) {
+            ClassInfo type;
+            if (!PDBCache::ReadClass(record, type)) return false;
+            Project(type, location);
+            (type.isUnion ? module.unions : type.isStruct ? module.structs : module.classes)
+                .push_back(std::move(type));
+        } else if (stage == Functions || stage == Publics) {
+            FunctionInfo function;
+            if (!PDBCache::ReadFunction(record, function)) return false;
+            Project(function, location);
+            module.functions.push_back(std::move(function));
+        } else if (stage == Globals) {
+            if (!PDBCache::ReadGlobal(record, module.globalVariables.emplace_back())) return false;
+        } else if (!PDBCache::ReadEnum(record, module.enums.emplace_back())) return false;
+        if (record.peek() != EOF) return false;
+        last = static_cast<Stage>(stage);
+        position = ordinal;
+        end = input.tellg();
+    }
+    return false;
+}
+
+PdbJournal::~PdbJournal() {
+    if (output.is_open()) {
+        if (!temporary && output.good()) Flush();
+        output.close();
+    }
+    if (input.is_open()) input.close();
+    if (temporary) {
+        DeleteFileW(destination.c_str());
+        if (writerLock != INVALID_HANDLE_VALUE) DeleteFileW((destination + L".part").c_str());
+    }
+    if (writerLock != INVALID_HANDLE_VALUE) CloseHandle(writerLock);
+}
+
+bool PdbJournal::BeginTemporary(const std::wstring& key, ModuleInfo& module,
+                                const std::function<bool()>& cancelled) {
+    wchar_t folder[MAX_PATH], path[MAX_PATH];
+    const DWORD n = GetTempPathW(MAX_PATH, folder);
+    if (!n || n >= MAX_PATH || !GetTempFileNameW(folder, L"pdi", 0, path)) return false;
+    temporary = true;
+    return Begin(path, key, module, cancelled);
+}
+
+bool PdbJournal::Begin(const std::wstring& path, const std::wstring& key, ModuleInfo& module,
+                       const std::function<bool()>& cancelled) {
+    destination = path;
+    const auto part = path + L".part";
+    // Keep ownership across truncation, publication and opening the reader.
+    writerLock = CreateFileW((part + L".lock").c_str(), GENERIC_WRITE, 0, nullptr,
+        CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+    if (writerLock == INVALID_HANDLE_VALUE) return false;
+    input.open(part, std::ios::binary);
+    std::wstring expected = key;
+    ModuleInfo saved;
+    const bool resume = Replay(expected, saved, true, cancelled);
+    input.close();
+    input.clear();
+    if (cancelled && cancelled()) return false;
+    if (!resume) {
+        last = Functions;
+        position = 0;
+        end = 0;
+    }
+    if (resume) {
+        std::error_code error;
+        std::filesystem::resize_file(part, end, error);
+        if (error) return false;
+    }
+    buffer.reserve(1024 * 1024);
+    output.open(part, std::ios::binary | (resume ? std::ios::in : std::ios::trunc), _SH_DENYWR);
+    if (!output) return false;
+    if (resume) {
+        if (!output.seekp(end)) return false;
+        module = std::move(saved);
+        return true;
+    }
+    if (!WritePod(output, kCacheMagic) || !WritePod(output, kJournalVersion) ||
+        !PDBCache::WriteString(output, key) || !PDBCache::WriteString(output, module.name)) return false;
+    end = output.tellp();
+    return output.good();
+}
+
+bool PdbJournal::Flush() {
+    if (!buffer.empty()) output.write(buffer.data(), buffer.size());
+    output.flush();
+    buffer.clear();
+    pending = 0;
+    return output.good();
+}
+
+bool PdbJournal::Write(Stage stage, unsigned ordinal, const std::string& data, ULONGLONG& offset) {
+    if (data.size() > kMaxFrame) return false;
+    const uint32_t header[] = {stage, ordinal, static_cast<uint32_t>(data.size()),
+                               Checksum(stage, ordinal, data)};
+    offset = end + sizeof(header);
+    end = offset + data.size();
+    buffer.append(reinterpret_cast<const char*>(header), sizeof(header));
+    buffer.append(data);
+    return (++pending < 128 && buffer.size() < 1024 * 1024) || Flush();
+}
+
+bool PdbJournal::Append(Stage stage, unsigned ordinal, FunctionInfo& row) {
+    std::ostringstream record(std::ios::binary);
+    ULONGLONG offset;
+    if (!PDBCache::WriteFunction(record, row) || !Write(stage, ordinal, record.str(), offset))
+        return false;
+    Project(row, {shared_from_this(), offset});
+    return true;
+}
+
+bool PdbJournal::Append(unsigned ordinal, ClassInfo& row) {
+    std::ostringstream record(std::ios::binary);
+    ULONGLONG offset;
+    if (!PDBCache::WriteClass(record, row) || !Write(Types, ordinal, record.str(), offset))
+        return false;
+    Project(row, {shared_from_this(), offset});
+    return true;
+}
+
+bool PdbJournal::Finish(const ModuleInfo& module, const std::function<bool()>& cancelled) {
+    ULONGLONG offset;
+    for (const auto& item : module.globalVariables) {
+        if (cancelled && cancelled()) return false;
+        std::ostringstream record(std::ios::binary);
+        if (!PDBCache::WriteGlobal(record, item) || !Write(Globals, 0, record.str(), offset))
+            return false;
+    }
+    for (const auto& item : module.enums) {
+        if (cancelled && cancelled()) return false;
+        std::ostringstream record(std::ios::binary);
+        if (!PDBCache::WriteEnum(record, item) || !Write(Enums, 0, record.str(), offset))
+            return false;
+    }
+    if (!Write(Complete, 0, {}, offset) || !Flush()) return false;
+    output.close();
+    const auto part = destination + L".part";
+    if (!output || !MoveFileExW(part.c_str(), destination.c_str(),
+                                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return false;
+    input.open(destination, std::ios::binary, _SH_DENYWR);
+    CloseHandle(writerLock);
+    writerLock = INVALID_HANDLE_VALUE;
+    return input.good();
+}
+
+void PdbJournal::Read(ULONGLONG offset, ClassInfo& value) {
+    std::lock_guard<std::mutex> guard(mutex);
+    input.clear();
+    input.seekg(offset);
+    if (!PDBCache::ReadClass(input, value)) throw std::ios_base::failure("Cannot read cached type");
+}
+
+void PdbJournal::Read(ULONGLONG offset, FunctionInfo& value) {
+    std::lock_guard<std::mutex> guard(mutex);
+    input.clear();
+    input.seekg(offset);
+    if (!PDBCache::ReadFunction(input, value)) throw std::ios_base::failure("Cannot read cached function");
 }

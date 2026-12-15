@@ -97,18 +97,9 @@ public:
         return m_entries.find(key) != m_entries.end();
     }
 
-    static bool IsInventoryOnly(const ClassInfo& cls) {
-        return cls.members.empty() && cls.baseClasses.empty() &&
-            cls.nestedTypes.empty() && cls.size == 0;
-    }
-
     static std::wstring GradeKey(const ClassInfo& cls, bool expandBaseClasses) {
-        std::wstring key = cls.name +
-            (expandBaseClasses ? L"\x1fbase" : L"\x1fflat");
-        // Inventory records only know a name and a size. Keep them in a
-        // separate cache namespace from fully materialized records so a
-        // background prefetch cannot poison the grade shown after selection.
-        key += IsInventoryOnly(cls) ? L"\x1finventory" : L"\x1fdetail";
+        std::wstring key = std::to_wstring(reinterpret_cast<uintptr_t>(&cls)) +
+            (expandBaseClasses ? L":base" : L":flat");
         return key;
     }
 
@@ -140,6 +131,7 @@ public:
             std::lock_guard<std::mutex> lock(m_mutex);
             m_stop = true;
             m_queue.clear();
+            m_queued.clear();
         }
         m_condition.notify_all();
         if (m_worker.joinable()) m_worker.join();
@@ -147,11 +139,6 @@ public:
 
     void Enqueue(const ClassInfo* type, bool expandBaseClasses) {
         if (!type) return;
-        // Inventory-only records have no member/base/nested detail yet. Letting
-        // the prefetch worker compute a grade for them would publish a
-        // layout-only answer that is wrong the moment the record is
-        // materialized on demand.
-        if (ClassGradeCache::IsInventoryOnly(*type)) return;
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             if (m_stop || m_queued.size() > 512) return;
@@ -190,8 +177,7 @@ private:
             if (!g_classGradeCache.Contains(*item.type, item.expandBaseClasses)) {
                 g_classGradeCache.ComputeAndStore(*item.type, item.expandBaseClasses);
             }
-            // Prefetch results are consumed from the cache on demand; avoid a
-            // full virtual-list repaint for every background item.
+            InvalidateRect(hListView, nullptr, FALSE);
         }
     }
 
@@ -207,196 +193,6 @@ GradePrefetchQueue g_gradePrefetch;
 
 ListViewContentMode g_listViewContentMode = ListViewContentMode::Empty;
 std::vector<ListViewRow> g_detailRows;
-
-// DIA materialization is not free for large records, so run it on a dedicated
-// worker and publish the result back to the UI thread. The parser session
-// methods are not internally synchronized, so every request funnels through
-// this single worker; that serializes access without opening a second PDB.
-// The same worker also runs a bounded low-priority look-ahead over adjacent
-// inventory rows, so scrolling a large lazy list keeps hitting warm records
-// without ever competing with the record the user actually selected.
-struct MaterializeRequest {
-    HWND owner = nullptr;
-    int group = 0;  // 0 = classes, 1 = structs, 2 = unions
-    size_t index = 0;
-    std::wstring name;
-    size_t occurrence = 0;
-    bool prefetch = false;
-};
-
-struct MaterializeResult {
-    HWND owner = nullptr;
-    int group = 0;
-    size_t index = 0;
-    std::wstring name;
-    bool success = false;
-    bool prefetch = false;
-    ClassInfo classInfo;
-};
-
-class ClassMaterializer {
-public:
-    // How many inventory rows on either side of a selection are materialized
-    // ahead of the scrollbar. Kept small: DIA detail walks are the expensive
-    // part, and a deep window would delay the record the user is waiting on.
-    static constexpr size_t kPrefetchRadius = 4;
-
-    void Start() {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        if (m_worker.joinable()) return;
-        m_stop = false;
-        m_worker = std::thread([this]() { Worker(); });
-    }
-
-    void Stop() {
-        {
-            std::lock_guard<std::mutex> lock(m_mutex);
-            m_stop = true;
-            m_foreground.clear();
-            m_background.clear();
-            m_pendingKeys.clear();
-        }
-        m_condition.notify_all();
-        if (m_worker.joinable()) m_worker.join();
-    }
-
-    // The session is captured by value so a load that replaces the global
-    // session while this request is queued cannot redirect it.
-    void Enqueue(std::shared_ptr<PDBParser> session, MaterializeRequest request) {
-        if (!session || request.name.empty()) return;
-        {
-            std::lock_guard<std::mutex> lock(m_mutex);
-            if (m_stop) return;
-            if (!TryInsertLocked(std::move(session), std::move(request))) return;
-        }
-        m_condition.notify_one();
-    }
-
-    // Queue the selected record first, then a bounded window of adjacent
-    // inventory rows as low-priority work. Neighbors are only queued when they
-    // are still inventory-only, so already-warm rows are not walked twice.
-    void EnqueueWithPrefetch(std::shared_ptr<PDBParser> session,
-                             MaterializeRequest request,
-                             const std::vector<ClassInfo>& groupTypes) {
-        if (!session || request.name.empty()) return;
-        {
-            std::lock_guard<std::mutex> lock(m_mutex);
-            if (m_stop) return;
-            if (!TryInsertLocked(session, request)) return;
-            const size_t total = groupTypes.size();
-            const size_t begin = request.index > kPrefetchRadius
-                ? request.index - kPrefetchRadius : 0;
-            const size_t wantedFinish = request.index + kPrefetchRadius + 1;
-            const size_t finish = wantedFinish < total ? wantedFinish : total;
-            for (size_t i = begin; i < finish; ++i) {
-                if (i == request.index) continue;
-                const ClassInfo& neighbor = groupTypes[i];
-                if (!ClassGradeCache::IsInventoryOnly(neighbor)) continue;
-                MaterializeRequest neighborRequest;
-                neighborRequest.owner = request.owner;
-                neighborRequest.group = request.group;
-                neighborRequest.index = i;
-                neighborRequest.name = neighbor.name;
-                neighborRequest.occurrence = 0;
-                for (size_t j = 0; j < i; ++j) {
-                    if (groupTypes[j].name == neighborRequest.name) {
-                        ++neighborRequest.occurrence;
-                    }
-                }
-                neighborRequest.prefetch = true;
-                TryInsertLocked(session, std::move(neighborRequest));
-            }
-        }
-        m_condition.notify_one();
-    }
-
-    bool IsPending(int group, size_t index) const {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        const std::wstring key = PendingKey(group, index);
-        return m_pendingKeys.find(key) != m_pendingKeys.end();
-    }
-
-private:
-    struct Pending {
-        std::shared_ptr<PDBParser> session;
-        MaterializeRequest request;
-    };
-
-    static std::wstring PendingKey(int group, size_t index) {
-        return std::to_wstring(group) + L"\x1f" + std::to_wstring(index);
-    }
-
-    bool TryInsertLocked(std::shared_ptr<PDBParser> session,
-                         MaterializeRequest request) {
-        const std::wstring key = PendingKey(request.group, request.index);
-        if (!m_pendingKeys.insert(key).second) return false;
-        Pending pending;
-        pending.session = std::move(session);
-        pending.request = std::move(request);
-        if (pending.request.prefetch) {
-            m_background.push_back(std::move(pending));
-        } else {
-            m_foreground.push_back(std::move(pending));
-        }
-        return true;
-    }
-
-    Pending PopNext() {
-        Pending item;
-        if (!m_foreground.empty()) {
-            item = std::move(m_foreground.front());
-            m_foreground.pop_front();
-        } else {
-            item = std::move(m_background.front());
-            m_background.pop_front();
-        }
-        m_pendingKeys.erase(PendingKey(item.request.group, item.request.index));
-        return item;
-    }
-
-    bool HasWork() const {
-        return !m_foreground.empty() || !m_background.empty();
-    }
-
-    void Worker() {
-        for (;;) {
-            Pending item;
-            {
-                std::unique_lock<std::mutex> lock(m_mutex);
-                m_condition.wait(lock, [this]() { return m_stop || HasWork(); });
-                if (m_stop) return;
-                item = PopNext();
-            }
-
-            auto result = std::make_unique<MaterializeResult>();
-            result->owner = item.request.owner;
-            result->group = item.request.group;
-            result->index = item.request.index;
-            result->name = item.request.name;
-            result->prefetch = item.request.prefetch;
-            result->success = item.session->MaterializeType(
-                item.request.name, result->classInfo, item.request.occurrence,
-                true);
-
-            MaterializeResult* raw = result.release();
-            HWND owner = raw->owner;
-            if (!IsWindow(owner) ||
-                !PostMessageW(owner, WM_APP_TYPE_MATERIALIZED, 0,
-                              reinterpret_cast<LPARAM>(raw))) {
-                delete raw;
-            }
-        }
-    }
-
-    mutable std::mutex m_mutex;
-    std::condition_variable m_condition;
-    std::deque<Pending> m_foreground;
-    std::deque<Pending> m_background;
-    std::unordered_set<std::wstring> m_pendingKeys;
-    std::thread m_worker;
-    bool m_stop = true;
-};
-ClassMaterializer g_classMaterializer;
 
 void GetVirtualFunctionText(size_t index, size_t subItem, std::wstring& text) {
     if (index >= g_moduleInfo.functions.size()) return;
@@ -418,7 +214,7 @@ void GetVirtualClassText(const std::vector<ClassInfo>& classes, size_t index,
     switch (subItem) {
         case 0: text = cls.name; break;
         case 1: text = std::to_wstring(cls.size); break;
-        case 2: text = std::to_wstring(cls.members.size()); break;
+        case 2: text = std::to_wstring(cls.MemberCount()); break;
         case 3: text = std::to_wstring(cls.baseClasses.size()); break;
         case 4: {
             text = g_classGradeCache.Get(classes, index, g_expandBaseClasses);
@@ -463,60 +259,7 @@ void GetDetailText(size_t index, size_t subItem, std::wstring& text) {
 
 void ShutdownListViewManager() {
     g_gradePrefetch.Stop();
-    g_classMaterializer.Stop();
     g_classGradeCache.Clear();
-}
-
-void HandleTypeMaterializedMessage(UINT message, WPARAM wParam, LPARAM lParam) {
-    UNREFERENCED_PARAMETER(message);
-    UNREFERENCED_PARAMETER(wParam);
-    std::unique_ptr<MaterializeResult> result(
-        reinterpret_cast<MaterializeResult*>(lParam));
-    if (!result) return;
-    if (!result->success || result->name.empty()) return;
-
-    std::vector<ClassInfo>* group = nullptr;
-    switch (result->group) {
-        case 0: group = &g_moduleInfo.classes; break;
-        case 1: group = &g_moduleInfo.structs; break;
-        case 2: group = &g_moduleInfo.unions; break;
-        default: return;
-    }
-    if (result->index >= group->size()) return;
-    // A newer load may have replaced the record while this request was in
-    // flight; the identity guard drops a stale result instead of corrupting
-    // the current module.
-    ClassInfo& target = (*group)[result->index];
-    if (target.name != result->name) return;
-    if (!ClassGradeCache::IsInventoryOnly(target)) return;
-
-    const bool wasPrefetch = result->prefetch;
-    target = std::move(result->classInfo);
-    g_classGradeCache.Invalidate(target);
-
-    // Prefetched neighbors warm the inventory cache but must not force a UI
-    // rebuild unless the user is actually looking at that row.
-
-    // Only repaint the details if the user is still looking at this record.
-    HTREEITEM selected = TreeView_GetSelection(hTreeView);
-    if (selected) {
-        TVITEM item{};
-        item.hItem = selected;
-        item.mask = TVIF_PARAM;
-        if (TreeView_GetItem(hTreeView, &item)) {
-            const DWORD param = static_cast<DWORD>(item.lParam);
-            const bool matches =
-                (result->group == 0 && TreeNodeParamHelper::IsClassNode(param) &&
-                 TreeNodeParamHelper::GetIndex(param) == result->index) ||
-                (result->group == 1 && TreeNodeParamHelper::IsStructNode(param) &&
-                 TreeNodeParamHelper::GetIndex(param) == result->index) ||
-                (result->group == 2 && TreeNodeParamHelper::IsUnionNode(param) &&
-                 TreeNodeParamHelper::GetIndex(param) == result->index);
-            if (matches && g_currentTabIndex == 0 && !wasPrefetch) {
-                PopulateListView(selected);
-            }
-        }
-    }
 }
 
 void HandleListViewGetDispInfo(NMLVDISPINFOW* info) {
@@ -594,7 +337,21 @@ void PopulateListView(HTREEITEM hItem)
     TreeView_GetItem(hTreeView, &tvi);
 
     DWORD param = (DWORD)tvi.lParam;
-    if (param == 1)
+    if (param == 0)
+    {
+        g_listViewContentMode = ListViewContentMode::Details;
+        AddListViewColumn(0, LANG_STR(L"col_type"), 200);
+        AddListViewColumn(1, LANG_STR(L"col_count"), 140);
+        g_detailRows = {
+            {LANG_STR(L"tree_functions"), std::to_wstring(g_moduleInfo.functions.size())},
+            {LANG_STR(L"tree_classes"), std::to_wstring(g_moduleInfo.classes.size())},
+            {LANG_STR(L"tree_structs"), std::to_wstring(g_moduleInfo.structs.size())},
+            {LANG_STR(L"tree_unions"), std::to_wstring(g_moduleInfo.unions.size())},
+            {LANG_STR(L"tree_enums"), std::to_wstring(g_moduleInfo.enums.size())},
+            {LANG_STR(L"tree_global_variables"), std::to_wstring(g_moduleInfo.globalVariables.size())}
+        };
+    }
+    else if (param == 1)
     {
         g_listViewContentMode = ListViewContentMode::Functions;
         AddListViewColumn(0, LanguageManager::GetInstance().GetString(L"col_name", L"名称"), 200);
@@ -661,7 +418,8 @@ void PopulateListView(HTREEITEM hItem)
         if (idx < g_moduleInfo.functions.size())
         {
             g_listViewContentMode = ListViewContentMode::Details;
-            const auto& func = g_moduleInfo.functions[idx];
+            RecordView detail(g_moduleInfo.functions[idx]);
+            const auto& func = detail.get();
             auto displayInfo = FunctionInfoDisplayManager::GetDisplayInfo(func);
             
             AddListViewColumn(0, LanguageManager::GetInstance().GetString(L"col_property", L"属性"), 150);
@@ -731,39 +489,6 @@ void PopulateListView(HTREEITEM hItem)
 
         if (pClass)
         {
-            const int materializeGroup = TreeNodeParamHelper::IsClassNode(param) ? 0
-                : (TreeNodeParamHelper::IsStructNode(param) ? 1 : 2);
-            const bool inventoryOnly = ClassGradeCache::IsInventoryOnly(*pClass);
-            if (inventoryOnly) {
-                // Ask the background worker for the full record; the details
-                // list renders the inventory summary now and is rebuilt when
-                // WM_APP_TYPE_MATERIALIZED arrives.
-                auto parserSession = GetLazyParserSession();
-                if (parserSession) {
-                    g_classMaterializer.Start();
-                    MaterializeRequest request;
-                    request.owner = hListView ? GetParent(hListView) : nullptr;
-                    request.group = materializeGroup;
-                    request.index = idx;
-                    request.name = pClass->name;
-                    // DIA can expose several UDTs with the same name. The
-                    // inventory lists them in enumeration order, so the row's
-                    // position among earlier same-kind records is exactly the
-                    // occurrence MaterializeType expects.
-                    const std::vector<ClassInfo>* groupTypes =
-                        materializeGroup == 0 ? &g_moduleInfo.classes
-                        : (materializeGroup == 1 ? &g_moduleInfo.structs
-                                                 : &g_moduleInfo.unions);
-                    for (size_t i = 0; i < idx; ++i) {
-                        if ((*groupTypes)[i].name == request.name) {
-                            ++request.occurrence;
-                        }
-                    }
-                    g_classMaterializer.EnqueueWithPrefetch(std::move(parserSession),
-                                                         std::move(request),
-                                                         *groupTypes);
-                }
-            }
             g_listViewContentMode = ListViewContentMode::Details;
             AddListViewColumn(0, LanguageManager::GetInstance().GetString(L"col_property", L"属性"), 150);
             AddListViewColumn(1, LanguageManager::GetInstance().GetString(L"col_value", L"值"), 450);
@@ -771,7 +496,7 @@ void PopulateListView(HTREEITEM hItem)
                 *pClass, &g_moduleInfo, g_expandBaseClasses, false);
             g_detailRows = BuildClassDetailRows(
                 *pClass, classLayout, g_numberMode, g_expandBaseClasses,
-                ClassGradeCache::IsInventoryOnly(*pClass));
+                false);
         }
     }
     else if (TreeNodeParamHelper::IsEnumNode(param))
@@ -844,13 +569,14 @@ void ResizeListViewColumns()
 
     RECT client{};
     GetClientRect(hListView, &client);
-    int available = max(0, client.right - client.left - GetSystemMetrics(SM_CXVSCROLL));
+    int available = max(0, client.right - client.left);
     std::vector<int> widths(count);
     int total = 0;
     for (int i = 0; i < count; ++i) {
         widths[i] = ListView_GetColumnWidth(hListView, i);
         total += widths[i];
     }
-    if (total < available) widths[count - 1] += available - total;
+    int flexible = count == 2 ? 1 : 0;
+    widths[flexible] = max(DPIManager::ScaleX(128), widths[flexible] + available - total);
     for (int i = 0; i < count; ++i) ListView_SetColumnWidth(hListView, i, widths[i]);
 }

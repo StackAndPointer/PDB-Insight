@@ -14,6 +14,7 @@
 #include <unordered_set>
 #include <fstream>
 #include <cstdint>
+#include <chrono>
 
 #pragma comment(lib, "Advapi32.lib")
 #pragma comment(lib, "OleAut32.lib")
@@ -71,14 +72,8 @@ bool ReadPdb70Identity(const std::wstring& pdbPath,
     std::vector<char> blockMap;
     if (!readBlock(blockMapAddr, blockMap, blockSize)) return false;
 
-    uint32_t directoryBlock = 0;
-    if (!blockMapU32(blockMap, 0, directoryBlock)) return false;
     uint32_t directoryBytes = 0;
-    std::vector<char> directoryHeader;
-    if (!readBlock(directoryBlock, directoryHeader, sizeof(directoryBytes))) {
-        return false;
-    }
-    memcpy(&directoryBytes, directoryHeader.data(), sizeof(directoryBytes));
+    if (!readU32At(44, directoryBytes)) return false;
     if (directoryBytes < 12 || directoryBytes > 16 * 1024 * 1024) return false;
 
     const uint32_t directoryBlocks =
@@ -105,33 +100,23 @@ bool ReadPdb70Identity(const std::wstring& pdbPath,
     if (streamCount <= kPdbInfoStream) return false;
     const size_t sizeTable = 4;
     const size_t blockTable = sizeTable + static_cast<size_t>(streamCount) * 4;
-    if (sizeTable + static_cast<size_t>(streamCount) * 4 > directory.size() ||
-        blockTable + static_cast<size_t>(streamCount) * 4 > directory.size()) {
-        return false;
-    }
+    if (blockTable > directoryBytes) return false;
     uint32_t infoSize = 0;
     memcpy(&infoSize, directory.data() + sizeTable + kPdbInfoStream * 4,
            sizeof(infoSize));
-    if (infoSize < 28) return false;
-
+    if (infoSize < 28 || infoSize == UINT32_MAX || blockSize < 28) return false;
+    // Stream block numbers are concatenated, not interleaved. Stream zero
+    // can occupy zero, one, or several blocks.
+    uint32_t previousSize = 0;
+    memcpy(&previousSize, directory.data() + sizeTable, sizeof(previousSize));
+    const size_t previousBlocks = previousSize == UINT32_MAX ? 0 :
+        (static_cast<size_t>(previousSize) + blockSize - 1) / blockSize;
+    const size_t firstBlock = blockTable + previousBlocks * sizeof(uint32_t);
+    if (firstBlock + sizeof(uint32_t) > directoryBytes) return false;
+    uint32_t block;
+    memcpy(&block, directory.data() + firstBlock, sizeof(block));
     std::vector<char> info;
-    info.reserve(infoSize);
-    const uint32_t infoBlocks = (infoSize + blockSize - 1) / blockSize;
-    for (uint32_t i = 0; i < infoBlocks; ++i) {
-        const size_t offset =
-            blockTable + (static_cast<size_t>(kPdbInfoStream) +
-                          static_cast<size_t>(i) * streamCount) * 4;
-        if (offset + 4 > directory.size()) return false;
-        uint32_t block = 0;
-        memcpy(&block, directory.data() + offset, sizeof(block));
-        const size_t remaining = static_cast<size_t>(infoSize) - info.size();
-        std::vector<char> chunk;
-        if (!readBlock(block, chunk, (std::min)(static_cast<size_t>(blockSize),
-                                                remaining))) {
-            return false;
-        }
-        info.insert(info.end(), chunk.begin(), chunk.end());
-    }
+    if (!readBlock(block, info, 28)) return false;
 
     uint32_t version = 0;
     memcpy(&version, info.data(), sizeof(version));
@@ -161,8 +146,8 @@ PDBParser::PDBParser()
 }
 
 PDBParser::~PDBParser() {
+    Cleanup();
     if (m_comInitialized) {
-        Cleanup();
         CoUninitialize();
         m_comInitialized = false;
     }
@@ -172,9 +157,6 @@ bool PDBParser::Initialize() {
     HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     if (hr == RPC_E_CHANGED_MODE) {
         hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    }
-    if (hr == S_FALSE) {
-        return true;
     }
     if (FAILED(hr)) {
         m_lastError = L"Failed to initialize COM";
@@ -318,8 +300,7 @@ bool PDBParser::LoadPDB(const std::wstring& pdbPath) {
     return true;
 }
 
-ModuleInfo PDBParser::ParseModule() {
-    ModuleInfo moduleInfo;
+ModuleInfo PDBParser::ParseModule(PdbJournal* journal, ModuleInfo moduleInfo) {
 
     if (!m_pGlobal) {
         return moduleInfo;
@@ -330,6 +311,96 @@ ModuleInfo PDBParser::ParseModule() {
     if (bstrName) {
         moduleInfo.name = bstrName;
         SysFreeString(bstrName);
+    }
+
+    if (journal) {
+        std::unordered_set<DWORD> rvas;
+        for (const auto& fn : moduleInfo.functions) if (fn.rva) rvas.insert(fn.rva);
+        auto walk = [&](PdbJournal::Stage stage, enum SymTagEnum tag, int start, int weight,
+                        const wchar_t* label) {
+            if (journal->Done(stage)) return true;
+            using Clock = std::chrono::steady_clock;
+            auto begin = Clock::now();
+            Clock::duration writes{};
+            if (!ReportProgress(start, label)) return false;
+            IDiaEnumSymbols* symbols = nullptr;
+            if (FAILED(m_pGlobal->findChildren(tag, nullptr, nsNone, &symbols))) return false;
+            if (!symbols) return true;
+            LONG total = 0;
+            symbols->get_Count(&total);
+            ULONG ordinal = journal->ResumeAt(stage);
+            HRESULT hr = ordinal ? symbols->Skip(ordinal) : S_OK;
+            bool ok = hr == S_OK;
+            while (ok && !IsCancelled()) {
+                IDiaSymbol* symbol = nullptr;
+                ULONG fetched = 0;
+                hr = symbols->Next(1, &symbol, &fetched);
+                if (FAILED(hr) || !fetched) break;
+                ++ordinal;
+                if (stage == PdbJournal::Types) {
+                    DWORD kind = 0;
+                    symbol->get_udtKind(&kind);
+                    if ((kind == UdtClass || kind == UdtStruct || kind == UdtUnion) &&
+                        !IsAnonymousTypeName(GetSymbolName(symbol))) {
+                        ClassInfo row;
+                        row.isStruct = kind == UdtStruct;
+                        row.isUnion = kind == UdtUnion;
+                        ParseClassDetails(symbol, row);
+                        auto parsed = Clock::now();
+                        ok = !IsCancelled() && journal->Append(ordinal, row);
+                        writes += Clock::now() - parsed;
+                        if (ok) (row.isUnion ? moduleInfo.unions :
+                                 row.isStruct ? moduleInfo.structs : moduleInfo.classes)
+                            .push_back(std::move(row));
+                    }
+                } else {
+                    FunctionInfo row;
+                    BOOL isFunction = FALSE;
+                    if (stage == PdbJournal::Functions) {
+                        ParseFunctionDetails(symbol, row);
+                    } else if (SUCCEEDED(symbol->get_function(&isFunction)) && isFunction) {
+                        symbol->get_relativeVirtualAddress(&row.rva);
+                        if (!row.rva || !rvas.count(row.rva)) {
+                            row.name = GetSymbolName(symbol);
+                            row.undecoratedName = GetUndecoratedName(symbol);
+                            symbol->get_virtualAddress(&row.virtualAddress);
+                            symbol->get_length(&row.size);
+                        }
+                    }
+                    if (!row.name.empty() || !row.undecoratedName.empty()) {
+                        if (row.rva) rvas.insert(row.rva);
+                        row.displaySignature = GenerateFunctionSignature(row);
+                        ok = !IsCancelled() && journal->Append(stage, ordinal, row);
+                        if (ok) moduleInfo.functions.push_back(std::move(row));
+                    }
+                }
+                symbol->Release();
+                if (ordinal % 256 == 0 && total > 0)
+                    ReportProgress(start + (std::min)(weight, int(ordinal * 1LL * weight / total)), label);
+            }
+            symbols->Release();
+            if (m_stageTimingCallback) {
+                using namespace std::chrono;
+                if (stage == PdbJournal::Types)
+                    ReportStageTiming(L"udt-write", duration_cast<milliseconds>(writes).count());
+                ReportStageTiming(stage == PdbJournal::Types ? L"udt-dia" :
+                    stage == PdbJournal::Functions ? L"functions" : L"publics",
+                    duration_cast<milliseconds>(Clock::now() - begin - writes).count());
+            }
+            return ok && SUCCEEDED(hr) && !IsCancelled();
+        };
+        if (!walk(PdbJournal::Functions, SymTagFunction, 0, 35, L"Parsing functions...") ||
+            !walk(PdbJournal::Publics, SymTagPublicSymbol, 35, 10, L"Indexing public symbols...") ||
+            !walk(PdbJournal::Types, SymTagUDT, 45, 45, L"Parsing classes...")) {
+            m_lastError = L"Cannot enumerate symbols or write the parser cache.";
+            return {};
+        }
+        if (!ReportProgress(90, L"Parsing global variables...")) return {};
+        ParseGlobalVariables(m_pGlobal, moduleInfo);
+        if (!ReportProgress(95, L"Parsing enums...")) return {};
+        ParseEnums(m_pGlobal, moduleInfo);
+        ReportProgress(99, L"Saving cache...");
+        return moduleInfo;
     }
 
     constexpr ULONGLONG kParallelParseThresholdBytes = 8ULL * 1024 * 1024;
@@ -454,11 +525,6 @@ ModuleInfo PDBParser::ParseModule() {
         });
     }
 
-    constexpr UINT_PTR kProgressTimerId = 0x50444249;
-    const HWND progressOwner = GetForegroundWindow();
-    const bool useTimer = progressOwner && IsWindow(progressOwner);
-    if (useTimer) SetTimer(progressOwner, kProgressTimerId, 150, nullptr);
-
     const int totalStages = static_cast<int>(workers.size());
     while (completed.load(std::memory_order_relaxed) < totalStages) {
         const int now = completed.load(std::memory_order_relaxed);
@@ -475,8 +541,6 @@ ModuleInfo PDBParser::ParseModule() {
     for (auto& worker : workers) {
         if (worker.joinable()) worker.join();
     }
-
-    if (useTimer) KillTimer(progressOwner, kProgressTimerId);
 
     if (IsCancelled()) return ModuleInfo();
 
@@ -734,13 +798,10 @@ ModuleInfo PDBParser::ParseModuleInventory(bool classifyByUdtKind) {
 
     if (!ReportProgress(5, L"Enumerating types...")) return ModuleInfo();
     ParseUdtInventory(m_pGlobal, moduleInfo, classifyByUdtKind);
-    if (!ReportProgress(35, L"Parsing functions...")) return ModuleInfo();
-    ParseFunctions(m_pGlobal, moduleInfo);
-    if (!ReportProgress(70, L"Parsing global variables...")) return ModuleInfo();
-    ParseGlobalVariables(m_pGlobal, moduleInfo);
-    if (!ReportProgress(85, L"Parsing enums...")) return ModuleInfo();
-    ParseEnums(m_pGlobal, moduleInfo);
-    RenderFunctionSignatures(moduleInfo);
+    if (classifyByUdtKind) {
+        if (!ReportProgress(85, L"Parsing enums...")) return ModuleInfo();
+        ParseEnums(m_pGlobal, moduleInfo);
+    }
     if (!ReportProgress(100, L"Complete")) return ModuleInfo();
     return moduleInfo;
 }
@@ -1136,7 +1197,11 @@ void PDBParser::ParseEnums(IDiaSymbol* pGlobal, ModuleInfo& moduleInfo) {
                 VARIANT varValue;
                 VariantInit(&varValue);
                 if (SUCCEEDED(pChild->get_value(&varValue))) {
-                    if (varValue.vt == VT_I4) {
+                    if (varValue.vt == VT_I1) {
+                        valueInfo.value = varValue.cVal;
+                    } else if (varValue.vt == VT_UI1) {
+                        valueInfo.value = varValue.bVal;
+                    } else if (varValue.vt == VT_I4) {
                         valueInfo.value = varValue.lVal;
                     } else if (varValue.vt == VT_I8) {
                         valueInfo.value = varValue.llVal;
@@ -1165,7 +1230,7 @@ void PDBParser::ParseEnums(IDiaSymbol* pGlobal, ModuleInfo& moduleInfo) {
     pEnumSymbols->Release();
 }
 
-void PDBParser::ParseClassDetails(IDiaSymbol* pClass, ClassInfo& classInfo) {
+void PDBParser::ParseClassDetails(IDiaSymbol* pClass, ClassInfo& classInfo, int depth) {
     classInfo.name = GetSymbolName(pClass);
 
     ULONGLONG length = 0;
@@ -1202,13 +1267,13 @@ void PDBParser::ParseClassDetails(IDiaSymbol* pClass, ClassInfo& classInfo) {
         }
         pEnumBase->Release();
     }
-    ParseMemberVariables(pClass, classInfo.members);
+    ParseMemberVariables(pClass, classInfo.members, 0, classInfo.isUnion);
     // Nested UDTs (for example `struct Outer { struct Inner {}; };`) are not
     // reachable from the global UDT enumeration, yet members refer to them via
     // the qualified spelling `Outer::Inner`. Parse them so generated headers can
     // define the nested aggregate before the member that uses it.
     if (m_reconstructNestedTypes) {
-        ParseNestedTypes(pClass, classInfo);
+        ParseNestedTypes(pClass, classInfo, depth);
     }
     IDiaEnumSymbols* pEnumFunc = nullptr;
     if (SUCCEEDED(pClass->findChildren(SymTagFunction, nullptr, nsNone, &pEnumFunc)) && pEnumFunc) {
@@ -1296,8 +1361,7 @@ void PDBParser::ParseNestedTypes(IDiaSymbol* pClass, ClassInfo& classInfo, int d
                 ClassInfo nestedInfo{};
                 nestedInfo.isStruct = udtKind == UdtStruct;
                 nestedInfo.isUnion = udtKind == UdtUnion;
-                ParseClassDetails(nested, nestedInfo);
-                ParseNestedTypes(nested, nestedInfo, depth + 1);
+                ParseClassDetails(nested, nestedInfo, depth + 1);
                 // Keep only the terminal name; the renderer emits it inside the
                 // enclosing record, where C++ resolves it unqualified.
                 const size_t scopePos = nestedInfo.name.rfind(L"::");
@@ -1344,7 +1408,6 @@ void PDBParser::ParseMemberVariables(IDiaSymbol* owner, std::vector<MemberVariab
             type->get_symTag(&typeTag);
             if (typeTag == SymTagUDT && IsAnonymousTypeName(GetSymbolName(type))) {
                 member.isAnonymous = true;
-                member.name.clear();
             }
             if (member.isAnonymous && typeTag == SymTagUDT) {
                 DWORD udtKind = 0;
@@ -1372,7 +1435,7 @@ void PDBParser::ParseMemberVariables(IDiaSymbol* owner, std::vector<MemberVariab
                              locationType == LocIsConstant));
 
         const bool hasInstanceOffset = !member.isStatic && hasLocation &&
-            locationType == LocIsThisRel &&
+            (locationType == LocIsThisRel || locationType == LocIsBitField) &&
             SUCCEEDED(data->get_offset(&memberOffset)) && memberOffset >= 0;
         if (!hasInstanceOffset) memberOffset = -1;
         member.offset = memberOffset;
@@ -1390,7 +1453,6 @@ void PDBParser::ParseMemberVariables(IDiaSymbol* owner, std::vector<MemberVariab
     enumData->Release();
 
     DetectFlattenedAnonymousUnionMembers(members, ownerIsUnion);
-    ReconstructMemberOffsetsIfNeeded(members, ownerIsUnion);
 }
 
 bool PDBParser::IsAnonymousTypeName(const std::wstring& name) const {
@@ -1409,13 +1471,14 @@ void PDBParser::DetectFlattenedAnonymousUnionMembers(
     unsigned int nextGroup = 1;
     size_t groupBegin = 0;
     while (groupBegin < members.size()) {
-        if (members[groupBegin].isStatic || members[groupBegin].offset < 0) {
+        if (members[groupBegin].isStatic || members[groupBegin].isBitfield || members[groupBegin].offset < 0) {
             ++groupBegin;
             continue;
         }
         size_t groupEnd = groupBegin + 1;
         while (groupEnd < members.size() &&
                !members[groupEnd].isStatic &&
+               !members[groupEnd].isBitfield &&
                members[groupEnd].offset == members[groupBegin].offset) {
             ++groupEnd;
         }
@@ -1430,62 +1493,12 @@ void PDBParser::DetectFlattenedAnonymousUnionMembers(
         groupBegin = groupEnd;
     }
 }
-void PDBParser::ReconstructMemberOffsetsIfNeeded(std::vector<MemberVariableInfo>& members,
-                                                 bool ownerIsUnion) {
-    // Some PDBs report 0 for every non-static member of a class. Repeated
-    // offsets are also the norm for flattened anonymous unions, so only the
-    // unambiguous all-zero signature may be rebound. A leading 0x0 prefix
-    // followed by real offsets is normal layout data (for example a first
-    // member at 0, a second at 4, then a flattened union at 8), not a broken
-    // class-wide offset table.
-    if (ownerIsUnion) {
-        return;
-    }
-
-    size_t instanceCount = 0;
-    for (const auto& member : members) {
-        if (member.isStatic || member.offset < 0) continue;
-        ++instanceCount;
-        if (member.offset != 0) {
-            return;
-        }
-    }
-    if (instanceCount < 2) {
-        return;
-    }
-
-    LONG runningOffset = 0;
-    for (auto& member : members) {
-        if (member.isStatic || member.offset < 0) continue;
-
-        if (!member.typeSizeKnown || member.typeSize == 0) {
-            // Unknown-size members cannot be advanced safely. Preserve the
-            // reported value and resume reconstruction after them when a later
-            // known-size member gives us a new anchor.
-            continue;
-        }
-
-        ULONGLONG alignment = member.typeAlignmentKnown ? member.typeAlignment : 0;
-        if (alignment == 0) alignment = InferTypeAlignment(nullptr, member.typeSize);
-        if (alignment == 0) alignment = 1;
-        const ULONGLONG mask = alignment - 1;
-        ULONGLONG aligned = (static_cast<ULONGLONG>(runningOffset) + mask) & ~mask;
-        if (aligned > static_cast<ULONGLONG>(LONG_MAX)) continue;
-
-        if (member.offset != static_cast<LONG>(aligned)) {
-            member.offset = static_cast<LONG>(aligned);
-            member.offsetReconstructed = true;
-        }
-        runningOffset = static_cast<LONG>(aligned + member.typeSize);
-    }
-}
-
 ULONGLONG PDBParser::InferTypeAlignment(IDiaSymbol* pType, ULONGLONG typeSize) const {
     if (!pType) return typeSize == 0 ? 0 : (std::min)(typeSize, 8ULL);
 
     DWORD tag = SymTagNull;
     pType->get_symTag(&tag);
-    if (tag == SymTagPointerType) return 4;
+    if (tag == SymTagPointerType) return typeSize == 8 ? 8 : 4;
     if (tag == SymTagArrayType || tag == SymTagFunctionType) return 4;
     if (tag == SymTagEnum) {
         ULONGLONG enumSize = 0;

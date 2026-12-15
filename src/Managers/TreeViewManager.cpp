@@ -4,7 +4,7 @@
 #include "HeaderViewManager.h"
 #include "LanguageManager.h"
 #include "LoadingManager.h"
-#include "PdbLoadService.h"
+#include "ListViewManager.h"
 #include "TreeNodeHelper.h"
 
 namespace {
@@ -138,10 +138,9 @@ void PopulateTreeView() {
 
     for (const auto& category : categories) {
         const std::wstring label = LanguageManager::GetInstance().GetString(category.key,
-            category.fallback);
+            category.fallback) + L" (" + std::to_wstring(category.count) + L")";
         if (category.count >= kLazyTreeThreshold) {
-            AddLazyCategory(root, label + L" (" + std::to_wstring(category.count) + L")",
-                category.category, category.count);
+            AddLazyCategory(root, label, category.category, category.count);
         } else {
             HTREEITEM item = AddTreeItem(root, label, static_cast<LPARAM>(category.category));
             AddCategoryItems(item, category.category);
@@ -149,6 +148,7 @@ void PopulateTreeView() {
     }
 
     TreeView_Expand(hTreeView, root, TVE_EXPAND);
+    TreeView_SelectItem(hTreeView, root);
     SendMessageW(hTreeView, WM_SETREDRAW, TRUE, 0);
     InvalidateRect(hTreeView, nullptr, TRUE);
 }
@@ -282,6 +282,8 @@ void ClosePDBFile(HWND hWnd) {
     if (!g_pdbLoaded) return;
 
     g_pdbLoaded = false;
+    SetWindowTextW(hWnd, szTitle);
+    ShutdownListViewManager();
     g_moduleInfo = ModuleInfo();
     TreeView_DeleteAllItems(hTreeView);
     ListView_DeleteAllItems(hListView);
@@ -290,7 +292,6 @@ void ClosePDBFile(HWND hWnd) {
     }
     SetWindowTextW(hRichEdit, L"");
     ClearSearchBox();
-    ClearLazyParserSession();
     UpdateStatusBar(LANG_STR(L"status_ready"));
 }
 

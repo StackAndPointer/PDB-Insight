@@ -67,7 +67,9 @@ std::wstring ExportEnhancer::GenerateIDACompatibleHeader(const ModuleInfo& modul
     }
     
     ss << L"\r\n" << T(L"comment_functions", L"// Functions") << L"\r\n";
-    for (const auto& func : moduleInfo.functions) {
+    for (const auto& row : moduleInfo.functions) {
+        RecordView detail(row);
+        const auto& func = detail.get();
         std::wstring funcName = options.flattenNamespaces ? FlattenName(func.name) : func.name;
         
         std::wostringstream signatureStream;
