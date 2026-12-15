@@ -22,6 +22,14 @@ constexpr int kGap = 6;
 constexpr int kTopHeight = 36;
 constexpr int kSplitterWidth = 6;
 
+LRESULT CALLBACK TabNotifyProc(HWND tab, UINT message, WPARAM wParam, LPARAM lParam,
+                               UINT_PTR, DWORD_PTR) {
+    // The virtual list is parented to the tab, not the main window.
+    if (message == WM_NOTIFY && reinterpret_cast<NMHDR*>(lParam)->hwndFrom == hListView)
+        return SendMessageW(GetParent(tab), message, wParam, lParam);
+    return DefSubclassProc(tab, message, wParam, lParam);
+}
+
 int SplitterWidth() {
     return max(DPIManager::ScaleX(kSplitterWidth), DPIManager::ScaleX(4));
 }
@@ -420,6 +428,7 @@ void CreateControls(HWND hWnd) {
     TabCtrl_InsertItem(hTabCtrl, 0, &item);
     item.pszText = g_szTabText2;
     TabCtrl_InsertItem(hTabCtrl, 1, &item);
+    SetWindowSubclass(hTabCtrl, TabNotifyProc, 1, 0);
 
     hListView = CreateWindowExW(0, WC_LISTVIEWW, L"",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_SINGLESEL |
@@ -460,6 +469,8 @@ void CreateControls(HWND hWnd) {
 
     ListView_SetExtendedListViewStyle(hListView, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES | LVS_EX_DOUBLEBUFFER);
     TreeView_SetIndent(hTreeView, DPIManager::ScaleX(18));
+    TreeView_SetItemHeight(hTreeView, max(DPIManager::ScaleY(22), UiTextHeight() + DPIManager::ScaleY(4)));
+    TreeView_SetExtendedStyle(hTreeView, TVS_EX_DOUBLEBUFFER, TVS_EX_DOUBLEBUFFER);
     SetWindowTheme(hTreeView, L"Explorer", nullptr);
     SetWindowTheme(hListView, L"Explorer", nullptr);
     SetWindowTheme(hTabCtrl, L"Explorer", nullptr);
@@ -587,8 +598,6 @@ void LayoutMainWindow(HWND hWnd) {
     TabCtrl_AdjustRect(hTabCtrl, FALSE, &tabRect);
     SetWindowPos(hListView, nullptr, tabRect.left, tabRect.top,
         max(0, tabRect.right - tabRect.left), max(0, tabRect.bottom - tabRect.top), SWP_NOZORDER);
-    SetWindowPos(hRichEdit, nullptr, tabRect.left, tabRect.top,
-        max(0, tabRect.right - tabRect.left), max(0, tabRect.bottom - tabRect.top), SWP_NOZORDER);
     RECT tabClient{};
     GetClientRect(hTabCtrl, &tabClient);
     POINT tabOrigin{tabClient.left, tabClient.top};
@@ -600,18 +609,22 @@ void LayoutMainWindow(HWND hWnd) {
     const int buttonHeight = max(DPIManager::ScaleY(24), UiTextHeight() + DPIManager::ScaleY(4));
     const int buttonGap = DPIManager::ScaleX(6);
     const int rightInset = DPIManager::ScaleX(4);
-    // Keep the action buttons inside the tab pane and clear of the tab labels.
-    // The right edge is the tab client boundary in window coordinates.
+    RECT label{};
+    TabCtrl_GetItemRect(hTabCtrl, 1, &label);
+    const int toolbarWidth = copyButtonWidth + recoverButtonWidth + previewButtonWidth + 2 * buttonGap;
+    const bool separate = label.right + toolbarWidth + 3 * rightInset > tabClient.right ||
+                          buttonHeight > tabRect.top;
+    const int buttonY = tabOrigin.y + (separate ? tabRect.top : (tabRect.top - buttonHeight) / 2);
+    const int headerTop = tabRect.top + (separate ? buttonHeight + rightInset : 0);
+    SetWindowPos(hRichEdit, nullptr, tabRect.left, headerTop, max(0, tabRect.right - tabRect.left),
+        max(0, tabRect.bottom - headerTop), SWP_NOZORDER);
     int buttonRight = tabOrigin.x + tabClient.right - rightInset;
     int copyX = max(tabOrigin.x + rightInset, buttonRight - copyButtonWidth);
     int recoverX = max(tabOrigin.x + rightInset, copyX - buttonGap - recoverButtonWidth);
     int previewX = max(tabOrigin.x + rightInset, recoverX - buttonGap - previewButtonWidth);
-    SetWindowPos(hButtonExportPreview, nullptr, previewX,
-        tabOrigin.y + DPIManager::ScaleY(3), previewButtonWidth, buttonHeight, SWP_NOZORDER);
-    SetWindowPos(hButtonCopyHeader, nullptr, copyX,
-        tabOrigin.y + DPIManager::ScaleY(3), copyButtonWidth, buttonHeight, SWP_NOZORDER);
-    SetWindowPos(hButtonRecoverType, nullptr, recoverX,
-        tabOrigin.y + DPIManager::ScaleY(3), recoverButtonWidth, buttonHeight, SWP_NOZORDER);
+    SetWindowPos(hButtonExportPreview, HWND_TOP, previewX, buttonY, previewButtonWidth, buttonHeight, SWP_NOACTIVATE);
+    SetWindowPos(hButtonCopyHeader, HWND_TOP, copyX, buttonY, copyButtonWidth, buttonHeight, SWP_NOACTIVATE);
+    SetWindowPos(hButtonRecoverType, HWND_TOP, recoverX, buttonY, recoverButtonWidth, buttonHeight, SWP_NOACTIVATE);
 
     ResizeListViewColumns();
     UpdateTabViews(false);

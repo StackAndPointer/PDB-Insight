@@ -128,8 +128,13 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam) 
         case ID_MENU_EXPORT_TEMPLATE: ExportTemplate(hWnd); return 0;
         case ID_MENU_EXPORT_FUNCTIONS_CSV: ExportFunctionsToCSV(hWnd); return 0;
         case ID_MENU_EXPORT_CLASSES_CSV: ExportClassesToCSV(hWnd); return 0;
-        case ID_MENU_EXPORT_HEADER: ExportHeader(hWnd); return 0;
-        case ID_MENU_EXPORT_ALL_HEADERS: ExportAllHeaders(hWnd); return 0;
+        case ID_MENU_EXPORT_HEADER: ExportHeader(hWnd, HeaderMode::Direct); return 0;
+        case ID_MENU_EXPORT_ALL_HEADERS: ExportAllHeaders(hWnd, HeaderMode::Direct); return 0;
+        case ID_MENU_EXPORT_FULL_HEADER: ExportFullHeader(hWnd, HeaderMode::Direct); return 0;
+        case ID_MENU_LAYOUT_FULL_HEADER: ExportFullHeader(hWnd, HeaderMode::Compilable); return 0;
+        case ID_MENU_C_HEADER: ExportHeader(hWnd, HeaderMode::C); return 0;
+        case ID_MENU_C_ALL_HEADERS: ExportAllHeaders(hWnd, HeaderMode::C); return 0;
+        case ID_MENU_C_FULL_HEADER: ExportFullHeader(hWnd, HeaderMode::C); return 0;
         case ID_MENU_EXPORT_ENUMS_H: ExportEnumsHeader(hWnd); return 0;
         case ID_EDIT_SEARCH:
             // EN_UPDATE/EN_CHANGE are notifications from the edit control.
@@ -256,6 +261,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam) 
         }
         if (header->idFrom == ID_TABCTRL && header->code == TCN_SELCHANGE) {
             g_currentTabIndex = TabCtrl_GetCurSel(hTabCtrl);
+            LayoutMainWindow(hWnd);
             UpdateTabViews();
             return 0;
         }

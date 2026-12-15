@@ -52,6 +52,11 @@
 #define ID_MENU_EXPORT_RUST             2017
 #define ID_MENU_EXPORT_CSHARP           2018
 #define ID_MENU_EXPORT_TEMPLATE         2019
+#define ID_MENU_EXPORT_FULL_HEADER      2020
+#define ID_MENU_LAYOUT_FULL_HEADER      2023
+#define ID_MENU_C_HEADER                2024
+#define ID_MENU_C_ALL_HEADERS           2025
+#define ID_MENU_C_FULL_HEADER           2026
 
 #define ID_BUTTON_CLEAR_SEARCH          1108
 #define ID_BUTTON_CANCEL_TASK           1109

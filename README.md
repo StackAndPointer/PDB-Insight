@@ -38,12 +38,13 @@ A powerful, lightweight PDB (Program Database) viewer tool based on Win32 API an
 - **XML Format** - Structured export of all symbol information
 - **JSON Layout** - Machine-readable reconstruction grades, issues, members, and offsets
 - **IDL / Rust / C#** - Cross-language layout stubs for interop work
-- **C++ Headers** - Export single class or batch export all headers
+- **Direct C++ headers** - Export one type, separate files or a combined declaration header
+- **Compilable C++ layouts** - Export a single C++17 `.h` with size and offset checks for the whole database
 - **Enhanced Options** - Flatten namespaces, remove void params, include address comments
 
 ### Parsing and Comparison
 
-- **Binary Parse Cache** - Reuse a parsed snapshot when the PDB identity is unchanged
+- **Incremental disk cache** - Resume interrupted analysis and read type and function details on demand
 - **ABI Diff** - Compare two PDBs and report type, member, offset, size, base, and vtable changes
 - **Reconstruction Grades** - `exact`, `partial`, `layout-only`, and `unresolved`
 
@@ -60,6 +61,31 @@ checked-in expectations. Type-recovery corrections can be supplied as
 File/Tools menus and the settings window expose the same overrides for
 interactive use. `--declaration old=text` injects a full replacement
 declaration for a type DIA could not reconstruct on its own.
+
+The layout tests compile the generated header alongside the fixture definitions,
+compare sizes and offsets, and check bitfield bytes at runtime. A real PDB was
+also tested locally.
+
+### C++ Header Modes
+
+In **File**, choose direct export for source-like declarations, or compilable
+export for one self-contained storage layout header. With PowerShell and MSVC:
+
+```powershell
+& '.\PDB Insight.exe' -q -e header --header-mode direct -c MyType -o MyType.h module.pdb
+& '.\PDB Insight.exe' -q -e fullheader --header-mode compilable -o Layouts.h module.pdb
+cl /nologo /std:c++17 /utf-8 /Zs /TP Layouts.h
+```
+
+Compilable mode requires an unfiltered `fullheader`. The `pdb_layout` namespace
+contains storage types, not callable implementations. Unknown-size records
+remain forward declarations. Compiling checks `sizeof` and addressable field
+offsets; it does not prove calling conventions or virtual dispatch.
+
+By default, analysis appends to `module.pdb.pdbcache.part` and publishes
+`module.pdb.pdbcache` when complete. Reopen the same input to resume.
+`--cache-status` reports reuse and resumed records. `--no-cache` holds the
+parsed module in memory and can be much more expensive on large inputs.
 
 ### Search Function
 
@@ -96,7 +122,8 @@ Options:
       --template PATH
                     Template file for scripted export
   -d, --download    Auto-download PDB for DLL/EXE
-  -e, --export      Export format (csv, classes-csv, xml, json, enums, idl, rust, csharp, header, allheaders, template)
+  -e, --export      Export format (csv, classes-csv, xml, json, schema, enums, idl, rust, csharp, header, allheaders, fullheader, cheader, cheaders, fullcheader, template)
+      --header-mode direct|compilable
   -o, --output      Output file/directory path
   -c, --class       Export specific class/struct
   -a, --all         Export all classes/structs

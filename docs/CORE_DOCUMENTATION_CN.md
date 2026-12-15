@@ -143,17 +143,26 @@ PDB下载功能：
 `PdbLoadService` 统一处理 GUI、命令行和导出流程的加载请求：
 
 - 普通 PDB 通过 `PDBParser` 建立 DIA 会话并解析模块。
-- 大型文件可先返回类型清单，再由 `ListViewManager` 按需物化完整 `ClassInfo`。
-- `.pdbcache` 和 `.cache` 通过 `PDBCache::Load` 直接反序列化，不依赖原始 PDB 或 DIA。
+- 默认将函数和类型分批写入 `.pdbcache.part`，完成后再发布为 `.pdbcache`。
+- 完整的 `.pdbcache` 和 `.cache` 可独立打开，无需原始 PDB。旧版快照只用于显式打开。
 - `PdbLoadResult` 携带加载来源、耗时、缓存标识、取消状态和错误信息。
 
-`PDBCache` 使用 magic、版本号、缓存键和完整 `ModuleInfo` 序列化格式；显式打开缓存时允许省略期望键，但会返回文件中保存的键用于诊断。
+`PdbJournal` 用版本、PDB 标识、路径和嵌套类型选项匹配缓存。重新打开时从校验通过的记录继续，重新收集全局变量和枚举。目录不可写或已有写入者时使用临时磁盘文件，关闭后不保留。`--cache-status` 显示命中和恢复记录数，`--no-cache` 改为全内存解析。
 
 ### 惰性物化
 
-大型 PDB 的清单记录只包含名称和基础尺寸信息。列表选中类型后，`GetLazyParserSession` 提供的解析会话由后台物化队列读取完整成员、基类、嵌套类型和虚函数信息，完成后通过窗口消息刷新详情视图。
+后台加载成功后才替换当前模块。启用缓存时，内存中保留搜索摘要、基类和虚函数等信息。界面和导出器通过 `RecordView` 按偏移读取成员、嵌套类型和函数参数，无需跨线程共享 DIA 会话。命令行 `--lazy-types -l` 只列清单。
 
 ## 导出与验证架构
+
+文件菜单提供 C++ 直接导出和可编译导出两种模式。直接导出支持当前类型、分文件和合并声明，可能需要外部依赖。可编译模式只导出整库单个 `.h`：
+
+```powershell
+& '.\PDB Insight.exe' -q -e fullheader --header-mode compilable -o Layouts.h module.pdb
+cl /nologo /std:c++17 /utf-8 /Zs /TP Layouts.h
+```
+
+`LayoutHeader` 在 `pdb_layout` 命名空间中按值依赖排序，优先使用自然对齐，按实际重叠范围还原匿名结构体和联合体。已知位置的基类表示为成员。未知大小的记录仅前置声明，无法解析但已知大小的字段保留字节存储。编译头文件会验证 `sizeof` 和可寻址字段的 `offsetof`。位域通过测试中的字节对照验证，不承诺还原可调用接口或完整继承 ABI。
 
 `PDBExporter`、`PDBHeaderGenerator` 和 `TemplateExporter` 共用 `ModuleInfo`、`ClassInfo`、`TypeLayoutModel` 等恢复结果。C++ 完整头文件支持保留继承关系或展开基类成员，并先输出可用的基类依赖；C 完整头文件使用对应的前置声明和展开策略。导出测试会对整个生成模块执行 C++17/C11 语法检查，C# 输出执行构建检查。
 

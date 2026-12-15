@@ -115,7 +115,10 @@ void AppendSearchBatch(HTREEITEM categoryItem, TreeCategory category) {
     if (!indices || !cursor) return;
 
     SendMessageW(hTreeView, WM_SETREDRAW, FALSE, 0);
-    TreeView_DeleteItem(hTreeView, TreeView_GetChild(hTreeView, categoryItem));
+    HTREEITEM last = TreeView_GetChild(hTreeView, categoryItem);
+    while (last && TreeView_GetNextSibling(hTreeView, last))
+        last = TreeView_GetNextSibling(hTreeView, last);
+    if (last) TreeView_DeleteItem(hTreeView, last);
 
     const size_t total = indices->size();
     const size_t begin = *cursor;
@@ -215,8 +218,9 @@ void SearchItems(const std::wstring& text, bool addToHistory) {
         HTREEITEM categoryItem = AddTreeItem(root, label,
             kSearchResultNodeParamBase + (static_cast<LPARAM>(SearchNodeKind::Category) << 8) + static_cast<LPARAM>(definition.category));
         if (categoryItem) {
-            AddSearchNode(categoryItem, L"", SearchNodeKind::LoadMore,
-                definition.category);
+            AppendSearchBatch(categoryItem, definition.category);
+            if (g_searchResults.totalMatches <= 64)
+                TreeView_Expand(hTreeView, categoryItem, TVE_EXPAND);
         }
     }
 
@@ -225,6 +229,7 @@ void SearchItems(const std::wstring& text, bool addToHistory) {
     }
 
     TreeView_Expand(hTreeView, root, TVE_EXPAND);
+    TreeView_SelectItem(hTreeView, root);
     SendMessageW(hTreeView, WM_SETREDRAW, TRUE, 0);
     InvalidateRect(hTreeView, nullptr, TRUE);
     UpdateStatusBar(LANG_STR(L"search_results") + L": " +

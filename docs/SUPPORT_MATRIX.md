@@ -95,38 +95,35 @@ The parser does not promise:
 
 ## Cache and Identity
 
-Parsed modules are cached as a binary snapshot. The cache identity is based on
-the PDB signature derived from its GUID and Age, so a regenerated PDB with a
-different identity will not reuse stale type data. The default cache path is
-the PDB path with a `.pdbcache` suffix.
-
-Cache records include the flattened anonymous-union member flag and its
-declaration-order union group id. The cache schema version is bumped whenever a
-field that affects reconstruction semantics is added, so old `.pdbcache` files
-are ignored instead of silently loading an outdated layout.
+Normal loads append checksummed function and type records in batches to
+`<input>.pdbcache.part`. An interrupted run reuses the verified prefix for the
+same GUID, age, input path and nested-type setting. Globals and enums are
+collected again. Only a completed journal replaces `<input>.pdbcache`.
+If another process owns the writer lock or the directory isn't writable, a
+private temporary disk cache keeps the current load usable but cannot resume
+on the next run. `--no-cache` opts into in-memory parsing.
 
 ## Lazy Type Inventory
 
-The GUI publishes a symbol inventory before full layout reconstruction
-finishes. The inventory contains type names, sizes, and kinds plus function,
-enum, and global summaries. Selecting an inventory record materializes that
-record on demand through the live parser session, and the background loader
-still replaces the inventory with the complete module when it finishes.
+The GUI keeps the previous module until the background load succeeds. With
+caching on, the new module holds searchable summaries, globals and enums.
+Member trees and function parameters are read by record offset when needed.
+No live DIA session is required after loading.
 
-The CLI exposes the same inventory path through `--lazy-types` for diagnostics
+The CLI exposes a names-only inventory through `--lazy-types -l` for diagnostics
 and batch probing. When `--type` is supplied, the CLI materializes only the
 selected UDTs (plus nested/base dependencies by default) from that inventory
 session instead of walking every record in the module.
 
 ## Export Formats
 
-Every export reads the same structured `TypeLayoutModel`, so the formats differ
-only in how faithfully they can express a given layout. The table below states
-what each surface guarantees.
+Direct renderers use `TypeLayoutModel`. The compilable writer uses the original
+record extents and offsets to represent overlapping storage and base subobjects.
 
 | Format | Layout fidelity | Notes |
 | --- | --- | --- |
-| C++ header | Full model | Renders bases, nested types, anonymous-aggregate groups, bitfields, vtable slots, and offsets from the model. Grade banner and issues are emitted at the top. |
+| Direct C++ header | Source-like declarations | Includes available bases, nested types, anonymous aggregates, bitfields and reconstruction notes. External declarations may be needed. |
+| Compilable C++ header | MSVC C++17 storage layouts | `-e fullheader --header-mode compilable` only. One file with `sizeof` and `offsetof` assertions. Unnamed struct overlays use the MSVC extension. |
 | JSON | Full model, canonical | Schema `pdb-insight.layout/4`. Carries `memberKind` (`field`, `base`, `anonymous-aggregate`, `bitfield`, `union-group-member`, `static`) plus offset, size, access, base/anonymous/static flags, union group, bit positions, template instance, nested types, display sections, issues, and compileability flags. |
 | CSV (classes) | Full model rows | One row per emitted member with the canonical `Member Kind`; expanded base members carry a `Base::member` name and `Is Base Class`. Includes grade, issues, size, offset, bit position, union group, and union-member flag. |
 | XML | Full model | Per-type grade, base classes with resolved offsets, member `memberKind`, offsets/sizes, bit positions, union group, and issue codes. |
@@ -176,15 +173,15 @@ type additions, member additions and removals, base-offset movement, member type
 changes, vtable slot additions, and vtable slot index movement, and verifies the
 `breaking` flag for each class of change.
 
-## Adjacent-Type Prefetch
+## Storage Layout Limits
 
-The lazy inventory materializes a selected record on demand and then queues a
-bounded low-priority window of adjacent records through the same serialized
-parser worker. The selected record always runs first; neighbors warm the module
-and grade caches so continued scrolling hits detail records that are already
-resolved instead of paying a fresh DIA detail walk per row. Prefetched results
-update the module without forcing a UI rebuild unless the user is actually
-looking at that row.
+The compilable writer emits dependencies first and prefers natural alignment.
+It uses packing when measured offsets require it, byte ranges for unexplained
+storage and fixed-width values for foreign-width pointers. Unknown-size types
+are forward-declared. Bases with known offsets become fields; virtual bases,
+methods and dispatch are not reconstructed as a callable ABI. Inferred offsets
+are not independent evidence. Bitfields have no C++ `offsetof`; the regression
+fixture checks their bytes against the original definitions.
 
 ## ABI Diff Semantics
 

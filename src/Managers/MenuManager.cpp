@@ -53,7 +53,7 @@ void RebuildMenu(HWND hWnd)
     HMENU hMenuBar = GetMenu(hWnd);
     if (hMenuBar) {
         while (GetMenuItemCount(hMenuBar) > 0) {
-            RemoveMenu(hMenuBar, 0, MF_BYPOSITION);
+            DeleteMenu(hMenuBar, 0, MF_BYPOSITION);
         }
     } else {
         hMenuBar = CreateMenu();
@@ -75,8 +75,16 @@ void RebuildMenu(HWND hWnd)
     AppendMenuW(hFileMenu, MF_STRING, ID_MENU_EXPORT_CSHARP, LanguageManager::GetInstance().GetString(L"menu_export_csharp", L"导出为 C#(&S)...").c_str());
     AppendMenuW(hFileMenu, MF_STRING, ID_MENU_EXPORT_TEMPLATE, LanguageManager::GetInstance().GetString(L"menu_export_template", L"导出模板(&T)...").c_str());
     AppendMenuW(hFileMenu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(hFileMenu, MF_STRING, ID_MENU_EXPORT_HEADER, LanguageManager::GetInstance().GetString(L"menu_export_header", L"导出当前类头文件(&H)...").c_str());
-    AppendMenuW(hFileMenu, MF_STRING, ID_MENU_EXPORT_ALL_HEADERS, LanguageManager::GetInstance().GetString(L"menu_export_all_headers", L"导出所有头文件(&A)...").c_str());
+    auto headers = [&](const wchar_t* title, UINT single, UINT combined, UINT batch) {
+        HMENU menu = CreatePopupMenu();
+        AppendMenuW(menu, MF_STRING, single, LANG_STR(L"menu_export_header").c_str());
+        AppendMenuW(menu, MF_STRING, combined, LANG_STR(L"menu_export_full_header").c_str());
+        AppendMenuW(menu, MF_STRING, batch, LANG_STR(L"menu_export_all_headers").c_str());
+        AppendMenuW(hFileMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(menu), LANG_STR(title).c_str());
+    };
+    headers(L"menu_cpp_direct", ID_MENU_EXPORT_HEADER, ID_MENU_EXPORT_FULL_HEADER, ID_MENU_EXPORT_ALL_HEADERS);
+    AppendMenuW(hFileMenu, MF_STRING, ID_MENU_LAYOUT_FULL_HEADER, LANG_STR(L"menu_cpp_layout").c_str());
+    headers(L"menu_c_headers", ID_MENU_C_HEADER, ID_MENU_C_FULL_HEADER, ID_MENU_C_ALL_HEADERS);
     AppendMenuW(hFileMenu, MF_STRING, ID_MENU_EXPORT_ENUMS_H, LanguageManager::GetInstance().GetString(L"menu_export_enums_h", L"导出所有类到 Enums.h(&E)...").c_str());
     AppendMenuW(hFileMenu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(hFileMenu, MF_STRING, ID_MENU_CLOSE, LanguageManager::GetInstance().GetString(L"menu_close", L"关闭文件(&C)").c_str());
@@ -129,6 +137,7 @@ void RefreshLanguage(HWND hWnd)
     TabCtrl_SetItem(hTabCtrl, 0, &tci);
     tci.pszText = g_szTabText2;
     TabCtrl_SetItem(hTabCtrl, 1, &tci);
+    LayoutMainWindow(hWnd);
     
     UpdateStatusBar(LanguageManager::GetInstance().GetString(L"status_ready", L"就绪 - 请打开一个 PDB 文件"));
     

@@ -1,4 +1,5 @@
 #include "ExportManager.h"
+#include "LayoutHeader.h"
 #include "AbiDiffer.h"
 #include "PDBCache.h"
 #include "PdbLoadService.h"
@@ -142,13 +143,9 @@ void PreviewExport(HWND owner, int format) {
             LANG_STR(L"msg_info").c_str(), MB_OK | MB_ICONINFORMATION);
         return;
     }
-    ModuleInfo previewModule = g_moduleInfo;
-    previewModule.functions.clear();
-    previewModule.classes.clear();
-    previewModule.structs.clear();
-    previewModule.unions.clear();
-    previewModule.enums.clear();
-    previewModule.globalVariables.clear();
+    ModuleInfo previewModule;
+    previewModule.name = g_moduleInfo.name;
+    previewModule.pdbFileName = g_moduleInfo.pdbFileName;
     if (selectedType->isUnion) previewModule.unions.push_back(*selectedType);
     else if (selectedType->isStruct) previewModule.structs.push_back(*selectedType);
     else previewModule.classes.push_back(*selectedType);
@@ -327,7 +324,7 @@ void ExportClassesToCSV(HWND owner) {
     ShowResult(owner, PDBExporter::ExportClassesToCSV(classes, path, g_expandBaseClasses, g_currentLanguage, &g_moduleInfo));
 }
 
-void ExportHeader(HWND owner) {
+void ExportHeader(HWND owner, HeaderMode mode) {
     if (!EnsureLoaded(owner)) return;
     size_t index = 0;
     const ClassInfo* selectedClass = GetSelectedClass(index);
@@ -337,9 +334,10 @@ void ExportHeader(HWND owner) {
         return;
     }
 
-    const ExportSettings& settings = ConfigManager::GetInstance().GetExportSettings();
-    std::wstring defaultName = settings.flattenNamespaces ?
-        PDBHeaderGenerator::FlattenName(selectedClass->name) : selectedClass->name;
+    auto settings = ConfigManager::GetInstance().GetExportSettings();
+    settings.idaCompatible = mode == HeaderMode::C;
+    std::wstring defaultName = PDBHeaderGenerator::FlattenName(selectedClass->name).substr(0, 100);
+    for (auto& ch : defaultName) if (wcschr(L"\\/?\"|", ch)) ch = L'_';
     defaultName += L".h";
     std::wstring path;
     std::wstring filter = MakeFilter(LANG_STR(L"filter_header") + L" (*.h)", L"*.h");
@@ -348,19 +346,36 @@ void ExportHeader(HWND owner) {
         g_numberMode, g_expandBaseClasses, &g_moduleInfo));
 }
 
-void ExportAllHeaders(HWND owner) {
+void ExportFullHeader(HWND owner, HeaderMode mode) {
+    if (!EnsureLoaded(owner)) return;
+    auto settings = ConfigManager::GetInstance().GetExportSettings();
+    settings.idaCompatible = mode == HeaderMode::C;
+    std::wstring path;
+    const auto filter = MakeFilter(LANG_STR(L"filter_header") + L" (*.h)", L"*.h");
+    if (!PromptSaveFile(owner, filter, mode == HeaderMode::Compilable ?
+                        L"Layouts.h" : L"Types.h", L"h", path)) return;
+    ShowResult(owner, mode == HeaderMode::Compilable ?
+        LayoutHeader::Write(g_moduleInfo, path) :
+        PDBHeaderGenerator::GenerateFullHeader(g_moduleInfo, path, settings,
+            g_numberMode, g_expandBaseClasses));
+}
+
+void ExportAllHeaders(HWND owner, HeaderMode mode) {
     if (!EnsureLoaded(owner)) return;
     BROWSEINFOW browse{};
     browse.hwndOwner = owner;
-    browse.lpszTitle = LANG_STR(L"dlg_save_header").c_str();
+    const auto title = LANG_STR(L"dlg_save_header");
+    browse.lpszTitle = title.c_str();
     browse.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
     LPITEMIDLIST item = SHBrowseForFolderW(&browse);
     if (!item) return;
 
     WCHAR path[MAX_PATH] = L"";
     if (SHGetPathFromIDListW(item, path)) {
-        bool success = PDBHeaderGenerator::GenerateAllHeaders(g_moduleInfo, path,
-            ConfigManager::GetInstance().GetExportSettings(), g_numberMode, g_expandBaseClasses);
+        auto settings = ConfigManager::GetInstance().GetExportSettings();
+        settings.idaCompatible = mode == HeaderMode::C;
+        bool success = PDBHeaderGenerator::GenerateAllHeaders(g_moduleInfo, path, settings,
+                g_numberMode, g_expandBaseClasses);
         ShowResult(owner, success, !success);
     }
     CoTaskMemFree(item);

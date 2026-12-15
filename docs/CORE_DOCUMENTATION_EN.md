@@ -143,17 +143,19 @@ Command line parameter handling:
 `PdbLoadService` is the common loading boundary for the GUI, command line, and export paths:
 
 - Normal PDB input creates a DIA session through `PDBParser` and parses the module.
-- Large files may publish an inventory first; `ListViewManager` materializes complete `ClassInfo` records on demand.
-- `.pdbcache` and `.cache` inputs are deserialized directly by `PDBCache::Load` without the original PDB or DIA.
+- Function and type records are written in batches to `.pdbcache.part`; the completed file is published as `.pdbcache`.
+- Complete `.pdbcache` and `.cache` inputs can be opened without the original PDB. Legacy snapshots are supported on explicit opens only.
 - `PdbLoadResult` carries the source, timings, cache identity, cancellation state, and error information.
 
-`PDBCache` stores a magic value, format version, cache key, and a complete serialized `ModuleInfo`. Explicit cache opens may omit an expected key, but return the key stored in the file for diagnostics.
+`PdbJournal` checks the version, PDB identity, path and nested-type option. A restart keeps the verified record prefix and rebuilds globals and enums. A busy or unwritable directory triggers private temporary disk storage. `--cache-status` reports hits and resumed records. `--no-cache` uses memory instead.
 
 ### Lazy Materialization
 
-Inventory records for large PDBs contain names and basic sizes. When a type is selected, the parser session returned by `GetLazyParserSession` feeds a background materialization queue that resolves members, bases, nested types, and virtual functions. A window message then refreshes the details view.
+The GUI replaces the current module only on success. Cached rows retain searchable summaries, bases and virtual functions. `RecordView` fetches member trees and function parameters by file offset for display and export, without sharing a live DIA session between threads. `--lazy-types -l` is a separate inventory-only CLI path.
 
 ## Export and Validation Architecture
+
+Direct C++ export supports the current type, multiple files and merged declarations. `-e fullheader --header-mode compilable` writes a single unfiltered C++17 storage header. `LayoutHeader` orders by-value dependencies, restores overlaps and prefers natural alignment. Known bases become fields; unknown-size types remain forward declarations. MSVC checks `sizeof` and addressable member `offsetof` assertions. Fixture tests compare bitfield bytes. This does not reconstruct callable interfaces or virtual dispatch.
 
 `PDBExporter`, `PDBHeaderGenerator`, and `TemplateExporter` share the recovered `ModuleInfo`, `ClassInfo`, and `TypeLayoutModel` data. Complete C++ headers can preserve inheritance or expand base members, and emit available base dependencies before derived records; complete C headers use the corresponding declaration and expansion strategy. Export tests run C++17/C11 syntax checks over complete generated modules, while C# output is build-checked.
 
