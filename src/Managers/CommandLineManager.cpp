@@ -3,6 +3,7 @@
 #include "PDBDownloader.h"
 #include "PDBExporter.h"
 #include "PDBHeaderGenerator.h"
+#include "LayoutHeader.h"
 #include "PDBParser.h"
 #include "PDBCache.h"
 #include "PdbLoadService.h"
@@ -15,6 +16,7 @@
 #include <set>
 #include <shellapi.h>
 #include <chrono>
+#include <filesystem>
 
 #pragma comment(lib, "shell32.lib")
 
@@ -64,6 +66,10 @@ bool CommandLineManager::ParseCommandLine(LPWSTR lpCmdLine) {
         }
         else if (lowerArg == L"-c" || lowerArg == L"--class") {
             takeValue(m_options.className);
+        }
+        else if (lowerArg == L"--header-mode") {
+            std::wstring value;
+            m_options.headerMode = takeValue(value) && !value.empty() ? ToLower(value) : L"invalid";
         }
         else if (lowerArg == L"-a" || lowerArg == L"--all") {
             m_options.exportAll = true;
@@ -158,6 +164,7 @@ std::wstring CommandLineManager::GetHelpText() const {
     help += L"      --no-cache     Disable parser cache for this run\n";
     help += L"      --cache-status Print whether the run loaded from cache and its PDB identity key\n";
     help += L"      --lazy-types   Enumerate types only; skip member layout reconstruction\n";
+    help += L"      --header-mode direct|compilable  Compilable requires unfiltered fullheader\n";
     help += L"      --diff <pdb>   Compare another PDB and report ABI changes\n";
     help += L"      --diff-output <path> Write ABI diff JSON to a file\n";
     help += L"  -d, --download     Auto-download PDB for DLL/EXE files\n";
@@ -395,6 +402,14 @@ int CommandLineManager::RunCommandLine() const {
         WriteCommandLineLine(output, GetHelpText());
         return 0;
     }
+    const bool compilable = m_options.headerMode == L"compilable";
+    if ((!m_options.headerMode.empty() && !compilable && m_options.headerMode != L"direct") ||
+        (compilable && (m_options.exportFormat != L"fullheader" ||
+                        !m_options.typeFilters.empty() || !m_options.className.empty() ||
+                        m_options.listClasses || !m_options.diffPdbPath.empty()))) {
+        WriteCommandLineLine(errorOutput, L"Use -e fullheader --header-mode compilable without type filters.");
+        return 2;
+    }
 
     ConfigManager::GetInstance().Load();
     if (!m_options.templatePlaceholder.empty()) {
@@ -452,10 +467,20 @@ int CommandLineManager::RunCommandLine() const {
         return 2;
     }
 
+    for (const auto& path : {m_options.exportPath, m_options.diffOutputPath}) {
+        std::error_code ec;
+        if (!path.empty() && (std::filesystem::equivalent(path, pdbPath, ec) ||
+            std::filesystem::equivalent(path, m_options.diffPdbPath, ec))) {
+            WriteCommandLineLine(errorOutput, L"Output and input must be different files.");
+            return 2;
+        }
+    }
+
     int lastReportedProgress = -1;
-    std::vector<std::wstring> stageTimings;
     PdbLoadResult loadResult;
-    if (!m_options.typeFilters.empty() && !m_options.lazyTypeInventory) {
+    const bool targeted = !m_options.typeFilters.empty() && !m_options.lazyTypeInventory &&
+        !PDBCache::IsCacheFilePath(pdbPath) && m_options.diffPdbPath.empty();
+    if (targeted) {
         loadResult = LoadSelectedPdbTypes(
             pdbPath,
             m_options.cachePath,
@@ -485,7 +510,7 @@ int CommandLineManager::RunCommandLine() const {
             },
             nullptr,
             ConfigManager::GetInstance().GetExportSettings().reconstructNestedTypes,
-            m_options.lazyTypeInventory && m_options.listClasses);
+            m_options.lazyTypeInventory && m_options.listClasses, m_options.measureTiming);
     }
     if (!loadResult.success) {
         WriteCommandLineLine(errorOutput, L"Failed to open PDB: " + loadResult.errorMessage);
@@ -493,13 +518,15 @@ int CommandLineManager::RunCommandLine() const {
     }
     ModuleInfo module = std::move(loadResult.module);
     module.pdbFileName = pdbPath;
-    if (m_options.typeFilters.empty() || m_options.lazyTypeInventory) {
+    if (!targeted) {
         FilterCommandLineTypes(module, m_options.typeFilters, m_options.includeBaseTypes);
     }
     if (m_options.showCacheStatus) {
         WriteCommandLineLine(output, loadResult.fromCache
             ? L"Cache: hit" : L"Cache: miss");
         WriteCommandLineLine(output, L"Cache key: " + loadResult.pdbIdentity);
+        if (loadResult.resumedRecords)
+            WriteCommandLineLine(output, L"Cache resumed: " + std::to_wstring(loadResult.resumedRecords));
     }
 
 
@@ -524,6 +551,7 @@ int CommandLineManager::RunCommandLine() const {
             return 3;
         }
         baseline.module.pdbFileName = m_options.diffPdbPath;
+        FilterCommandLineTypes(baseline.module, m_options.typeFilters, m_options.includeBaseTypes);
 
         AbiDiffResult diff = AbiDiffer::Compare(baseline.module, module);
         std::wstring diffOutput = m_options.diffOutputPath;
@@ -547,7 +575,7 @@ int CommandLineManager::RunCommandLine() const {
     if (m_options.measureTiming) {
         const auto parseMs = loadResult.parseMs;
         std::wstring stageText;
-        for (const auto& fragment : stageTimings) {
+        for (const auto& fragment : loadResult.stageTimings) {
             if (!stageText.empty()) stageText += L" ";
             stageText += fragment;
         }
@@ -638,8 +666,9 @@ int CommandLineManager::RunCommandLine() const {
     } else if (m_options.exportFormat == L"fullheader") {
         ExportSettings cppSettings = settings;
         cppSettings.idaCompatible = false;
-        outputPath = ResolveCommandLineFile(outputPath, L"full.hpp");
-        success = PDBHeaderGenerator::GenerateFullHeader(module, outputPath, cppSettings,
+        outputPath = ResolveCommandLineFile(outputPath, compilable ? L"Layouts.h" : L"full.hpp");
+        success = compilable ? LayoutHeader::Write(module, outputPath) :
+            PDBHeaderGenerator::GenerateFullHeader(module, outputPath, cppSettings,
             numberMode, expandBaseClasses);
     } else if (m_options.exportFormat == L"cheader" ||
                m_options.exportFormat == L"cheaders") {
@@ -669,6 +698,8 @@ int CommandLineManager::RunCommandLine() const {
         }
     } else if (m_options.exportFormat == L"header" ||
                m_options.exportFormat == L"allheaders") {
+        ExportSettings cppSettings = settings;
+        if (m_options.headerMode == L"direct") cppSettings.idaCompatible = false;
         const bool exportAll = m_options.exportAll ||
             m_options.exportFormat == L"allheaders";
         if (exportAll) {
@@ -677,7 +708,7 @@ int CommandLineManager::RunCommandLine() const {
                 WriteCommandLineLine(errorOutput, L"Cannot create output directory: " + outputPath);
                 return 4;
             }
-            success = PDBHeaderGenerator::GenerateAllHeaders(module, outputPath, settings,
+            success = PDBHeaderGenerator::GenerateAllHeaders(module, outputPath, cppSettings,
                 numberMode, expandBaseClasses);
         } else {
             const ClassInfo* type = FindCommandLineType(module, m_options.className);
@@ -706,7 +737,7 @@ int CommandLineManager::RunCommandLine() const {
                     }
                 }
             }
-            success = PDBHeaderGenerator::GenerateClassHeader(*type, outputPath, settings,
+            success = PDBHeaderGenerator::GenerateClassHeader(*type, outputPath, cppSettings,
                 numberMode, expandBaseClasses, &module);
         }
     } else {

@@ -36,8 +36,22 @@ $ErrorActionPreference = 'Stop'
 
 function Invoke-PdbInsight {
     param([string[]]$Arguments)
-    $output = & $ExePath @Arguments 2>&1
-    $exitCode = $LASTEXITCODE
+    $info = [Diagnostics.ProcessStartInfo]::new($ExePath)
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardOutput = $info.RedirectStandardError = $true
+    $info.StandardOutputEncoding = $info.StandardErrorEncoding = [Text.Encoding]::UTF8
+    foreach ($arg in $Arguments) { $info.ArgumentList.Add($arg) }
+    $process = [Diagnostics.Process]::Start($info)
+    try {
+        $stdout = $process.StandardOutput.ReadToEndAsync()
+        $stderr = $process.StandardError.ReadToEndAsync()
+        $process.WaitForExit()
+        $output = ($stdout.Result + $stderr.Result) -split '\r?\n'
+        $exitCode = $process.ExitCode
+    } finally {
+        $process.Dispose()
+    }
     if ($exitCode -ne 0) {
         $output | ForEach-Object { Write-Host $_ }
         throw "PDB Insight failed with exit code $exitCode"
@@ -98,7 +112,11 @@ $syntaxFixtureCache = Join-Path $artifactRoot 'syntax_contract.pdb.pdbcache'
 
 # Use a hermetic configuration so the suite does not depend on whatever
 # config.ini the developer's x64\Release directory happens to contain.
-$exeDirectory = Split-Path -Parent ([System.IO.Path]::GetFullPath($ExePath))
+$sourceDirectory = Split-Path -Parent ([System.IO.Path]::GetFullPath($ExePath))
+$exeDirectory = Join-Path $artifactRoot 'bin'
+New-Item -ItemType Directory -Path $exeDirectory -Force | Out-Null
+Copy-Item -LiteralPath $ExePath, (Join-Path $sourceDirectory 'msdia140.dll') -Destination $exeDirectory -Force
+$ExePath = Join-Path $exeDirectory (Split-Path -Leaf $ExePath)
 $configPath = Join-Path $exeDirectory 'config.ini'
 if (Test-Path -LiteralPath $configPath) {
     Remove-Item -LiteralPath $configPath -Force
@@ -251,6 +269,71 @@ foreach ($syntaxTempArtifact in @(
 $expectedPath = Join-Path $repoRoot 'tests\golden\expected\layout.json'
 $expected = Get-Content -LiteralPath $expectedPath -Raw -Encoding UTF8 | ConvertFrom-Json
 $formatRunStamp = [DateTime]::UtcNow.Ticks
+
+$layoutHeader = Join-Path $exportRoot 'Layouts.h'
+$layoutCheck = Join-Path $repoRoot 'tests\golden\fixtures\layout_check.cpp'
+$layoutExe = Join-Path $artifactRoot 'layout_check.exe'
+$layoutCache = Join-Path $artifactRoot "layout-$formatRunStamp.pdbcache"
+$layoutProcess = Start-Process -FilePath $ExePath -WindowStyle Hidden -Wait -PassThru `
+    -ArgumentList @('-q', '--cache', "`"$layoutCache`"", '-e', 'fullheader', '--header-mode',
+                    'compilable', '-o', "`"$layoutHeader`"", "`"$fixturePdb`"")
+if ($layoutProcess.ExitCode -ne 0) { throw 'C++ layout header export failed.' }
+$checkCommand = "call `"$vcvars`" >nul && cl.exe /nologo /std:c++17 /utf-8 /EHsc /I`"$exportRoot`" /Fo`"$artifactRoot\layout_check.obj`" /Fe:`"$layoutExe`" `"$layoutCheck`" /link /IMPLIB:`"$artifactRoot\layout_check.lib`""
+& cmd.exe /d /c $checkCommand
+if ($LASTEXITCODE -ne 0) { throw 'Generated C++ layout size/offset checks failed.' }
+& $layoutExe
+if ($LASTEXITCODE -ne 0) { throw 'Generated bitfield storage does not match the fixture.' }
+
+# A torn frame is not a complete cache. Replay only the validated prefix.
+$part = "$layoutCache.part"
+$interrupted = Join-Path $artifactRoot 'interrupted.pdbcache'
+Copy-Item -LiteralPath $layoutCache -Destination $part
+$stream = [IO.File]::OpenWrite($part)
+try { $stream.SetLength([long]($stream.Length * 0.7)) } finally { $stream.Dispose() }
+Move-Item -LiteralPath $layoutCache -Destination $interrupted -Force
+$resumed = Join-Path $exportRoot 'resumed.h'
+$resumeLog = Join-Path $artifactRoot 'resume.log'
+$resumeProcess = Start-Process -FilePath $ExePath -WindowStyle Hidden -Wait -PassThru `
+    -RedirectStandardOutput $resumeLog -ArgumentList @('-q', '--cache', "`"$layoutCache`"",
+    '--cache-status', '-e', 'fullheader', '--header-mode', 'compilable', '-o', "`"$resumed`"", "`"$fixturePdb`"")
+if ($resumeProcess.ExitCode -ne 0 -or
+    (Get-Content -Raw -LiteralPath $resumeLog) -notmatch 'Cache resumed: [1-9]' -or
+    (Get-FileHash $layoutCache).Hash -ne (Get-FileHash $interrupted).Hash -or
+    (Get-FileHash $layoutHeader).Hash -ne (Get-FileHash $resumed).Hash) {
+    throw 'Resumed analysis differs from a clean parse.'
+}
+$cached = Join-Path $exportRoot 'cached.h'
+$cachedProcess = Start-Process -FilePath $ExePath -WindowStyle Hidden -Wait -PassThru `
+    -ArgumentList @('-q', '-e', 'fullheader', '--header-mode', 'compilable',
+                    '-o', "`"$cached`"", "`"$layoutCache`"")
+if ($cachedProcess.ExitCode -ne 0 -or (Get-FileHash $cached).Hash -ne (Get-FileHash $layoutHeader).Hash) {
+    throw 'Reopening a completed cache changed the layout.'
+}
+$probe = Join-Path $artifactRoot 'probe.pdb'
+Copy-Item -LiteralPath $fixturePdb -Destination $probe -Force
+foreach ($argsToReject in @(
+    @('-q', '--cache', "`"$probe`"", "`"$probe`""),
+    @('-q', '-e', 'fullheader', '--header-mode', 'compilable', '-o', "`"$probe`"", "`"$probe`""),
+    @('-q', '-e', 'header', '--header-mode', 'compilable', '-c', 'GoldenDerived', "`"$probe`""),
+    @('-q', '-e', 'fullheader', '--header-mode', 'compilable', '--type', 'GoldenDerived', "`"$probe`"")
+)) {
+    $bad = Start-Process -FilePath $ExePath -WindowStyle Hidden -Wait -PassThru -ArgumentList $argsToReject
+    if ($bad.ExitCode -eq 0 -or (Get-FileHash $probe).Hash -ne (Get-FileHash $fixturePdb).Hash) {
+        throw "Invalid export was accepted or changed the input: $argsToReject"
+    }
+}
+$stream = [IO.File]::Open($layoutCache, 'Open', 'ReadWrite')
+try {
+    $stream.Position = [long]($stream.Length / 2)
+    $byte = $stream.ReadByte()
+    $stream.Position--
+    $stream.WriteByte($byte -bxor 1)
+} finally { $stream.Dispose() }
+$bad = Start-Process -FilePath $ExePath -WindowStyle Hidden -Wait -PassThru `
+    -ArgumentList @('-q', '--cache-status', "`"$layoutCache`"")
+if ($bad.ExitCode -eq 0) { throw 'A corrupt journal was accepted.' }
+Remove-Item -LiteralPath $layoutCache, $interrupted, $probe
+Write-Host 'Compiled C++ size, offset, bitfield and cache recovery checks passed.'
 
 foreach ($typeName in @('GoldenDerived','GoldenAnonymous','GoldenFlattenedUnionTail','GoldenLeadingThenFlattenedUnion','GoldenSharedTail','GoldenNestedAnonymous','GoldenAnonymousStructWithUnion','GoldenBitfield','GoldenNested','GoldenWithVTable')) {
     $headerPath = [System.IO.Path]::GetFullPath((Join-Path $exportRoot "$typeName-$formatRunStamp.h"))
@@ -734,7 +817,7 @@ if ($payloadDeclarations -ne 1) {
 # is off, the model must not claim nested types and the header must still parse.
 $nestedConfigLines = Get-Content -LiteralPath $configPath -Encoding UTF8
 $nestedConfigLines = $nestedConfigLines -replace '^exportReconstructNestedTypes=.*$', 'exportReconstructNestedTypes=0'
-if ($nestedConfigLines -notmatch '^exportReconstructNestedTypes=') {
+if (-not ($nestedConfigLines -match '^exportReconstructNestedTypes=')) {
     $nestedConfigLines += 'exportReconstructNestedTypes=0'
 }
 Set-Content -LiteralPath $configPath -Value $nestedConfigLines -Encoding UTF8

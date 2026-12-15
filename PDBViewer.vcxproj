@@ -171,6 +171,7 @@
     <ClInclude Include="src\PDB\dia2.h" />
     <ClInclude Include="src\PDB\diaCreate.h" />
     <ClInclude Include="src\PDB\PDBCache.h" />
+    <ClInclude Include="src\PDB\LayoutHeader.h" />
     <ClInclude Include="src\PDB\TypeOverrideStore.h" />
     <ClInclude Include="src\PDB\PdbLoadService.h" />
     <ClInclude Include="src\PDB\TemplateExporter.h" />
@@ -216,6 +217,7 @@
     <ClCompile Include="src\PDB\PDBExporter.cpp" />
     <ClCompile Include="src\PDB\PDBHeaderGenerator.cpp" />
     <ClCompile Include="src\PDB\PDBCache.cpp" />
+    <ClCompile Include="src\PDB\LayoutHeader.cpp" />
     <ClCompile Include="src\PDB\TypeOverrideStore.cpp" />
     <ClCompile Include="src\PDB\PdbLoadService.cpp" />
     <ClCompile Include="src\PDB\TemplateExporter.cpp" />

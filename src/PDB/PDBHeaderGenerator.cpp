@@ -8,7 +8,6 @@
 #include <map>
 #include <functional>
 #include <fstream>
-#include <functional>
 #include <unordered_map>
 #include <unordered_set>
 #include <windows.h>
@@ -714,13 +713,32 @@ bool PDBHeaderGenerator::GenerateAllHeaders(const ModuleInfo& moduleInfo,
                                              const ExportSettings& settings,
                                              NumberDisplayMode numberMode,
                                              bool expandBaseClasses) {
+    // Leave space for the extension, collision counter and atomic-write suffix.
+    const DWORD pathLength = GetFullPathNameW(directoryPath.c_str(), 0, nullptr, nullptr);
+    if (!pathLength || pathLength + 48 >= MAX_PATH) return false;
+    const size_t limit = (std::min)(size_t(160), size_t(MAX_PATH - pathLength - 48));
+    std::set<std::wstring> files;
     bool success = true;
     auto exportGroup = [&](const std::vector<ClassInfo>& types) {
         for (const auto& type : types) {
             // File names are sanitized for the filesystem; instantiated
             // templates still keep their readable display spelling.
             const std::wstring displayName = ProcessDeclarationName(type.name, settings);
-            const std::wstring filePath = directoryPath + L"\\" + EscapeForHeader(displayName) + L".h";
+            std::wstring stem = EscapeForHeader(displayName).substr(0, limit);
+            for (auto& c : stem) if (c < 32 || wcschr(L"\\/?\"|.", c)) c = L'_';
+            if (stem.empty()) stem = L"unnamed";
+            std::wstring key = stem;
+            CharLowerBuffW(key.data(), static_cast<DWORD>(key.size()));
+            if (key == L"con" || key == L"prn" || key == L"aux" || key == L"nul" ||
+                (key.size() == 4 && (key.substr(0, 3) == L"com" || key.substr(0, 3) == L"lpt") &&
+                 iswdigit(key.back()))) {
+                stem.insert(0, L"_");
+                key.insert(0, L"_");
+            }
+            std::wstring suffix;
+            for (size_t n = 2; !files.insert(key + suffix).second; ++n)
+                suffix = L"_" + std::to_wstring(n);
+            const std::wstring filePath = directoryPath + L"\\" + stem + suffix + L".h";
             success = GenerateClassHeader(type, filePath, settings, numberMode,
                                           expandBaseClasses, &moduleInfo) && success;
         }
@@ -950,7 +968,8 @@ void PDBHeaderGenerator::CollectAllMembersFromOffsetZero(
                 collect(*baseClass, ResolveOffset(base.offset, currentOffset),
                         base.name.empty() ? currentBaseName : base.name, depth + 1);
             }
-            for (const auto& member : current.members) {
+            RecordView detail(current);
+            for (const auto& member : detail.get().members) {
                 if (member.isStatic) continue;
                 MemberVariableInfo expanded = member;
                 expanded.offset = ResolveOffset(member.offset, currentOffset);
@@ -1405,7 +1424,7 @@ std::wstring PDBHeaderGenerator::GenerateClassHeaderViewDocument(
        << FormatNumber(classInfo.size, numberMode)
        << lang.GetString(L"comment_bytes", L" bytes") << L"\r\n";
     ss << lang.GetString(L"comment_member_count", L"// Member count: ")
-       << classInfo.members.size() << L"\r\n";
+       << classInfo.MemberCount() << L"\r\n";
     ss << lang.GetString(L"comment_virtual_function_count",
                          L"// Virtual function count: ")
        << classInfo.virtualFunctions.size() << L"\r\n";

@@ -145,6 +145,55 @@ struct GoldenBitfield
     unsigned int rest : 24;
 };
 
+union GoldenOverlay
+{
+    unsigned long long whole;
+    struct { unsigned low, high; };
+};
+
+struct GoldenOverlayRecord
+{
+    int prefix;
+    union {
+        unsigned long long wide;
+        struct { unsigned first, second; };
+    };
+    int tail;
+};
+
+struct GoldenOnlyUnion
+{
+    union { int integer; float real; };
+};
+
+#pragma pack(push, 1)
+struct GoldenPacked
+{
+    char prefix;
+    struct { short x; short y; } point;
+    union { unsigned bits; float value; } data;
+    unsigned short grid[2][3];
+};
+#pragma pack(pop)
+
+struct GoldenBitOverlay
+{
+    union {
+        unsigned raw;
+        struct { unsigned flag : 1; unsigned : 2; unsigned code : 5; };
+    };
+    int tail;
+};
+
+enum class GoldenSmall : unsigned char { Zero = 0, High = 254 };
+
+extern "C" __declspec(dllexport) unsigned GoldenOverlayAnchor(
+    GoldenOverlay *a, GoldenOverlayRecord *b, GoldenOnlyUnion *c,
+    GoldenPacked *d, GoldenBitOverlay *e, GoldenSmall *f)
+{
+    return a->high + b->second + c->integer + d->point.y + e->code + unsigned(*f);
+}
+
 struct GoldenNested
 {
     struct Inner

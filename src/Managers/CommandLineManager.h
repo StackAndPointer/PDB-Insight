@@ -13,6 +13,7 @@ struct CommandLineOptions {
     std::wstring exportFormat;
     std::wstring exportPath;
     std::wstring className;
+    std::wstring headerMode;
     bool exportAll = false;
     bool listClasses = false;
     bool measureTiming = false;
