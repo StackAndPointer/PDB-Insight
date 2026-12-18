@@ -4,9 +4,8 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version tag (for example 2.0)"
+        description: "Release version without the v prefix (for example 2.1)"
         required: true
-        default: "2.0"
       prerelease:
         description: "Mark this release as a pre-release"
         type: boolean
@@ -25,6 +24,21 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Verify release tag and notes
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          if ($env:RELEASE_VERSION -notmatch '^\d+\.\d+(\.\d+)?$') {
+            throw "Expected a numeric version such as 2.1"
+          }
+          if ($env:GITHUB_REF -cne "refs/tags/v$env:RELEASE_VERSION") {
+            throw "Run this workflow on the matching release tag"
+          }
+          if (-not (Test-Path -LiteralPath "docs/release-notes/v$env:RELEASE_VERSION.md" -PathType Leaf)) {
+            throw "Release notes for v$env:RELEASE_VERSION are missing"
+          }
+
       - name: Add MSBuild to PATH
         uses: microsoft/setup-msbuild@v2
 
@@ -33,6 +47,8 @@ jobs:
 
       - name: Stage release package (with msdia140.dll)
         shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
         run: |
           $stage = "package"
           Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
@@ -43,7 +59,7 @@ jobs:
           Copy-Item "README.md" (Join-Path $stage "README.md") -Force
           Copy-Item "LICENSE" (Join-Path $stage "LICENSE") -Force
 
-          $zip = "PDB-Insight-${{ inputs.version }}-x64.zip"
+          $zip = "PDB-Insight-$env:RELEASE_VERSION-x64.zip"
           Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zip -Force
           Get-ChildItem $stage | Select-Object Name, Length
           Get-Item $zip | Select-Object FullName, Length
@@ -52,33 +68,10 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ inputs.version }}
+          target_commitish: ${{ github.sha }}
           name: PDB Insight v${{ inputs.version }}
           prerelease: ${{ inputs.prerelease }}
-          generate_release_notes: true
-          body: |
-            PDB Insight v2.0 introduces the post-v1.3 feature set for faster,
-            more reliable PDB inspection and export.
-
-            - Inventory-first loading, contiguous DIA worker shards, lazy type
-              materialization, background grade prefetch, and improved list
-              virtualization for large PDBs.
-            - Portable .pdbcache/.cache loading through the GUI, drag-and-drop,
-              and command line, including cache-hit identity reporting.
-            - Higher-fidelity recovery of members, nested types, anonymous
-              aggregates, bitfields, virtual functions, and reconstruction
-              issues.
-            - C++ and C exports with explicit base-class expansion modes;
-              complete C++ headers preserve valid inheritance and dependency
-              order.
-            - Full-module C++17/C11 syntax validation and C# build validation;
-              enum semantics are preserved instead of forcing enum class.
-            - JSON layout, IDL, Rust, C#, complete C/C++ headers, templates,
-              type filters, rename/declaration overrides, and ABI diff tooling.
-            - Improved CLI automation, timing/cache diagnostics, search, header
-              rendering, syntax highlighting, fonts, DPI support, and
-              progress/cancellation behavior.
-
-            Generated layouts remain layout-focused rather than source-level
-            recovery. Each type reports a reconstruction grade (exact,
-            partial, layout-only, unresolved) and known issues.
+          generate_release_notes: false
+          body_path: docs/release-notes/v${{ inputs.version }}.md
+          fail_on_unmatched_files: true
           files: PDB-Insight-${{ inputs.version }}-x64.zip
